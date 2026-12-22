@@ -1,6 +1,9 @@
 # Godot 4 specific
 .godot/
 
+# output export web (generato in CI / da export manuale)
+build/
+
 # motore bundlato nel progetto (autonomo) — non committare il binario
 godot/
 

@@ -1,0 +1,97 @@
+# Build web (HTML5/WASM) del progetto con Godot e pubblica su GitHub Pages.
+# A ogni push su main: scarica Godot 4.8 + export templates (con cache),
+# importa il progetto, esporta in build/ e deploya l'artifact su Pages.
+name: Deploy web (GitHub Pages)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+env:
+  GODOT_VERSION: "4.8-stable"
+
+# Un solo deploy alla volta; il push più recente vince.
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Cache Godot e export templates
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/godot-tools
+            ~/.local/share/godot/export_templates
+          key: godot-${{ env.GODOT_VERSION }}-web-v1
+
+      - name: Scarica editor Godot (Linux)
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p ~/godot-tools
+          curl -sSL -o /tmp/godot.zip \
+            "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_linux.x86_64.zip"
+          unzip -o -q /tmp/godot.zip -d ~/godot-tools
+          mv ~/godot-tools/Godot_v${GODOT_VERSION}_linux.x86_64 ~/godot-tools/Godot
+          chmod +x ~/godot-tools/Godot
+          rm -f /tmp/godot.zip
+
+      - name: Scarica export templates (solo web)
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          TVER="${GODOT_VERSION//-/.}"
+          TDIR="$HOME/.local/share/godot/export_templates/$TVER"
+          mkdir -p "$TDIR"
+          curl -sSL -o /tmp/templates.tpz \
+            "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_export_templates.tpz"
+          # Estrai solo i template web (il tpz completo è ~1GB)
+          unzip -o -q /tmp/templates.tpz "templates/web*" -d /tmp/tpl
+          mv /tmp/tpl/templates/*.zip "$TDIR"/
+          rm -rf /tmp/templates.tpz /tmp/tpl
+          ls -la "$TDIR"
+
+      - name: Versione Godot
+        run: ~/godot-tools/Godot --version
+
+      - name: Import progetto (genera la cache risorse)
+        run: ~/godot-tools/Godot --headless --path . --import
+
+      - name: Export web
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          ~/godot-tools/Godot --headless --path . --export-release "Web" build/index.html
+          ls -la build
+
+      - name: Configura Pages
+        uses: actions/configure-pages@v5
+
+      - name: Carica artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: build
+
+  deploy:
+    needs: export
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy su GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
