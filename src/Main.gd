@@ -113,6 +113,7 @@ func _build_hud() -> void:
 
 	var top_h := HBoxContainer.new()
 	top_h.add_theme_constant_override("separation", 18)
+	top_h.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	top.add_child(top_h)
 
 	cash_label = _label("", 20)
@@ -124,6 +125,7 @@ func _build_hud() -> void:
 
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	top_h.add_child(spacer)
 
 	var next_day := Button.new()
@@ -147,6 +149,7 @@ func _build_hud() -> void:
 	guide_label = _label("", 15)
 	save_notice = _label("", 14)
 	for notice in [guide_label, save_notice]:
+		notice.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		notice.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		notice.add_theme_color_override("font_outline_color", Color.BLACK)
