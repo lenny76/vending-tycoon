@@ -2,6 +2,8 @@
 
 Gioco tycoon/management su distributori automatici — prototipo in **Godot 4.8**: mappa top-down in stile 8-bit disegnata interamente via codice (nessun asset esterno), UI in italiano.
 
+[Changelog](CHANGELOG.md) · Novità e correzioni del gioco.
+
 ## ▶️ Giocare (Windows)
 
 Il progetto è **autonomo**: il motore non sta su GitHub (>100MB), quindi al primo uso va scaricato.

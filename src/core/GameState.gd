@@ -7,7 +7,9 @@ extends Node
 # Concessioni: ogni locazione si possiede tramite una concessione —
 #   - luoghi pubblici: bando (asta del canone giornaliero);
 #   - luoghi privati: accordo diretto (patto una tantum).
-# Le concessioni scadono: periodo di grazia per il rinnovo, poi si perde
+# Le concessioni scadono: il giorno esatto della scadenza è ancora
+# produttivo (incassi e canone); dal giorno successivo la concessione è
+# sospesa per GRACE_DAYS giorni di grazia per il rinnovo, poi si perde
 # la locazione e il distributore.
 # ---------------------------------------------------------------------------
 
@@ -284,18 +286,26 @@ func advance_day() -> void:
 			elif day == scade_al + GameData.GRACE_DAYS:
 				_log("⚠ Ultimo giorno per rinnovare la concessione di %s!" % loc["name"])
 			continue
-		if day >= scade_al:
-			# Scade oggi: da domani concessione sospesa (niente canone, niente incassi).
+		if day > scade_al:
+			# Difensivo: scadenza già superata senza sospensione (stato
+			# forzato o salvataggio datato): sospendi subito, senza
+			# recuperare incassi o canoni dei giorni precedenti.
 			c["scaduta"] = true
 			_log("⚠ Concessione scaduta: %s. Rinnova entro il giorno %d." \
 					% [loc["name"], scade_al + GameData.GRACE_DAYS])
 			continue
 		if scade_al - day == 3:
 			_log("⚠ La concessione di %s scade tra 3 giorni." % loc["name"])
+		# Il giorno esatto della scadenza è ancora produttivo: incassi e
+		# canone valgono anche per oggi; la sospensione parte da domani.
 		if String(loc["tipo"]) == "pubblico":
 			canone_total += float(c["canone"])
 		if loc["machine"] != null:
 			revenue += _simulate_machine(loc)
+		if day == scade_al:
+			c["scaduta"] = true
+			_log("⚠ Concessione scaduta: %s. Rinnova entro il giorno %d." \
+					% [loc["name"], scade_al + GameData.GRACE_DAYS])
 	cash += revenue
 	cash -= canone_total
 	_log("— Giorno %d: incassi €%.2f · canoni €%.2f · saldo €%.2f —" \

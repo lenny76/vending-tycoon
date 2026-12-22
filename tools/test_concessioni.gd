@@ -1,8 +1,8 @@
 extends SceneTree
 
 # ---------------------------------------------------------------------------
-# Test headless del sistema concessioni (bando, accordo, scadenza, rinnovo,
-# perdita). Eseguire con:
+# Test headless del sistema concessioni (bando, accordo, scadenza naturale
+# esatta, rinnovo, perdita). Eseguire con:
 #   godot --headless --path . -s tools/test_concessioni.gd
 # Esce con codice 1 se qualche asserzione fallisce.
 # ---------------------------------------------------------------------------
@@ -64,11 +64,11 @@ func _init() -> void:
 	_check(last2.find("canoni €0.00") != -1, "ufficio privato: nessun canone giornaliero (%s)" % last2)
 
 	# Scadenza: forziamo la stazione a scadere e verifichiamo sospensione + rinnovo.
-	c["scade_al"] = g.day - 1
+	c["scade_al"] = g.day + 1  # il prossimo advance_day cade sul giorno esatto della scadenza
 	g.advance_day()  # giorno in cui scade (incasso ancora attivo quel giorno)
-	_check(bool(c["scaduta"]) == true, "concessione marcata scaduta")
+	_check(bool(c["scaduta"]) == true, "concessione marcata scaduta a fine giorno di scadenza")
 	var cash_scaduta: float = g.cash
-	g.advance_day()
+	g.advance_day()  # giorno successivo alla scadenza: sospensione
 	_check(g.cash == cash_scaduta, "giorno successivo: concessione sospesa (nessun incasso/canone)")
 
 	# Rinnovo pubblico: costo = 3 canoni.
@@ -103,6 +103,76 @@ func _init() -> void:
 	var cash3: float = g.cash
 	g.advance_day()
 	_check(g.cash > cash3, "simulazione con prodotto preferito: incassi ok")
+
+	# --- Scadenza naturale esatta (nessuna forzatura su scaduta/scade_al) ---
+	# Il bando alla stazione dura 30 giorni dal giorno 1: il giorno 31 è
+	# quello esatto di scadenza. Contratto: quel giorno incassi e canone
+	# sono ancora attivi, dal successivo sono sospesi, 7 giorni di grazia
+	# permettono il rinnovo fino all'ultimo giorno, la perdita arriva dal
+	# giorno successivo alla fine della grazia.
+	var g3 = load("res://src/core/GameState.gd").new()
+	g3.call("_ready")
+	_instances.append(g3)
+	g3.cash = 5000.0  # fixture: il test verifica la logica, non il bilanciamento
+	g3.submit_bid("station", g3.rival_bid("station"))
+	g3.buy_machine("station")
+	g3.restock("station")
+	var c3: Dictionary = g3._location("station")["concessione"]
+	_check(int(c3["scade_al"]) == 31, "scadenza naturale: scadenza il giorno 31 (1 + 30)")
+	while g3.day < 30:
+		g3.advance_day()
+	_check(g3.day == 30, "giorno 30: vigilia di scadenza")
+	var last30: String = g3.log_lines[g3.log_lines.size() - 1]
+	_check(last30.find("canoni €%.2f" % float(c3["canone"])) != -1, "giorno 30: canone ancora attivo")
+	# Rifornisci: il giorno di scadenza deve poter vendere.
+	g3.restock("station")
+	var cash_b: float = g3.cash
+	var stock_b: int = int(g3._location("station")["machine"]["stock"])
+	g3.advance_day()  # giorno 31 == scade_al: giorno esatto della scadenza
+	var m3: Dictionary = g3._location("station")["machine"]
+	var sales: int = stock_b - int(m3["stock"])
+	var expected: float = cash_b + float(sales) * 1.00 - float(c3["canone"])
+	_check(g3.day == 31 and bool(c3["scaduta"]) == true, "giorno 31: marcata scaduta a fine giornata")
+	_check(sales > 0, "giorno di scadenza: incassi ancora attivi (vendite > 0)")
+	_check(g3.cash == expected, "giorno di scadenza: cassa %.2f == precedente + vendite - canone" % expected)
+	# Giorno successivo: sospensione di incassi e canoni.
+	var cash_s: float = g3.cash
+	g3.advance_day()  # giorno 32
+	_check(g3.cash == cash_s, "giorno dopo la scadenza: sospeso (nessun incasso/canone)")
+	_check(int(m3["stock"]) == stock_b - sales, "sospensione: stock invariato")
+	# Grazia: 7 giorni, rinnovabile fino all'ultimo (giorno 38 = 31 + 7).
+	while g3.day < 38:
+		g3.advance_day()
+	_check(g3.day == 38, "giorno 38: ultimo giorno di grazia (31 + 7)")
+	_check(bool(g3._location("station")["unlocked"]) == true, "grazia: locazione non ancora persa")
+	# L'avviso di grazia precede il riepilogo giornaliero: ultime due righe.
+	var n3: int = g3.log_lines.size()
+	var tail3: String = str(g3.log_lines[n3 - 2]) + "\n" + str(g3.log_lines[n3 - 1])
+	_check(tail3.find("Ultimo giorno per rinnovare") != -1, "grazia: avviso ultimo giorno al giorno 38")
+	g3.renew_concession("station")
+	_check(bool(c3["scaduta"]) == false, "grazia: rinnovo possibile fino all'ultimo giorno")
+	_check(int(c3["scade_al"]) == 68, "grazia: rinnovo al giorno 38 -> nuova scadenza 68")
+	_check(int(c3["rinnovi"]) == 1, "grazia: contatore rinnovi = 1")
+	# Dopo il rinnovo il giorno successivo è di nuovo attivo (canone).
+	g3.advance_day()  # giorno 39
+	var last39: String = g3.log_lines[g3.log_lines.size() - 1]
+	_check(last39.find("canoni €%.2f" % float(c3["canone"])) != -1, "dopo il rinnovo: canone di nuovo attivo")
+
+	# Perdita naturale dal giorno successivo alla fine della grazia.
+	var g4 = load("res://src/core/GameState.gd").new()
+	g4.call("_ready")
+	_instances.append(g4)
+	g4.cash = 5000.0
+	g4.submit_bid("station", g4.rival_bid("station"))
+	g4.buy_machine("station")
+	var c4: Dictionary = g4._location("station")["concessione"]
+	while g4.day < 38:
+		g4.advance_day()
+	_check(g4.day == 38 and bool(c4["scaduta"]) == true, "giorno 38: ancora in grazia (scadenza 31 + 7)")
+	_check(bool(g4._location("station")["unlocked"]) == true, "giorno 38: locazione ancora posseduta")
+	g4.advance_day()  # giorno 39: oltre la grazia
+	_check(bool(g4._location("station")["unlocked"]) == false, "giorno 39: perdita dal giorno dopo la grazia")
+	_check(g4._location("station")["machine"] == null, "giorno 39: distributore rimosso")
 
 	print("=== Fine test: %d fallimenti ===" % _failures)
 	for gs in _instances:

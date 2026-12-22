@@ -212,11 +212,15 @@ func _rebuild_panel() -> void:
 	var info_text := "Transito: %d/giorno" % int(loc["traffic"])
 	if loc["unlocked"]:
 		var left: int = int(c["scade_al"]) - int(game.day)
-		if String(loc["tipo"]) == "pubblico":
+		if bool(c["scaduta"]):
+			var deadline: int = int(c["scade_al"]) + GameData.GRACE_DAYS
+			info_text += "   ·   Concessione scaduta: rinnova entro il giorno %d" % deadline
+		elif String(loc["tipo"]) == "pubblico":
 			info_text += "   ·   Concessione: %d gg · canone €%.2f/giorno" % [left, float(c["canone"])]
 		else:
 			info_text += "   ·   Contratto: %d gg" % left
 	var info := _label(info_text, 13)
+	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	info.modulate = Color(1, 1, 1, 0.7)
 	vbox.add_child(info)
 
@@ -500,12 +504,16 @@ func _build_rinnovo_ui(vbox: VBoxContainer, loc: Dictionary) -> void:
 
 	vbox.add_child(_label("⚠ Concessione scaduta — %s" % loc["name"], 20))
 
-	var info1 := _label("Il distributore è sospeso: nessun incasso finché non rinnovi.", 14)
+	var info1 := _label("Dopo il giorno di scadenza, incassi e canoni sono sospesi fino al rinnovo.", 14)
+	info1.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	info1.modulate = Color(1, 0.6, 0.5)
 	vbox.add_child(info1)
 
-	var info2 := _label("Rinnova entro il giorno %d (ancora %d giorni), poi perdi la locazione." \
-			% [deadline, left], 13)
+	var renewal_window := "Rinnova entro il giorno %d incluso (ancora %d giorni)." % [deadline, left]
+	if left == 0:
+		renewal_window = "Oggi è l’ultimo giorno per rinnovare."
+	var info2 := _label("%s Poi perdi la locazione e l’eventuale distributore." % renewal_window, 13)
+	info2.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	info2.modulate = Color(1, 1, 1, 0.7)
 	vbox.add_child(info2)
 
