@@ -3,6 +3,7 @@ extends Control
 const PRODUCT_ICONS := preload("res://assets/ui/prodotti.png")
 const PRODUCT_ICON_SIZE := Vector2(16, 16)
 const PRODUCT_ICON_ORDER := ["water", "soda", "coffee", "snack", "energy", "sandwich"]
+const CareerRules := preload("res://src/core/CareerRules.gd")
 
 # ---------------------------------------------------------------------------
 # Main: orchestra la mappa (CityMap), l'HUD e il pannello di dettaglio.
@@ -22,6 +23,7 @@ var log_label: RichTextLabel
 var guide_label: Label
 var save_notice: Label
 var price_save_timer: Timer
+var next_day: Button
 
 # Pannello di dettaglio
 var panel_backdrop: ColorRect
@@ -32,6 +34,7 @@ var selected_loc_id := ""
 var modal_backdrop: ColorRect
 var modal_panel: PanelContainer
 var modal_loc_id := ""
+var showing_career_end := false
 
 var menu_root: ColorRect
 var menu_resume: Button
@@ -132,7 +135,7 @@ func _build_hud() -> void:
 	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	top_h.add_child(spacer)
 
-	var next_day := Button.new()
+	next_day = Button.new()
 	next_day.text = "Avanza giorno  ▶"
 	next_day.add_theme_font_size_override("font_size", 15)
 	next_day.pressed.connect(game.advance_day)
@@ -142,6 +145,11 @@ func _build_hud() -> void:
 	network_button.text = "Rete"
 	network_button.pressed.connect(_show_network)
 	top_h.add_child(network_button)
+
+	var objectives_button := Button.new()
+	objectives_button.text = "Obiettivi"
+	objectives_button.pressed.connect(_show_objectives)
+	top_h.add_child(objectives_button)
 
 	var menu_button := Button.new()
 	menu_button.text = "Menu"
@@ -267,6 +275,8 @@ func _resume_game() -> void:
 		playing = true
 		save_notice.hide()
 	menu_root.hide()
+	if _career_ended() and not showing_career_end:
+		_show_career_end()
 
 
 func _request_new_game() -> void:
@@ -543,6 +553,8 @@ func _build_modal() -> void:
 
 
 func _on_modal_backdrop_input(event: InputEvent) -> void:
+	if showing_career_end:
+		return
 	if event is InputEventMouseButton \
 			and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
 		_hide_modal()
@@ -652,8 +664,73 @@ func _network_alerts(loc: Dictionary) -> String:
 
 func _hide_modal() -> void:
 	modal_loc_id = ""
+	showing_career_end = false
 	modal_backdrop.visible = false
 	modal_panel.visible = false
+
+
+func _show_objectives() -> void:
+	var contents := _new_modal_contents()
+	contents.add_child(_label("Obiettivi d’impresa", 20))
+	if game.career_result == "sandbox":
+		contents.add_child(_label("Obiettivi raggiunti · gestione libera", 16))
+	else:
+		var intro := _label("Mantieni tutti e tre gli obiettivi per %d giorni consecutivi." % CareerRules.REQUIRED_DAYS)
+		intro.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		contents.add_child(intro)
+	_add_career_stats(contents)
+	var close := Button.new()
+	close.text = "Chiudi"
+	close.pressed.connect(_hide_modal)
+	contents.add_child(close)
+	modal_loc_id = ""
+	modal_backdrop.show()
+	modal_panel.show()
+
+
+func _show_career_end() -> void:
+	_hide_panel()
+	var contents := _new_modal_contents()
+	var won: bool = game.career_result == "won"
+	contents.add_child(_label("Impresa riuscita!" if won else "Impresa chiusa", 24))
+	var reason := "Hai mantenuto tutti gli obiettivi: ora puoi continuare in gestione libera." if won \
+			else "Nessun distributore può vendere e la cassa non permette di riprendere l’attività."
+	var explanation := _label(reason, 15)
+	explanation.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	contents.add_child(explanation)
+	contents.add_child(_label("Giorno %d · Cassa €%.2f" % [game.day, game.cash], 16))
+	_add_career_stats(contents)
+
+	var action := Button.new()
+	action.text = "Continua in gestione libera" if won else "Torna al menu"
+	action.pressed.connect(func() -> void:
+		if won:
+			game.continue_career()
+			_hide_modal()
+		else:
+			_show_menu()
+	)
+	contents.add_child(action)
+	modal_loc_id = ""
+	showing_career_end = true
+	modal_backdrop.show()
+	modal_panel.show()
+
+
+func _add_career_stats(contents: VBoxContainer) -> void:
+	var progress := CareerRules.objectives(game)
+	contents.add_child(_label("Distributori operativi: %d / %d" \
+			% [progress["machines"], CareerRules.REQUIRED_MACHINES], 15))
+	contents.add_child(_label("Margine nella settimana: €%.2f / €%.2f" \
+			% [progress["margin"], CareerRules.REQUIRED_MARGIN], 15))
+	contents.add_child(_label("Reputazione: %d / %d" \
+			% [int(progress["reputation"]), int(CareerRules.REQUIRED_REPUTATION)], 15))
+	contents.add_child(_label("Giorni consecutivi: %d / %d" \
+			% [game.goal_days, CareerRules.REQUIRED_DAYS], 15))
+
+
+func _career_ended() -> bool:
+	return game.career_result == "won" or game.career_result == "lost"
 
 
 func _build_bando_ui(vbox: VBoxContainer, loc: Dictionary) -> void:
@@ -820,7 +897,9 @@ func _preferred_names(loc: Dictionary) -> String:
 
 func _on_changed() -> void:
 	_refresh()
-	if panel.visible and selected_loc_id != "":
+	if _career_ended() and not showing_career_end:
+		_show_career_end()
+	elif panel.visible and selected_loc_id != "":
 		_rebuild_panel()
 
 
@@ -828,6 +907,7 @@ func _refresh() -> void:
 	cash_label.text = "💶 €%.2f" % game.cash
 	day_label.text = "📅 Giorno %d" % game.day
 	rep_label.text = "⭐ %d/100" % int(game.reputation)
+	next_day.disabled = _career_ended()
 
 	var txt := ""
 	for line in game.log_lines:

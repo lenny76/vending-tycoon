@@ -61,7 +61,28 @@ func _run() -> void:
 		if icon == null or icon.get_size() != Vector2(16, 16):
 			_finish("Icona del prodotto mancante o di dimensione errata.")
 			return
+	app._hide_panel()
+	if not _click_button(app, "Obiettivi") or not app.modal_panel.visible:
+		_finish("Il pulsante Obiettivi non apre il progresso della carriera.")
+		return
+	app._hide_modal()
+	game.cash = 0.0
+	game.advance_day()
+	if not app.showing_career_end or not app.next_day.disabled:
+		_finish("La sconfitta non mostra il finale o non blocca l’avanzamento.")
+		return
+	if not _click_button(app.modal_panel, "Torna al menu") or not app.menu_root.visible:
+		_finish("Il finale non permette di tornare al menu.")
+		return
 	_finish("")
+
+
+func _click_button(parent: Node, text: String) -> bool:
+	for button in parent.find_children("*", "Button", true, false):
+		if button.visible and button.text == text:
+			_click(button.get_global_rect().get_center())
+			return true
+	return false
 
 
 func _click(point: Vector2) -> void:
@@ -79,7 +100,7 @@ func _finish(failure: String) -> void:
 		if FileAccess.file_exists(path):
 			DirAccess.remove_absolute(path)
 	if failure.is_empty():
-		print("OK: Nuova partita, bando, vista Rete e icone dei prodotti verificati tramite clic GUI.")
+		print("OK: menu, bando, rete, prodotti, obiettivi e finale verificati tramite clic GUI.")
 		quit()
 	else:
 		push_error(failure)

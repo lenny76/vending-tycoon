@@ -4,6 +4,14 @@ Le novità e le correzioni rilevanti per chi gioca vengono raccolte sotto **In s
 
 ## In sviluppo
 
+## 0.4.0 — 2026-12-22
+
+### Aggiunte
+
+- Obiettivi d’impresa: tre distributori operativi, almeno €80 di margine nei sette giorni precedenti e reputazione 55, mantenuti per tre giorni consecutivi.
+- Riepilogo di vittoria o sconfitta, con possibilità di continuare in gestione libera dopo la vittoria.
+- Il progresso della carriera e l’esito vengono salvati automaticamente, con compatibilità per le partite precedenti.
+
 ## 0.3.0 — 2026-12-22
 
 ### Aggiunte

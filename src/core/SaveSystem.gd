@@ -28,6 +28,7 @@ extends RefCounted
 # ---------------------------------------------------------------------------
 
 const SCHEMA_VERSION := 1
+const CareerRules := preload("res://src/core/CareerRules.gd")
 
 # Percorso del salvataggio principale (sovrascrivibile dai test).
 static var save_path := "user://vending_save.json"
@@ -126,6 +127,14 @@ static func validate_snapshot(data: Variant) -> Error:
 	# valida prima di applicare lo snapshot.
 	var fin: Variant = dict.get("finanze", null)
 	if fin != null and not _validate_finanze(fin):
+		return ERR_FILE_CORRUPT
+	var result: Variant = dict.get("career_result", "active")
+	var goal_days: Variant = dict.get("goal_days", 0)
+	if typeof(result) != TYPE_STRING or result not in ["active", "won", "lost", "sandbox"]:
+		return ERR_FILE_CORRUPT
+	if not _is_int(goal_days) or int(goal_days) < 0 or int(goal_days) > CareerRules.REQUIRED_DAYS:
+		return ERR_FILE_CORRUPT
+	if (result in ["won", "sandbox"]) != (int(goal_days) == CareerRules.REQUIRED_DAYS):
 		return ERR_FILE_CORRUPT
 	return OK
 

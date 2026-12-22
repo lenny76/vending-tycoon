@@ -30,6 +30,7 @@ La build web è automatica: a ogni push su `main`, GitHub Actions esporta il gio
 - **Preferenze**: ogni luogo gradisce certi prodotti (+25% domanda) — scegli con cura
 - "Avanza giorno" → incassi, canoni, variazione della cassa e motivi delle vendite mancate
 - **Rete** → margini di cassa degli ultimi sette giorni e avvisi su scorte, guasti e rinnovi.
+- **Obiettivi** → vinci mantenendo per tre giorni consecutivi almeno tre distributori operativi, €80 di margine negli ultimi sette giorni e reputazione 55. Dopo la vittoria puoi continuare in gestione libera.
 - Trascina = sposta la mappa · rotellina = zoom
 
 ## 📁 Struttura
@@ -49,7 +50,7 @@ tools/test_*.gd          test headless per interfaccia, concessioni e salvataggi
 
 ## 🗺️ Roadmap
 
-**Stato attuale: v0.3.0.** La città ha sei quartieri su una mappa fissa 64×40. Si può partire dalla Stazione o dalla Palestra, gestire i distributori nella vista Rete e riprendere la partita salvata. I test precedono la pubblicazione web.
+**Stato attuale: v0.4.0.** La città ha sei quartieri su una mappa fissa 64×40. Si può partire dalla Stazione o dalla Palestra e giocare fino al finale, con progressi e risultati salvati automaticamente. I test precedono la pubblicazione web.
 
 **Obiettivo v1.0:** una partita completa su Windows e web, in cui il giocatore parte con una sola macchina, costruisce una rete redditizia e raggiunge un traguardo chiaro. Durata di riferimento: 45–90 minuti, da confermare con i playtest.
 

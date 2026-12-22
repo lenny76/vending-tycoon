@@ -33,12 +33,15 @@ signal changed
 signal save_failed(error: Error)
 
 const MAX_LOG_LINES := 60
+const CareerRules := preload("res://src/core/CareerRules.gd")
 # Finestra mobile di location_finances: ultimi N giorni, giorno corrente incluso.
 const FINANCE_WINDOW_DAYS := 7
 
 var cash := 600.0
 var day := 1
 var reputation := 50.0
+var career_result := "active"
+var goal_days := 0
 
 var locations: Array = []
 var log_lines: Array[String] = []
@@ -87,6 +90,8 @@ func start_new_game() -> Error:
 	var previous_cash := cash
 	var previous_day := day
 	var previous_reputation := reputation
+	var previous_result := career_result
+	var previous_goal_days := goal_days
 	var previous_locations := locations.duplicate()
 	var previous_log := log_lines.duplicate()
 	var previous_finanze: Dictionary = finanze_storico.duplicate(true)
@@ -96,6 +101,8 @@ func start_new_game() -> Error:
 		cash = previous_cash
 		day = previous_day
 		reputation = previous_reputation
+		career_result = previous_result
+		goal_days = previous_goal_days
 		locations = previous_locations
 		log_lines.assign(previous_log)
 		finanze_storico = previous_finanze
@@ -120,6 +127,8 @@ func load_saved_game() -> Error:
 	day = int(snapshot["day"])
 	cash = float(snapshot["cash"])
 	reputation = clampf(float(snapshot["reputation"]), 0.0, 100.0)
+	career_result = snapshot.get("career_result", "active")
+	goal_days = int(snapshot.get("goal_days", 0))
 	_apply_snapshot(snapshot)
 	_session_active = true
 	_autosave_suspended = true
@@ -148,6 +157,8 @@ func _reset_state() -> void:
 	cash = 600.0
 	day = 1
 	reputation = 50.0
+	career_result = "active"
+	goal_days = 0
 	log_lines.clear()
 	finanze_storico.clear()
 	_init_locations()
@@ -186,6 +197,8 @@ func _build_snapshot() -> Dictionary:
 		"day": day,
 		"cash": cash,
 		"reputation": reputation,
+		"career_result": career_result,
+		"goal_days": goal_days,
 		"locations": locs,
 		"finanze": _serialize_finanze(),
 		"log_lines": log_lines.duplicate(),
@@ -583,6 +596,8 @@ func repair(location_id: String) -> void:
 # --- Simulazione del giorno ------------------------------------------------
 
 func advance_day() -> void:
+	if career_result == "won" or career_result == "lost":
+		return
 	day += 1
 	var revenue := 0.0
 	var canone_total := 0.0
@@ -637,7 +652,28 @@ func advance_day() -> void:
 	_prune_finanze()
 	_log("— Giorno %d: incassi €%.2f · canoni €%.2f · variazione %+.2f € · saldo €%.2f —" \
 			% [day, revenue, canone_total, revenue - canone_total, cash])
+	if _session_active and career_result == "active":
+		_update_career()
 	changed.emit()
+
+
+func _update_career() -> void:
+	if CareerRules.meets_objectives(CareerRules.objectives(self)):
+		goal_days += 1
+		if goal_days == CareerRules.REQUIRED_DAYS:
+			career_result = "won"
+			_log("Hai raggiunto tutti gli obiettivi: impresa riuscita!")
+	else:
+		goal_days = 0
+		if not CareerRules.can_recover(self):
+			career_result = "lost"
+			_log("Impresa chiusa: nessuna macchina può vendere e la cassa non permette di ripartire.")
+
+
+func continue_career() -> void:
+	if career_result == "won":
+		career_result = "sandbox"
+		changed.emit()
 
 
 func _simulate_machine(loc: Dictionary) -> float:
