@@ -120,9 +120,9 @@ func _build_hud() -> void:
 	log_panel.anchor_right = 1.0
 	log_panel.anchor_bottom = 1.0
 	log_panel.offset_left = 8.0
-	log_panel.offset_top = -78.0
+	log_panel.offset_top = -98.0
 	log_panel.offset_right = -8.0
-	log_panel.offset_bottom = -8.0
+	log_panel.offset_bottom = -28.0
 	log_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(log_panel)
 
@@ -132,6 +132,15 @@ func _build_hud() -> void:
 	log_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	log_label.add_theme_font_size_override("normal_font_size", 13)
 	log_panel.add_child(log_label)
+
+	var version: String = ProjectSettings.get_setting("application/config/version")
+	var build_timestamp: String = ProjectSettings.get_setting("application/config/build_timestamp")
+	var build_label := _label("v%s · %s" % [version, build_timestamp], 12)
+	build_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	build_label.add_theme_color_override("font_outline_color", Color.BLACK)
+	build_label.add_theme_constant_override("outline_size", 4)
+	root.add_child(build_label)
+	build_label.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT, Control.PRESET_MODE_MINSIZE, 8)
 
 
 # --- Pannello di dettaglio --------------------------------------------------

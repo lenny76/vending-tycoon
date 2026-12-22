@@ -4,6 +4,11 @@ Le novità e le correzioni rilevanti per chi gioca vengono raccolte sotto **In s
 
 ## In sviluppo
 
+### Aggiunte
+
+- Versione del gioco con data e ora della build in basso a destra, aggiornata automaticamente per ogni export pubblicato sul web.
+- Mappa cittadina più grande e passanti che camminano soltanto sulle strade.
+
 ## 0.1.0 — 2026-12-22
 
 ### Aggiunte

@@ -73,6 +73,8 @@ jobs:
       - name: Export web
         run: |
           set -euo pipefail
+          build_timestamp="$(date -u '+%d/%m/%Y %H:%M UTC')"
+          sed -i "s|^config/build_timestamp=.*|config/build_timestamp=\"${build_timestamp}\"|" project.godot
           mkdir -p build
           ~/godot-tools/Godot --headless --path . --export-release "Web" build/index.html
           ls -la build

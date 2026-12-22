@@ -5,6 +5,8 @@ extends Node2D
 # È una "vista" su GameState: si ridisegna a ogni game.changed (e ogni frame
 # per i cittadini). Layout fisso da MapData; il click su un quartiere senza
 # concessione valida viene inoltrato a Main (bando / accordo / rinnovo).
+# I passanti decorativi camminano SOLO sulle strade: corsie assiali ricavate
+# da MapData.ROADS (estremi + incroci), senza interpolazioni fuori strada.
 # ---------------------------------------------------------------------------
 
 signal machine_clicked(location_id: String)
@@ -17,8 +19,13 @@ const CITIZEN_COUNT := 60
 const ZOOM_MIN := 0.6
 const ZOOM_MAX := 4.0
 const DRAG_THRESHOLD := 6.0
+const SWITCH_CHANCE := 0.4        # probabilità di cambiare strada a un incrocio
+const SWITCH_COOLDOWN := 0.6      # s di attesa prima di un altro cambio (niente oscillazioni)
+const LANE_MARGIN := 6.0          # i segmenti corsia restano dentro i bordi strada
+const LANE_OFF := 9.0             # offset laterale massimo del passante dal centro strada
 
 var _citizens: Array = []
+var _lanes: Array = []
 var _hover: Dictionary = {}
 var _fit_done := false
 
@@ -34,24 +41,136 @@ func _ready() -> void:
 	camera = Camera2D.new()
 	add_child(camera)
 	camera.make_current()
+	_build_lanes()
 	_seed_citizens()
 
 
-# --- Cittadini (puntini che vagano per la città) --------------------------
+# --- Cittadini (passanti che camminano solo sulle strade) -------------------
+# Modello semplice ricavato da MapData.ROADS: ogni strada diventa una corsia
+# assiale — un segmento con due estremi (i bordi della strada) e gli incroci
+# (i punti in cui un'altra strada la attraversa). I passanti percorrono la
+# corsia con un offset laterale fisso, invertono agli estremi e agli
+# incroci possono cambiare strada. La posizione è sempre
+# proiettata sulla corsia: mai interpolazioni fuori dalle strade.
+
+func _build_lanes() -> void:
+	_lanes.clear()
+	var t := float(MapData.TILE)
+	for r in MapData.ROADS:
+		var pos: Vector2 = r.position * t
+		var size: Vector2 = r.size * t
+		var a := Vector2.ZERO
+		var b := Vector2.ZERO
+		var dir := Vector2.ZERO
+		var perp := Vector2.ZERO
+		if size.x >= size.y:
+			# Strada orizzontale: corsia lungo x, al centro della sede stradale.
+			var cy := pos.y + size.y / 2.0
+			a = Vector2(pos.x + LANE_MARGIN, cy)
+			b = Vector2(pos.x + size.x - LANE_MARGIN, cy)
+			dir = Vector2.RIGHT
+			perp = Vector2.DOWN
+		else:
+			# Strada verticale: corsia lungo y.
+			var cx := pos.x + size.x / 2.0
+			a = Vector2(cx, pos.y + LANE_MARGIN)
+			b = Vector2(cx, pos.y + size.y - LANE_MARGIN)
+			dir = Vector2.DOWN
+			perp = Vector2.RIGHT
+		_lanes.append({"a": a, "b": b, "dir": dir, "perp": perp,
+				"len": (b - a).length(), "cross": []})
+	# Incroci: per ogni corsia, i punti in cui una corsia ortogonale la
+	# attraversa, con la coordinata lungo la corsia stessa.
+	for i in range(_lanes.size()):
+		var l: Dictionary = _lanes[i]
+		for j in range(_lanes.size()):
+			if i == j or absf(l["dir"].dot(_lanes[j]["dir"])) > 0.5:
+				continue  # se stessa o parallele: nessun incrocio
+			var o: Dictionary = _lanes[j]
+			var si: float = (o["a"] - l["a"]).dot(l["dir"])
+			var sj: float = (l["a"] - o["a"]).dot(o["dir"])
+			if si >= 0.0 and si <= float(l["len"]) and sj >= 0.0 and sj <= float(o["len"]):
+				l["cross"].append({"lane": j, "s": si})
+
 
 func _seed_citizens() -> void:
 	_citizens.clear()
+	if _lanes.is_empty():
+		return
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 20261222
 	for i in range(CITIZEN_COUNT):
 		var shade := rng.randf()
-		_citizens.append({
-			"pos": Vector2(rng.randf() * MapData.WORLD_W, rng.randf() * MapData.WORLD_H),
-			"vel": Vector2.RIGHT.rotated(rng.randf() * TAU) * rng.randf_range(10.0, 26.0),
+		var lane := i % _lanes.size()  # distribuzione uniforme sulle strade
+		var l: Dictionary = _lanes[lane]
+		var c := {
+			"lane": lane,
+			"s": rng.randf() * float(l["len"]),
+			"dir": 1.0 if rng.randf() < 0.5 else -1.0,
+			"off": rng.randf_range(-LANE_OFF, LANE_OFF),
+			"speed": rng.randf_range(10.0, 26.0),
 			"color": Color8(210, 195, 175).lightened(shade * 0.35).darkened(rng.randf() * 0.2),
-			"t": rng.randf() * 2.0,
-		})
+			"cool": 0.0,
+		}
+		c["pos"] = _citizen_pos(c)
+		_citizens.append(c)
 
+
+func _citizen_pos(c: Dictionary) -> Vector2:
+	var l: Dictionary = _lanes[int(c["lane"])]
+	return l["a"] + l["dir"] * float(c["s"]) + l["perp"] * float(c["off"])
+
+
+func _move_citizens(delta: float) -> void:
+	for c in _citizens:
+		c["cool"] = maxf(0.0, float(c["cool"]) - delta)
+		var l: Dictionary = _lanes[int(c["lane"])]
+		var s0: float = float(c["s"])
+		var s1: float = s0 + float(c["dir"]) * float(c["speed"]) * delta
+		# Incrocio attraversato in questo passo: a volte il passante cambia strada.
+		var switched := false
+		if float(c["cool"]) <= 0.0:
+			for x in l["cross"]:
+				if _crossed_between(s0, s1, float(x["s"])):
+					if randf() < SWITCH_CHANCE:
+						switched = _switch_lane(c, int(x["lane"]), float(x["s"]))
+					break
+		if switched:
+			c["cool"] = SWITCH_COOLDOWN
+			c["pos"] = _citizen_pos(c)
+			continue
+		# Estremi della corsia: andata e ritorno (si resta sempre sulla strada).
+		var ln := float(l["len"])
+		if s1 < 0.0:
+			s1 = -s1
+			c["dir"] = -float(c["dir"])
+		elif s1 > ln:
+			s1 = 2.0 * ln - s1
+			c["dir"] = -float(c["dir"])
+		c["s"] = clampf(s1, 0.0, ln)
+		c["pos"] = _citizen_pos(c)
+
+
+# Agli incroci il passante può passare alla corsia ortogonale: la nuova
+# coordinata è la proiezione del punto d'incrocio sulla corsia di destinazione.
+func _switch_lane(c: Dictionary, target: int, cross_s: float) -> bool:
+	var l: Dictionary = _lanes[int(c["lane"])]
+	var pos: Vector2 = l["a"] + l["dir"] * cross_s + l["perp"] * float(c["off"])
+	var o: Dictionary = _lanes[target]
+	var s: float = (pos - o["a"]).dot(o["dir"])
+	if s < 0.0 or s > float(o["len"]):
+		return false
+	c["lane"] = target
+	c["s"] = s
+	c["dir"] = 1.0 if randf() < 0.5 else -1.0
+	return true
+
+
+func _crossed_between(a: float, b: float, x: float) -> bool:
+	return (a < x and x <= b) or (b < x and x <= a)
+
+
+# --- Loop e camera -----------------------------------------------------------
 
 func _process(delta: float) -> void:
 	if not _fit_done:
@@ -70,25 +189,26 @@ func _fit_camera() -> void:
 	_fit_done = true
 
 
-func _move_citizens(delta: float) -> void:
+# Mantiene la visuale dentro i bordi della mappa: il pan non si "perde"
+# nemmeno con la mappa allargata; se l'intera mappa entra nel viewport,
+# la centratura resta quella di _fit_camera.
+func _clamp_camera() -> void:
+	var vp := get_viewport().get_visible_rect().size
 	var w := float(MapData.WORLD_W)
 	var h := float(MapData.WORLD_H)
-	for c in _citizens:
-		var pos: Vector2 = c["pos"]
-		var vel: Vector2 = c["vel"]
-		pos += vel * delta
-		if pos.x < 0.0 or pos.x > w:
-			vel.x = -vel.x
-			pos.x = clampf(pos.x, 0.0, w)
-		if pos.y < 0.0 or pos.y > h:
-			vel.y = -vel.y
-			pos.y = clampf(pos.y, 0.0, h)
-		c["t"] = float(c["t"]) - delta
-		if float(c["t"]) <= 0.0:
-			vel = vel.rotated(randf_range(-0.7, 0.7))
-			c["t"] = randf_range(1.0, 3.0)
-		c["pos"] = pos
-		c["vel"] = vel
+	var hx := vp.x / (2.0 * camera.zoom.x)
+	var hy := vp.y / (2.0 * camera.zoom.y)
+	var cx: float = camera.position.x
+	var cy: float = camera.position.y
+	if hx * 2.0 >= w:
+		cx = w / 2.0
+	else:
+		cx = clampf(cx, hx, w - hx)
+	if hy * 2.0 >= h:
+		cy = h / 2.0
+	else:
+		cy = clampf(cy, hy, h - hy)
+	camera.position = Vector2(cx, cy)
 
 
 # --- Coordinate ------------------------------------------------------------
@@ -130,6 +250,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				_moved = true
 			if _moved:
 				camera.position = _cam_start - ds / camera.zoom.x
+				_clamp_camera()
 		_update_hover(event.position)
 
 
@@ -139,6 +260,7 @@ func _zoom_at(s: Vector2, factor: float) -> void:
 	camera.zoom = Vector2(nz, nz)
 	var after := _screen_to_world(s)
 	camera.position += before - after
+	_clamp_camera()
 
 
 func _district_at(w: Vector2) -> Dictionary:
