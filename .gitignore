@@ -1,0 +1,13 @@
+# Godot 4 specific
+.godot/
+
+# motore bundlato nel progetto (autonomo) — non committare il binario
+godot/
+
+# Visualization profiles
+*.translation
+*.translationDB
+
+# Imported assets (regenerabili)
+# Uncomment if you don't want to track imports:
+# import/

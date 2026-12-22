@@ -1,0 +1,26 @@
+; Project configuration - Vending Tycoon
+; Engine: Godot 4.6
+config_version=5
+
+[application]
+
+config/name="Vending Tycoon"
+run/main_scene="res://src/Main.tscn"
+config/features=PackedStringArray("4.6", "GL Compatibility")
+
+[autoload]
+
+Game="*res://src/core/GameState.gd"
+
+[display]
+
+window/size/viewport_width=1100
+window/size/viewport_height=720
+window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+environment/defaults/default_clear_color=Color(0.11, 0.12, 0.15, 1)
