@@ -3,10 +3,15 @@ extends Node2D
 # ---------------------------------------------------------------------------
 # CityMap: renderizza la città 8-bit vista dall'alto e gestisce l'input.
 # È una "vista" su GameState: si ridisegna a ogni game.changed (e ogni frame
-# per i cittadini). Layout fisso da MapData; il click su un quartiere senza
-# concessione valida viene inoltrato a Main (bando / accordo / rinnovo).
-# I passanti decorativi camminano SOLO sulle strade: corsie assiali ricavate
-# da MapData.ROADS (estremi + incroci), senza interpolazioni fuori strada.
+# per i cittadini). Il layout ATTIVO (v0.5.0) deriva dal seme di partita:
+# MapData.layout_for_seed(game.seed) — seme 0 = layout predefinito/legacy.
+# Al cambio di seme (nuova partita / caricamento) corsie, quartieri, pad e
+# passanti vengono ricostruiti; gli altri "changed" non toccano la mappa.
+# Il click su un quartiere senza concessione valida viene inoltrato a Main
+# (bando / accordo / rinnovo).
+# I passanti decorativi camminano SOLO sulle strade del layout attivo: corsie
+# assiali ricavate dalle strade (estremi + incroci), senza interpolazioni
+# fuori strada.
 # ---------------------------------------------------------------------------
 
 signal machine_clicked(location_id: String)
@@ -39,6 +44,11 @@ var _walk_clock := 0.0
 var _hover: Dictionary = {}
 var _fit_done := false
 
+# Layout ATTIVO (v0.5.0): MapData.layout_for_seed(game.seed). _layout_seed è
+# la sentinella del cambio di layout (-1 = ancora non costruito).
+var _layout: Dictionary = {}
+var _layout_seed := -1
+
 # pan
 var _dragging := false
 var _moved := false
@@ -52,22 +62,41 @@ func _ready() -> void:
 	camera = Camera2D.new()
 	add_child(camera)
 	camera.make_current()
+	game.changed.connect(_on_game_changed)
+	_rebuild_layout()
+
+
+# Ricostruisce il layout attivo dal seme di partita (v0.5.0): al cambio di
+# seme (nuova partita, caricamento) rigenera corsie, quartieri e passanti.
+# Gli altri "changed" (mutazioni economiche) escono subito: la mappa non
+# cambia con l'economia.
+func _rebuild_layout() -> void:
+	var s := int(game.seed)
+	if s == _layout_seed:
+		return
+	_layout_seed = s
+	_layout = MapData.layout_for_seed(s)
 	_build_lanes()
 	_seed_citizens()
+	queue_redraw()
+
+
+func _on_game_changed() -> void:
+	_rebuild_layout()
 
 
 # --- Cittadini (passanti che camminano solo sulle strade) -------------------
-# Modello semplice ricavato da MapData.ROADS: ogni strada diventa una corsia
-# assiale — un segmento con due estremi (i bordi della strada) e gli incroci
-# (i punti in cui un'altra strada la attraversa). I passanti percorrono la
-# corsia con un offset laterale fisso, invertono agli estremi e agli
-# incroci possono cambiare strada. La posizione è sempre
+# Modello semplice ricavato dalle strade del layout ATTIVO: ogni strada
+# diventa una corsia assiale — un segmento con due estremi (i bordi della
+# strada) e gli incroci (i punti in cui un'altra strada la attraversa). I
+# passanti percorrono la corsia con un offset laterale fisso, invertono agli
+# estremi e agli incroci possono cambiare strada. La posizione è sempre
 # proiettata sulla corsia: mai interpolazioni fuori dalle strade.
 
 func _build_lanes() -> void:
 	_lanes.clear()
 	var t := float(MapData.TILE)
-	for r in MapData.ROADS:
+	for r in _layout.get("roads", []):
 		var pos: Vector2 = r.position * t
 		var size: Vector2 = r.size * t
 		var a := Vector2.ZERO
@@ -109,7 +138,9 @@ func _seed_citizens() -> void:
 	if _lanes.is_empty():
 		return
 	var rng := RandomNumberGenerator.new()
-	rng.seed = 20261222
+	# Seme della folla derivato dal seme di partita (deterministico): stesso
+	# seme => stessi passanti, semi diversi => folla diversa.
+	rng.seed = 20261222 + int(game.seed)
 	for i in range(CITIZEN_COUNT):
 		var lane := i % _lanes.size()  # distribuzione uniforme sulle strade
 		var l: Dictionary = _lanes[lane]
@@ -275,8 +306,17 @@ func _zoom_at(s: Vector2, factor: float) -> void:
 
 
 func _district_at(w: Vector2) -> Dictionary:
-	for d in MapData.DISTRICTS:
+	for d in _layout.get("districts", []):
 		if _tile_rect(d["rect"]).has_point(w):
+			return d
+	return {}
+
+
+# Entry del quartiere nel layout ATTIVO (per id): {} se assente. Usata da
+# test e da qualsiasi codice che debba risolvere un id locazione in lotto.
+func _district_by_id(id: String) -> Dictionary:
+	for d in _layout.get("districts", []):
+		if String(d["id"]) == id:
 			return d
 	return {}
 
@@ -312,22 +352,22 @@ func _draw() -> void:
 	var t := float(MapData.TILE)
 	# Terreno
 	draw_rect(Rect2(0, 0, MapData.WORLD_W, MapData.WORLD_H), MapData.COL["ground"])
-	# Quartieri (lotti + edifici)
-	for d in MapData.DISTRICTS:
+	# Quartieri (lotti + edifici) — layout attivo
+	for d in _layout.get("districts", []):
 		_draw_district(d)
-	# Strade
-	for r in MapData.ROADS:
+	# Strade — layout attivo
+	for r in _layout.get("roads", []):
 		_draw_road(r)
 	# Pad + distributori
-	for d in MapData.DISTRICTS:
+	for d in _layout.get("districts", []):
 		_draw_pad_and_machine(d)
 	# Cittadini
 	_draw_citizens()
 	# Nomi dei quartieri + overlay blocco
-	for d in MapData.DISTRICTS:
+	for d in _layout.get("districts", []):
 		_draw_district_label(d)
 	# Avvisi sopra gli overlay dei quartieri, vicino al distributore.
-	for d in MapData.DISTRICTS:
+	for d in _layout.get("districts", []):
 		_draw_machine_alert(d)
 	# Hover
 	if not _hover.is_empty():
@@ -379,7 +419,7 @@ func _draw_road(r: Rect2) -> void:
 
 func _draw_pad_and_machine(d: Dictionary) -> void:
 	var loc: Dictionary = game._location(d["id"])
-	var pad := _tile_rect(MapData.pad_for(d))
+	var pad := _tile_rect(MapData.pad_for_in(_layout, d))
 	if loc["unlocked"] and loc["machine"] != null:
 		_draw_machine(pad, loc["machine"])
 	elif loc["unlocked"]:
@@ -429,7 +469,7 @@ func _draw_machine_alert(d: Dictionary) -> void:
 		return
 
 	var font := ThemeDB.fallback_font
-	var center := _tile_rect(MapData.pad_for(d)).get_center()
+	var center := _tile_rect(MapData.pad_for_in(_layout, d)).get_center()
 	var text_width := ceilf(font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x)
 	var badge := Rect2(center + Vector2(48, -9), Vector2(text_width + 19, 19))
 	draw_rect(Rect2(badge.position + Vector2(1, 2), badge.size), Color(0, 0, 0, 0.45))
@@ -466,7 +506,7 @@ func _draw_district_label(d: Dictionary) -> void:
 	# Nei lotti sotto il viale il pad occupa il bordo superiore: separa
 	# insegna e distributore/slot, senza spostare l'area cliccabile.
 	var label_y := lot.position.y
-	if loc["unlocked"] and _tile_rect(MapData.pad_for(d)).position.y == lot.position.y:
+	if loc["unlocked"] and _tile_rect(MapData.pad_for_in(_layout, d)).position.y == lot.position.y:
 		label_y += 40.0
 	var marker_width := 16.0 if locked or expired else 0.0
 	var pos := Vector2(lot.get_center().x - (size.x + marker_width) / 2.0, label_y + 22.0)

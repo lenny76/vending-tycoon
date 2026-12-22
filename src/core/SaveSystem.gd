@@ -16,6 +16,11 @@ extends RefCounted
 # vuoto; se presente, la sua forma è validata prima di applicare lo snapshot.
 # SCHEMA_VERSION resta 1: il campo aggiuntivo è retro-compatibile.
 #
+# Da v0.5.0 lo snapshot include inoltre il campo OPZIONALE "seed" (seme di
+# partita per i layout di mappa alternativi, vedi GameState). Stessa regola:
+# gli snapshot senza "seed" restano validi e si caricano con seed 0 (layout
+# predefinito/legacy); se presente deve essere un intero in [0, 2147483647].
+#
 # Scrittura atomica: file temporaneo -> il salvataggio precedente diventa
 # backup -> sostituzione del file principale. Se la sostituzione fallisce il
 # salvataggio precedente viene ripristinato: non si perdono mai progressi.
@@ -128,6 +133,14 @@ static func validate_snapshot(data: Variant) -> Error:
 	var fin: Variant = dict.get("finanze", null)
 	if fin != null and not _validate_finanze(fin):
 		return ERR_FILE_CORRUPT
+	# Campo opzionale (v0.5.0): seme di partita per i layout di mappa
+	# alternativi. Assente => salvataggi v0.4.x validi (seed 0, layout
+	# predefinito/legacy). Se presente, deve essere un intero valido in
+	# [0, 2147483647] (0 = layout predefinito).
+	if dict.has("seed"):
+		var s: Variant = dict["seed"]
+		if not _is_int(s) or int(s) < 0 or int(s) > 2147483647:
+			return ERR_FILE_CORRUPT
 	var result: Variant = dict.get("career_result", "active")
 	var goal_days: Variant = dict.get("goal_days", 0)
 	if typeof(result) != TYPE_STRING or result not in ["active", "won", "lost", "sandbox"]:

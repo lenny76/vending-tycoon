@@ -74,7 +74,7 @@ jobs:
         timeout-minutes: 2
         run: |
           set -euo pipefail
-          for test in concessioni salvataggio interfaccia economia carriera; do
+          for test in concessioni salvataggio interfaccia economia carriera layout audio; do
             ~/godot-tools/Godot --headless --path . --script "tools/test_${test}.gd"
           done
 

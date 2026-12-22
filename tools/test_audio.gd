@@ -1,0 +1,288 @@
+extends SceneTree
+
+# ---------------------------------------------------------------------------
+# Test headless dell'audio (v0.5.0). Eseguire con:
+#   godot --headless --path . --script tools/test_audio.gd
+# Esce con codice 1 se qualche asserzione fallisce.
+#
+# Copre:
+#  1. Impostazioni (user://vending_settings.json):
+#     - file assente all'avvio => default (0.8) senza crash;
+#     - round-trip: slider del menu => file scritto => reload => valori
+#       ricaricati e applicati ai player (linear_to_db, 0 => -80 dB);
+#     - file corrotto / JSON non numerico => default per chiave, senza crash.
+#  2. Pool: almeno un player per evento con lo stream precaricato, almeno
+#     3 player in totale (sovrapposizioni).
+#  3. Trigger a diff (ispezionabili headless via _suoni_contatore):
+#     - GUASTO: dopo «Avanza giorno» una macchina prima operativa è rotta
+#       => guasto.wav una volta sola; giorno senza vendite (scorte
+#       esaurite) => silenzio;
+#     - MONETE: giorno con vendite => moneta.wav (anche nel giorno in cui
+#       si rompe una macchina: un suono per evento);
+#     - EROGAZIONE: rifornimento riuscito (diff stock) => erogazione.wav
+#       UNA volta per azione (non per unità); rifornimento a pieno o
+#       bloccato (macchina rotta) => silenzio.
+#
+# Usa percorsi di salvataggio e impostazioni ISOLATI (univoci per run) e li
+# ripulisce a fine test: non tocca i dati del giocatore.
+# ---------------------------------------------------------------------------
+
+var save_path := ""
+var settings_file := ""
+var _failures := 0
+
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+
+func _run() -> void:
+	save_path = "user://test_audio_save_%d_%d.json" % [OS.get_process_id(), Time.get_ticks_usec()]
+	settings_file = "user://test_audio_settings_%d_%d.json" % [OS.get_process_id(), Time.get_ticks_usec()]
+	SaveSystem.save_path = save_path
+	# Il percorso impostazioni va fissato PRIMA dell'istanza di Main:
+	# _ready() carica il file all'avvio.
+	MainApp.settings_path = settings_file
+	change_scene_to_file("res://src/Main.tscn")
+	await scene_changed
+	await process_frame
+	var app = current_scene
+
+	# --- Impostazioni: default, round-trip, persistenza, corruzione -------
+	_test_default(app)
+	_test_round_trip(app)
+	app = await _reload()
+	_test_persistenza(app)
+	_write_file(settings_file, "questo non è json {{{")
+	app = await _reload()
+	_test_file_corrotto(app)
+	_write_file(settings_file, '{"volume_monete": "alto", "volume_guasto": 2, "extra": true}')
+	app = await _reload()
+	_test_file_parlacchi(app)
+	_remove_file(settings_file)
+	app = await _reload()
+	_test_file_mancante(app)
+
+	# --- Pool e trigger ---------------------------------------------------
+	_test_pool(app)
+	_test_trigger(app)
+
+	_cleanup()
+	if _failures == 0:
+		print("OK: audio — impostazioni (default, round-trip, persistenza, corruzione), volumi linear_to_db, pool e trigger guasto/monete/erogazione verificati headless.")
+		quit()
+	else:
+		print("=== Fine test: %d fallimenti ===" % _failures)
+		quit(1)
+
+
+# --- Scenari ----------------------------------------------------------------
+
+# File impostazioni assente all'avvio: default per tutti e tre gli eventi,
+# volumi applicati ai player.
+func _test_default(app) -> void:
+	print("-- Default (file assente): volumi a %.1f --" % MainApp.DEFAULT_VOLUME)
+	_check(not FileAccess.file_exists(settings_file), "file impostazioni assente prima del primo salvataggio")
+	for tipo in MainApp.SUONI:
+		_check(is_equal_approx(float(app._volumi[tipo]), MainApp.DEFAULT_VOLUME), \
+				"volume %s: default caricato" % tipo)
+		_check_volumi_player(app, tipo, MainApp.DEFAULT_VOLUME)
+
+
+# Slider del menu (stesso percorso del segnale value_changed): volumi
+# correnti, etichette, player e file aggiornato.
+func _test_round_trip(app) -> void:
+	print("-- Round-trip: slider => file => player --")
+	app._volume_sliders["monete"].value = 25.0
+	app._volume_sliders["erogazione"].value = 100.0
+	app._volume_sliders["guasto"].value = 0.0
+	_check(FileAccess.file_exists(settings_file), "la modifica degli slider scrive il file impostazioni")
+	var data: Variant = JSON.parse_string(FileAccess.get_file_as_string(settings_file))
+	_check(typeof(data) == TYPE_DICTIONARY, "il file è un JSON valido")
+	if typeof(data) != TYPE_DICTIONARY:
+		return
+	var d: Dictionary = data
+	_check(is_equal_approx(float(d.get("volume_monete", -1.0)), 0.25), "volume_monete salvato 0.25")
+	_check(is_equal_approx(float(d.get("volume_erogazione", -1.0)), 1.0), "volume_erogazione salvato 1.0")
+	_check(is_equal_approx(float(d.get("volume_guasto", -1.0)), 0.0), "volume_guasto salvato 0.0")
+	_check(app._volume_labels["monete"].text == "25%", "etichetta Monete a 25%")
+	_check(app._volume_labels["guasto"].text == "0%", "etichetta Guasti a 0%")
+	_check_volumi_player(app, "monete", 0.25)
+	_check_volumi_player(app, "erogazione", 1.0)
+	_check_volumi_player(app, "guasto", 0.0)
+	_check(is_equal_approx(app._volume_db(0.0), -80.0), "volume 0 => -80 dB (silenzio pratico)")
+
+
+# Reload della scena con il file presente: i valori salvati sono ricaricati
+# all'avvio e applicati ai player.
+func _test_persistenza(app) -> void:
+	print("-- Persistenza: reload => valori dal file --")
+	_check(is_equal_approx(float(app._volumi["monete"]), 0.25), "reload: volume_monete 0.25 ricaricato")
+	_check(is_equal_approx(float(app._volumi["erogazione"]), 1.0), "reload: volume_erogazione 1.0 ricaricato")
+	_check(is_equal_approx(float(app._volumi["guasto"]), 0.0), "reload: volume_guasto 0.0 ricaricato")
+	_check(is_equal_approx(app._volume_sliders["monete"].value, 25.0), "slider Monete parte da 25%")
+	_check(is_equal_approx(app._volume_sliders["guasto"].value, 0.0), "slider Guasti parte da 0%")
+	_check_volumi_player(app, "monete", 0.25)
+
+
+# File con JSON illeggibile: default per tutti, senza crash.
+func _test_file_corrotto(app) -> void:
+	print("-- File corrotto: default, senza crash --")
+	for tipo in MainApp.SUONI:
+		_check(is_equal_approx(float(app._volumi[tipo]), MainApp.DEFAULT_VOLUME), \
+				"corrotto: volume %s a default" % tipo)
+
+
+# JSON valido ma valori non numerici / fuori intervallo: per chiave, i tipi
+# sbagliati restano al default e i numerici sono clampati in [0, 1].
+func _test_file_parlacchi(app) -> void:
+	print("-- Valori non numerici: default per chiave, clamp difensivo --")
+	_check(is_equal_approx(float(app._volumi["monete"]), MainApp.DEFAULT_VOLUME), \
+			"volume_monete 'alto' (stringa): default")
+	_check(is_equal_approx(float(app._volumi["erogazione"]), MainApp.DEFAULT_VOLUME), \
+			"volume_erogazione assente: default")
+	_check(is_equal_approx(float(app._volumi["guasto"]), 1.0), "volume_guasto 2: clampato a 1.0")
+
+
+# File rimosso: di nuovo default.
+func _test_file_mancante(app) -> void:
+	print("-- File mancante: di nuovo default --")
+	for tipo in MainApp.SUONI:
+		_check(is_equal_approx(float(app._volumi[tipo]), MainApp.DEFAULT_VOLUME), \
+				"rimosso: volume %s a default" % tipo)
+
+
+# Pool di player: almeno uno per evento con lo stream precaricato, almeno 3
+# in totale per le sovrapposizioni.
+func _test_pool(app) -> void:
+	print("-- Pool: player per evento e stream precaricati --")
+	var tot := 0
+	for tipo in app._suoni_players:
+		var players: Array = app._suoni_players[tipo]
+		tot += players.size()
+		_check(players.size() >= 1, "pool %s: almeno un player" % tipo)
+		for p in players:
+			_check(p.stream == MainApp.SUONI[tipo], "player %s: stream precaricato corretto" % tipo)
+	_check(tot >= 3, "pool totale almeno 3 player per le sovrapposizioni (trovati %d)" % tot)
+
+
+# Trigger a diff, ispezionati via i contatori per evento:
+#  - giorno con vendite => monete.wav (e nessun guasto: condizioni alte);
+#  - rifornimento riuscito => erogazione.wav UNA volta (non per unità);
+#    rifornimento a pieno o da macchina rotta => silenzio;
+#  - nuova rottura dopo «Avanza giorno» => guasto.wav; quel giorno, senza
+#    vendite (scorte esaurite), nessun moneta.wav.
+func _test_trigger(app) -> void:
+	print("-- Trigger: monete / erogazione / guasto (diff) --")
+	var game = root.get_node("Game")
+	_check(game.start_new_game(12345) == OK, "nuova partita (seme fisso) per il test")
+	game.submit_bid("station", game.rival_bid("station"))
+	game.buy_machine("station")
+	game.restock("station")
+	var mac: Dictionary = game._location("station")["machine"]
+
+	# MONETE: giorno con vendite reali (stock 40 => incassi > 0).
+	_check(int(app._suoni_contatore["monete"]) == 0, "fixture: contatore monete a zero")
+	app.next_day.pressed.emit()
+	_check(int(mac["stock"]) < GameData.MACHINE_CAPACITY, \
+			"fixture: il giorno ha venduto (stock %d)" % int(mac["stock"]))
+	_check(int(app._suoni_contatore["monete"]) == 1, "incassi del giorno => moneta.wav (una volta)")
+	_check(int(app._suoni_contatore["guasto"]) == 0, "giorno senza nuove rotture => nessun guasto.wav")
+	_check(int(app._suoni_contatore["erogazione"]) == 0, "nessun rifornimento => nessun erogazione.wav")
+
+	# EROGAZIONE: rifornimento riuscito, un suono per azione (non per unità).
+	app._on_restock_pressed("station")
+	_check(int(app._suoni_contatore["erogazione"]) == 1, "rifornimento riuscito => erogazione.wav (una volta, non per unità)")
+	# A pieno: nessun diff di stock => silenzio.
+	app._on_restock_pressed("station")
+	_check(int(app._suoni_contatore["erogazione"]) == 1, "rifornimento a pieno (nessun diff) => silenzio")
+	# Macchina rotta: il rifornimento non cambia lo stock => silenzio.
+	mac["broken"] = true
+	app._on_restock_pressed("station")
+	_check(int(app._suoni_contatore["erogazione"]) == 1, "rifornimento da macchina rotta => silenzio")
+	mac["broken"] = false
+
+	# GUASTO negativo: giorno senza vendite (scorte esaurite): il core esce
+	# dalla simulazione prima del sorteggio guasto => nessun suono.
+	mac["stock"] = 0
+	mac["condition"] = 10.0
+	var monete_prima := int(app._suoni_contatore["monete"])
+	app.next_day.pressed.emit()
+	_check(not bool(mac["broken"]), "scorte esaurite: nessuna rottura (il core esce prima del sorteggio)")
+	_check(int(app._suoni_contatore["guasto"]) == 0, "giorno senza vendite => nessun guasto.wav")
+	_check(int(app._suoni_contatore["monete"]) == monete_prima, "giorno senza incassi => nessun moneta.wav")
+
+	# GUASTO positivo: scorte residue (il giorno vende, quindi produce
+	# incassi), condizione molto consumata, giorno in cui il sorteggio
+	# deterministico del core segna la rottura => guasto.wav + monete.wav,
+	# uno per evento.
+	mac["stock"] = 10
+	mac["condition"] = 10.0
+	var giorno_guasto := -1
+	for d in range(int(game.day) + 1, int(game.day) + 200):
+		if _roll_core("station", d):
+			giorno_guasto = d
+			break
+	_check(giorno_guasto > 0, "trovato un giorno con rottura certa (sorteggio core replicato)")
+	if giorno_guasto < 0:
+		return
+	game.day = giorno_guasto - 1
+	app.next_day.pressed.emit()
+	_check(bool(mac["broken"]), "sorteggio hit: la macchina si è rotta durante la simulazione")
+	_check(int(app._suoni_contatore["guasto"]) == 1, "nuova rottura => guasto.wav (una volta)")
+	_check(int(app._suoni_contatore["monete"]) == monete_prima + 1, \
+			"il giorno vende anche se la macchina si rompe => monete.wav")
+
+
+# --- Helper -------------------------------------------------------------------
+
+# Ricarica la scena di Main (come una riavvio dell'app) e la restituisce.
+func _reload():
+	change_scene_to_file("res://src/Main.tscn")
+	await scene_changed
+	await process_frame
+	return current_scene
+
+
+# Tutti i player del tipo hanno il volume_db atteso per il volume lineare.
+func _check_volumi_player(app, tipo: String, volume: float) -> void:
+	var atteso: float = app._volume_db(volume)
+	for p in app._suoni_players[tipo]:
+		_check(is_equal_approx(p.volume_db, atteso), \
+				"player %s: volume_db = linear_to_db(%.2f)" % [tipo, volume])
+
+
+# Replica del sorteggio guasto del core (GameState._breakdown_roll): stesso
+# seed (giorno, hash della locazione), stessa soglia. Serve al test per
+# trovare un giorno in cui la rottura è certa, senza toccare il core.
+func _roll_core(loc_id: String, giorno: int) -> bool:
+	var rng := RandomNumberGenerator.new()
+	var h: int = absi(String(loc_id).hash())
+	rng.seed = (giorno * 7919 + h) % 2147483647
+	return rng.randf() < 0.15
+
+
+func _write_file(path: String, content: String) -> void:
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	if f != null:
+		f.store_string(content)
+		f.close()
+
+
+func _remove_file(path: String) -> void:
+	if FileAccess.file_exists(path):
+		DirAccess.remove_absolute(path)
+
+
+func _cleanup() -> void:
+	for suffix: String in ["", ".bak", ".tmp"]:
+		_remove_file(save_path + suffix)
+		_remove_file(settings_file + suffix)
+
+
+func _check(cond: bool, msg: String) -> void:
+	if cond:
+		print("  OK  " + msg)
+	else:
+		_failures += 1
+		print("  FAIL " + msg)

@@ -45,12 +45,12 @@ src/
   map/CityMap.gd         renderer mappa + input (pan/zoom/click, cittadini)
 assets/                  sprite di gioco e sorgenti ArtCraft modificabili
 tools/fetch_engine.ps1   download e verifica del motore Godot 4.8
-tools/test_*.gd          test headless per interfaccia, concessioni e salvataggio
+tools/test_*.gd          test headless per interfaccia, concessioni, salvataggio, economia, carriera, layout e audio
 ```
 
 ## 🗺️ Roadmap
 
-**Stato attuale: v0.4.0.** La città ha sei quartieri su una mappa fissa 64×40. Si può partire dalla Stazione o dalla Palestra e giocare fino al finale, con progressi e risultati salvati automaticamente. I test precedono la pubblicazione web.
+**Stato attuale: v0.5.0.** La città ha sei quartieri su una mappa 64×40 generata dal seme di partita: ogni nuova partita offre un'urbana diversa (strade e lotti variano, i luoghi restano gli stessi), con suoni e volumi regolabili. Si può partire dalla Stazione o dalla Palestra e giocare fino al finale, con progressi e risultati salvati automaticamente. I test precedono la pubblicazione web.
 
 **Obiettivo v1.0:** una partita completa su Windows e web, in cui il giocatore parte con una sola macchina, costruisce una rete redditizia e raggiunge un traguardo chiaro. Durata di riferimento: 45–90 minuti, da confermare con i playtest.
 

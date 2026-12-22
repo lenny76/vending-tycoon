@@ -2,7 +2,17 @@
 
 Le novità e le correzioni rilevanti per chi gioca vengono raccolte sotto **In sviluppo** fino al prossimo rilascio. Al rilascio, le voci passano in una sezione con numero di versione e data.
 
-## In sviluppo
+## 0.5.0 — 2026-12-22
+
+### Aggiunte
+
+- Ogni nuova partita ha un **seme** proprio, mostrato in alto nell'HUD: da esso dipende la forma della città — strade e lotti dei quartieri cambiano da partita in partita, i sei luoghi restano gli stessi.
+- Il seme viene salvato con la partita e ripristinato al caricamento: si ritrova sempre la stessa città. Le partite salvate con una versione precedente si caricano con la mappa predefinita.
+- **Suoni di gioco**: gli incassi del giorno hanno il tintinnio delle monete, il rifornimento della macchina ha il suo suono e i guasti vengono segnalati con un allarme. Tre slider nel menu (Monete, Erogazione, Guasti) ne regolano il volume e le preferenze restano salvate tra una partita e l'altra.
+
+### Modifiche
+
+- I distributori sulla mappa mostrano lo stato già dal colore del corpo: rosso quando funzionano, ocra quando sono vuoti, grigio spento con la X quando sono guasti. Gli stati si leggono a colpo d'occhio anche da lontano, oltre al badge di testo.
 
 ## 0.4.1 — 2026-12-22
 

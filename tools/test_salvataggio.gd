@@ -5,6 +5,10 @@ extends SceneTree
 #   godot --headless --path . -s tools/test_salvataggio.gd
 # Esce con codice 1 se qualche asserzione fallisce.
 #
+# Copre inoltre il campo OPZIONALE "seed" di partita (v0.5.0): round-trip
+# esplicito, seme casuale di default, salvataggi legacy senza "seed",
+# rifiuto dei semi non validi e ripristino del seme su scrittura fallita.
+#
 # Usa un percorso ISOLATO sotto la user data dir (univoco per run, mai
 # user://vending_save.json) e lo ripulisce a fine test: non tocca i dati
 # del giocatore.
@@ -29,6 +33,11 @@ func _init() -> void:
 	_test_corrotto_ovunque()
 	_test_schema_non_valido()
 	_test_nuova_partita_con_fallimento()
+	_test_seme_round_trip()
+	_test_seme_casuale_di_default()
+	_test_seme_legacy_assente()
+	_test_seme_non_valido()
+	_test_seme_ripristinato_su_fallimento()
 
 	_cleanup_files()
 	print("=== Fine test: %d fallimenti ===" % _failures)
@@ -182,6 +191,7 @@ func _test_schema_non_valido() -> void:
 	_cleanup_files()
 	var g = _new_game()
 	g.cash = 77.0
+	g.seed = 424242  # valore in memoria: un load legacy (senza "seed") deve riportarlo a 0
 	# schema_version sconosciuto
 	var snap: Dictionary = _minimal_snapshot()
 	snap["schema_version"] = 999
@@ -218,6 +228,7 @@ func _test_schema_non_valido() -> void:
 	err = g.load_saved_game()
 	_check(err == OK, "snapshot minimo valido: caricato")
 	_check(g.day == 3 and is_equal_approx(g.cash, 100.0), "snapshot minimo: stato applicato")
+	_check(g.seed == 0, "snapshot minimo senza 'seed': seme 0 (compatibilità legacy)")
 	_check(bool(g.locations[0]["unlocked"]) == false, "snapshot minimo: locazioni ricostruite fresche")
 
 
@@ -240,11 +251,132 @@ func _test_nuova_partita_con_fallimento() -> void:
 	if save_errors.size() == 1:
 		_check(save_errors[0] == err, "save_failed riporta lo stesso errore")
 	_check(g2.day == 1 and g2.cash == 600.0, "nuova partita attiva in memoria nonostante il fallimento")
+	_check(g2.seed == 0, "seme ripristinato al valore precedente (0) dopo il fallimento")
 	# Il salvataggio precedente è ancora intatto e caricabile.
 	SaveSystem.save_path = good_path
 	var g3 = _new_game()
 	_check(g3.load_saved_game() == OK, "salvataggio precedente ancora caricabile dopo il fallimento")
 	_check(is_equal_approx(g3.cash, 4321.0), "stato precedente intatto (cassa 4321)")
+	_check(g3.seed >= 1 and g3.seed <= 2000000000, "seme casuale del salvataggio precedente integro")
+
+
+# --- Seme di partita (v0.5.0) --------------------------------------------------
+
+func _test_seme_round_trip() -> void:
+	print("-- Seme: round-trip esplicito --")
+	_cleanup_files()
+	var g = _new_game()
+	_check(g.start_new_game(12345) == OK, "start_new_game(12345): OK")
+	_check(g.seed == 12345, "seme 12345 applicato in memoria")
+	var text := _read_raw(SaveSystem.save_path)
+	_check(text.find("\"seed\"") != -1, "file: campo 'seed' presente nel salvataggio")
+	var data: Variant = JSON.parse_string(text)
+	_check(typeof(data) == TYPE_DICTIONARY and int(data.get("seed", -1)) == 12345, \
+			"file: seed persistito come 12345")
+	# Nessun regresso: le definizioni GameData continuano a non essere serializzate.
+	_check(text.find("\"traffic\"") == -1 and text.find("\"preferiti\"") == -1, \
+			"file: definizioni GameData ancora assenti dal salvataggio")
+	var g2 = _new_game()
+	_check(g2.seed == 0, "nuova istanza: seme 0 prima del load")
+	_check(g2.load_saved_game() == OK, "load in nuova istanza: OK")
+	_check(g2.seed == 12345, "load: stesso seme ripristinato (12345)")
+
+
+func _test_seme_casuale_di_default() -> void:
+	print("-- Seme: casuale se l'argomento è omesso --")
+	_cleanup_files()
+	var g = _new_game()
+	_check(g.start_new_game() == OK, "start_new_game(): OK")
+	_check(g.seed >= 1 and g.seed <= 2000000000, \
+			"seme casuale in [1, 2000000000] (ottenuto %d)" % g.seed)
+	var data: Variant = JSON.parse_string(_read_raw(SaveSystem.save_path))
+	_check(typeof(data) == TYPE_DICTIONARY and int(data.get("seed", -1)) == g.seed, \
+			"seme casuale persistito nel file")
+	var g2 = _new_game()
+	_check(g2.load_saved_game() == OK, "load: OK")
+	_check(g2.seed == g.seed, "load: seme casuale ripristinato identico")
+
+
+func _test_seme_legacy_assente() -> void:
+	print("-- Seme legacy: snapshot senza campo 'seed' --")
+	_cleanup_files()
+	var g = _new_game()
+	_check(g.start_new_game(12345) == OK, "start_new_game(12345): OK")
+	g.cash = 5000.0
+	g.submit_bid("station", g.rival_bid("station"))
+	_check(g.save_game() == OK, "salvataggio di riferimento: OK")
+	# Rimuovo la chiave "seed" dal file: presento un salvataggio v0.4.x
+	# (nessun campo seme) e verifico che resti caricabile.
+	var parsed: Variant = JSON.parse_string(_read_raw(SaveSystem.save_path))
+	_check(typeof(parsed) == TYPE_DICTIONARY, "snapshot riletto dal file: dizionario")
+	if typeof(parsed) == TYPE_DICTIONARY:
+		var legacy: Dictionary = parsed
+		_check(legacy.has("seed"), "legacy: 'seed' presente prima della rimozione")
+		legacy.erase("seed")
+		_write_raw(SaveSystem.save_path, JSON.stringify(legacy))
+	_check(SaveSystem.validate_snapshot(JSON.parse_string(_read_raw(SaveSystem.save_path))) == OK, \
+			"validate_snapshot: snapshot senza 'seed' => OK (compatibilità v0.4.x)")
+	var g2 = _new_game()
+	_check(g2.load_saved_game() == OK, "load snapshot legacy: OK")
+	_check(g2.seed == 0, "load snapshot legacy: seme 0 (layout predefinito)")
+	_check(g2.day == g.day, "load snapshot legacy: stesso giorno")
+	_check(is_equal_approx(g2.cash, g.cash), "load snapshot legacy: stessa cassa")
+	_check(bool(g2._location("station")["unlocked"]) == true, \
+			"load snapshot legacy: concessione stazione intatta")
+
+
+func _test_seme_non_valido() -> void:
+	print("-- Seme non valido: rifiutato dal validatore --")
+	# Validazione diretta: tipo errato o intervallo violato.
+	for v: Variant in [-1, 2147483648, "12345", 1.5, true]:
+		var snap := _minimal_snapshot()
+		snap["seed"] = v
+		_check(SaveSystem.validate_snapshot(snap) == ERR_FILE_CORRUPT, \
+				"validate_snapshot: seed %s rifiutato (ERR_FILE_CORRUPT)" % str(v))
+	# Estremi validi: 0 (legacy) e il massimo di 31 bit.
+	for v: int in [0, 2147483647]:
+		var snap_ok := _minimal_snapshot()
+		snap_ok["seed"] = v
+		_check(SaveSystem.validate_snapshot(snap_ok) == OK, \
+				"validate_snapshot: seed %d accettato" % v)
+	# Su file: un seed non valido non deve sovrascrivere né rompere il
+	# salvataggio al load (stato invariato, file intatto, nessun changed).
+	_cleanup_files()
+	var g = _new_game()
+	g.cash = 77.0
+	_changed_events = 0
+	for v: Variant in [-1, 2147483648, "abc"]:
+		var snap := _minimal_snapshot()
+		snap["seed"] = v
+		_write_raw(SaveSystem.save_path, JSON.stringify(snap))
+		var before := _read_raw(SaveSystem.save_path)
+		var err: Error = g.load_saved_game()
+		_check(err == ERR_FILE_CORRUPT, "seed %s su file: load rifiutato (%s)" % [str(v), error_string(err)])
+		_check(g.cash == 77.0 and g.day == 1 and g.seed == 0, "seed %s su file: stato invariato" % str(v))
+		_check(_read_raw(SaveSystem.save_path) == before, "seed %s su file: file non sovrascritto dal load" % str(v))
+	_check(_changed_events == 0, "seed non validi su file: nessun changed emesso")
+
+
+func _test_seme_ripristinato_su_fallimento() -> void:
+	print("-- Seme: ripristinato se la scrittura fallisce --")
+	_cleanup_files()
+	var g = _new_game()
+	_check(g.start_new_game(777) == OK, "start_new_game(777): OK")
+	_check(g.seed == 777, "seme 777 in memoria")
+	var good_path := SaveSystem.save_path
+	# Percorso non scrivibile: directory inesistente (come in _test_nuova_partita_con_fallimento).
+	SaveSystem.save_path = OS.get_user_data_dir() + "/vt_test_dir_assente_%d" % Time.get_ticks_usec() + "/save.json"
+	var save_errors: Array = []
+	g.save_failed.connect(func(e: Error) -> void: save_errors.append(e))
+	var err: Error = g.start_new_game(888)
+	_check(err != OK, "start_new_game(888) su percorso non scrivibile: errore (%s)" % error_string(err))
+	_check(save_errors.size() == 1, "save_failed emesso una volta")
+	_check(g.seed == 777, "seme precedente (777) ripristinato dopo il fallimento")
+	# Il salvataggio valido precedente è intatto e riporta il vecchio seme.
+	SaveSystem.save_path = good_path
+	var g2 = _new_game()
+	_check(g2.load_saved_game() == OK, "salvataggio precedente ancora caricabile dopo il fallimento")
+	_check(g2.seed == 777, "seme persistito intatto (777)")
 
 
 # --- Helper ------------------------------------------------------------------

@@ -46,7 +46,9 @@ func _run() -> void:
 
 	var map = app.city_map
 	map.camera.force_update_scroll()
-	var lot: Rect2 = map._tile_rect(MapData.district_by_id("station")["rect"])
+	# Il layout attivo dipende dal seme di partita (v0.5.0): il lotto della
+	# Stazione si legge dalla mappa attiva, non dalle costanti legacy.
+	var lot: Rect2 = map._tile_rect(map._district_by_id("station")["rect"])
 	var station_point: Vector2 = map.get_global_transform_with_canvas() * lot.get_center()
 	_click(station_point)
 	if not app.modal_panel.visible or app.modal_loc_id != "station":

@@ -1,3 +1,4 @@
+class_name MainApp
 extends Control
 
 const PRODUCT_ICONS := preload("res://assets/ui/prodotti.png")
@@ -15,10 +16,45 @@ const COL_ALERT := Color8(255, 215, 120)    # avvisi (fondi, usura)
 const COL_OK := Color8(150, 220, 140)       # tutto a posto
 const COL_DIM := Color(1, 1, 1, 0.6)
 
+# --- Audio (v0.5.0): eventi, pool e impostazioni -----------------------------
+# Tre eventi di gioco hanno un suono proprio (WAV PCM già importati in
+# assets/suoni/, caricati con preload): MONETE = incassi del giorno
+# simulato, EROGAZIONE = rifornimento riuscito, GUASTO = nuovo distributore
+# rotto. Nessun cambiamento al core: i trigger sono diff sullo stato
+# prima/dopo l'azione (vedi _on_next_day e _on_restock_pressed).
+#
+# Contratto del file impostazioni (user://vending_settings.json):
+#   {"volume_monete": 0..1, "volume_erogazione": 0..1, "volume_guasto": 0..1}
+# Caricato all'avvio, riscritto a ogni modifica dagli slider del menu.
+# File mancante, JSON corrotto, chiavi mancanti o valori non numerici =>
+# DEFAULT_VOLUME per quella chiave (fallback per chiave, senza crash);
+# valori numerici fuori [0, 1] sono clampati difensivamente.
+const SUONI := {
+	"monete": preload("res://assets/suoni/moneta.wav"),
+	"erogazione": preload("res://assets/suoni/erogazione.wav"),
+	"guasto": preload("res://assets/suoni/guasto.wav"),
+}
+# Etichette italiane degli slider del menu (ordine = ordine di creazione).
+const SUONI_NOMI := {"monete": "Monete", "erogazione": "Erogazione", "guasto": "Guasti"}
+# Player per tipo di suono: due a testa (pool = 6, ≥ 3) così anche due
+# attivazioni ravvicinate dello STESSO evento si sovrappongono.
+const SUONI_PER_TIPO := 2
+const DEFAULT_VOLUME := 0.8
+const SETTINGS_PATH_DEFAULT := "user://vending_settings.json"
+# Volume 0 => -80 dB (udibile come silenzio): linear_to_db(0) è -infinito.
+const _VOLUME_SILENZIO_DB := -80.0
+
+# Percorso del file impostazioni (sovrascrivibile dai test, come
+# SaveSystem.save_path: i test isolano così i dati del giocatore).
+static var settings_path := SETTINGS_PATH_DEFAULT
+
 # ---------------------------------------------------------------------------
 # Main: orchestra la mappa (CityMap), l'HUD e il pannello di dettaglio.
 # Tutto costruito in codice. La mappa è la vista principale; il pannello
 # (ex card) si apre cliccando un distributore.
+# Audio (v0.5.0): tre eventi sonori (incassi, rifornimento, guasto) con
+# pool di player, trigger a diff sullo stato e volumi persistiti in
+# user://vending_settings.json (slider nel menu principale).
 # ---------------------------------------------------------------------------
 
 var game: Node
@@ -29,6 +65,7 @@ var city_map: Node2D
 var cash_label: Label
 var day_label: Label
 var rep_label: Label
+var seed_label: Label
 var log_label: RichTextLabel
 var guide_label: Label
 var save_notice: Label
@@ -61,6 +98,18 @@ var menu_status: Label
 var restart_confirm: ConfirmationDialog
 var playing := false
 
+# Audio: pool di player (tipo -> Array di AudioStreamPlayer), cursore
+# round-robin del pool e contatore per evento. I contatori rendono i
+# trigger ispezionabili anche headless (vedi tools/test_audio.gd).
+var _suoni_players := {}
+var _suoni_cursor := {}
+var _suoni_contatore := {"monete": 0, "erogazione": 0, "guasto": 0}
+
+# Volumi correnti (0..1) e controlli della sezione "Volume" del menu.
+var _volumi := {"monete": DEFAULT_VOLUME, "erogazione": DEFAULT_VOLUME, "guasto": DEFAULT_VOLUME}
+var _volume_sliders := {}
+var _volume_labels := {}
+
 
 func _ready() -> void:
 	game = get_node("/root/Game")
@@ -70,6 +119,11 @@ func _ready() -> void:
 	price_save_timer.wait_time = 0.3
 	price_save_timer.timeout.connect(_save_price)
 	add_child(price_save_timer)
+	# Audio (v0.5.0): pool, impostazioni salvate e volumi applicati PRIMA
+	# del menu, così gli slider partono dai volumi caricati.
+	_build_audio()
+	_load_impostazioni()
+	_applica_volumi()
 	# Demo per screenshot/test: vince il bando alla Stazione, piazza e rifornisce.
 	if not OS.get_environment("VT_DEMO").is_empty():
 		game.submit_bid("station", game.rival_bid("station"))
@@ -148,6 +202,12 @@ func _build_hud() -> void:
 	top_h.add_child(day_label)
 	top_h.add_child(rep_label)
 
+	# Seme di partita (v0.5.0): base deterministica dei layout di mappa
+	# alternativi. Etichetta discreta, aggiornata in _refresh().
+	seed_label = _label("", 13)
+	seed_label.modulate = Color(1, 1, 1, 0.55)
+	top_h.add_child(seed_label)
+
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -156,7 +216,9 @@ func _build_hud() -> void:
 	next_day = Button.new()
 	next_day.text = "Avanza giorno  ▶"
 	next_day.add_theme_font_size_override("font_size", 15)
-	next_day.pressed.connect(game.advance_day)
+	# Handler dedicato (v0.5.0): prima della simulazione salva i flag guasto,
+	# dopo confronta per triggerare i suoni di guasto/incassi (vedi _on_next_day).
+	next_day.pressed.connect(_on_next_day)
 	top_h.add_child(next_day)
 
 	var network_button := Button.new()
@@ -261,6 +323,39 @@ func _build_menu() -> void:
 	menu_status = _label("", 14)
 	menu_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	contents.add_child(menu_status)
+
+	# Sezione Volume (v0.5.0): tre slider 0–100%, uno per evento sonoro.
+	# Ogni modifica aggiorna i player, riscrive il file impostazioni e,
+	# al rilascio dello slider, fa sentire un ascolto d'esempio del suono.
+	var volume_title := _label("Volume", 16)
+	volume_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	volume_title.modulate = MapData.COL["highlight"]
+	contents.add_child(volume_title)
+	for tipo in SUONI_NOMI:
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		var nome := _label(str(SUONI_NOMI[tipo]), 14)
+		nome.custom_minimum_size = Vector2(84, 0)
+		row.add_child(nome)
+		var slider := HSlider.new()
+		slider.min_value = 0.0
+		slider.max_value = 100.0
+		slider.step = 1.0
+		slider.value = float(_volumi[tipo]) * 100.0
+		slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		slider.custom_minimum_size = Vector2(110, 0)
+		slider.tooltip_text = "Volume di %s" % str(SUONI_NOMI[tipo]).to_lower()
+		# bind() accoda gli argomenti DOPO quelli del segnale: i parametri
+		# dei due handler sono quindi (valore, tipo).
+		slider.value_changed.connect(_on_volume_slider.bind(str(tipo)))
+		slider.drag_ended.connect(_on_volume_drag_ended.bind(str(tipo)))
+		row.add_child(slider)
+		var pct := _label("%d%%" % int(round(float(_volumi[tipo]) * 100.0)), 13)
+		pct.custom_minimum_size = Vector2(38, 0)
+		row.add_child(pct)
+		contents.add_child(row)
+		_volume_sliders[tipo] = slider
+		_volume_labels[tipo] = pct
 
 	restart_confirm = ConfirmationDialog.new()
 	restart_confirm.title = "Nuova partita"
@@ -716,7 +811,24 @@ func _on_product_selected(loc_id: String, idx: int) -> void:
 func _on_restock_pressed(loc_id: String) -> void:
 	# Rileggere lo stato al momento del click, non da un Dictionary
 	# temporaneo dei controlli: il rebuild lo dealloca subito.
+	# Diff dello stock (v0.5.0): se il rifornimento è riuscito lo stock è
+	# cresciuto — un solo suono per azione, non per unità acquistate.
+	# Rifornimenti falliti (fondi, macchina rotta, pieno) non cambiano lo
+	# stock e restano silenziosi.
+	var prima := _stock_di(loc_id)
 	game.restock(loc_id)
+	if _stock_di(loc_id) > prima:
+		_play_suono("erogazione")
+
+
+# Stock corrente di una locazione (-1 se non c'è distributore): serve al
+# diff prima/dopo del rifornimento.
+func _stock_di(loc_id: String) -> int:
+	var loc: Dictionary = game._location(loc_id)
+	var m: Variant = loc.get("machine", null)
+	if m == null:
+		return -1
+	return int(m["stock"])
 
 
 func _on_product_change_confirmed() -> void:
@@ -1182,6 +1294,8 @@ func _refresh() -> void:
 	cash_label.text = "💶 €%.2f" % game.cash
 	day_label.text = "📅 Giorno %d" % game.day
 	rep_label.text = "⭐ %d/100" % int(game.reputation)
+	# Seme 0 = layout predefinito/legacy (salvataggi v0.4.x senza seme).
+	seed_label.text = "Seme: predefinito" if int(game.seed) == 0 else "Seme: %d" % int(game.seed)
 	next_day.disabled = _career_ended()
 
 	var txt := ""
@@ -1213,6 +1327,176 @@ func _first_day_hint() -> String:
 	if has_concession:
 		return "2/4 · Clicca su un quartiere sbloccato per comprare un distributore (€250)."
 	return "1/4 · Per iniziare, scegli il bando della Stazione o l’accordo diretto con la Palestra."
+
+
+# --- Audio (v0.5.0): pool, trigger a diff e impostazioni ---------------------
+# Il core non viene toccato: ogni trigger è un diff sullo stato rilevato
+# attorno all'azione del giocatore (advance_day, rifornimento), quindi la
+# simulazione resta identica e i test headless possono ispezionare i
+# contatori per evento (_suoni_contatore).
+
+func _build_audio() -> void:
+	# Pool di AudioStreamPlayer: due per tipo di evento (sovrapposizioni),
+	# ognuno con lo stream precaricato; il volume viene applicato da
+	# _applica_volumi() subito dopo il caricamento delle impostazioni.
+	for tipo in SUONI:
+		var players: Array[AudioStreamPlayer] = []
+		for i in range(SUONI_PER_TIPO):
+			var p := AudioStreamPlayer.new()
+			p.stream = SUONI[tipo]
+			add_child(p)
+			players.append(p)
+		_suoni_players[tipo] = players
+		_suoni_cursor[tipo] = 0
+
+
+# Riproduce un evento sonoro: player del turno (round-robin nel pool del
+# tipo, così due attivazioni ravvicinate si sovrappongono) + incremento del
+# contatore per evento (ispezione headless dei trigger).
+func _play_suono(tipo: String) -> void:
+	if not SUONI.has(tipo) or not _suoni_players.has(tipo):
+		return
+	var players: Array = _suoni_players[tipo]
+	var i: int = int(_suoni_cursor[tipo])
+	_suoni_cursor[tipo] = (i + 1) % players.size()
+	players[i].play()
+	_suoni_contatore[tipo] = int(_suoni_contatore[tipo]) + 1
+
+
+# Applica i volumi correnti a tutti i player del pool (linear_to_db).
+func _applica_volumi() -> void:
+	for tipo in _suoni_players:
+		var db := _volume_db(float(_volumi.get(tipo, DEFAULT_VOLUME)))
+		for p in _suoni_players[tipo]:
+			p.volume_db = db
+
+
+# Volume lineare (0..1) in dB: 0 => -80 dB (silenzio pratico), perché
+# linear_to_db(0) sarebbe -infinito.
+func _volume_db(v: float) -> float:
+	v = clampf(v, 0.0, 1.0)
+	if v <= 0.0:
+		return _VOLUME_SILENZIO_DB
+	return linear_to_db(v)
+
+
+# Trigger GUASTO + MONETE del pulsante «Avanza giorno»: prima della
+# simulazione salva i flag `broken` dei distributori, dopo confronta:
+#  - guasto:  qualche macchina prima operativa è ora rotta (una sola volta,
+#            anche con più rotture nello stesso giorno);
+#  - monete:  il giorno simulato ha prodotto incassi (record "revenue" > 0
+#            in finanze_storico per il giorno corrente; altre azioni dello
+#            stesso giorno — canoni, rifornimenti, riparazioni — scrivono
+#            record con revenue 0, che qui non contano).
+func _on_next_day() -> void:
+	var giorno_prima := int(game.day)
+	var guasti_prima := _flag_guasti()
+	game.advance_day()
+	if int(game.day) == giorno_prima:
+		return  # partita conclusa: la simulazione non è avvenuta, nessun suono
+	if _qualcuno_e_rotto(guasti_prima):
+		_play_suono("guasto")
+	if _incassi_del_giorno() > 0.0:
+		_play_suono("monete")
+
+
+# Flag `broken` dei distributori, allineato all'ordine di game.locations.
+func _flag_guasti() -> Array:
+	var out := []
+	for loc in game.locations:
+		var m: Variant = loc["machine"]
+		out.append(m != null and bool(m["broken"]))
+	return out
+
+
+# true se almeno una macchina non rotta prima è ora rotta (nuova rottura).
+func _qualcuno_e_rotto(prima: Array) -> bool:
+	for i in range(game.locations.size()):
+		if i >= prima.size():
+			break
+		var m: Variant = game.locations[i]["machine"]
+		if m != null and bool(m["broken"]) and not bool(prima[i]):
+			return true
+	return false
+
+
+# Incassi registrati dalla simulazione per il giorno corrente: somma dei
+# record "revenue" con day == game.day. Canoni, rifornimenti e riparazioni
+# dello stesso giorno scrivono record con revenue 0: contano solo le vendite.
+func _incassi_del_giorno() -> float:
+	var tot := 0.0
+	for loc_id in game.finanze_storico:
+		for r in game.finanze_storico[loc_id]:
+			if int(r["day"]) == int(game.day):
+				tot += float(r["revenue"])
+	return tot
+
+
+# --- Impostazioni audio (user://vending_settings.json) -----------------------
+
+# Carica i volumi dal file (contratto vedi costanti SUONI). File mancante,
+# JSON non valido o valori non numerici => DEFAULT_VOLUME per quella chiave;
+# valori numerici fuori [0, 1] clampati. Nessun crash in nessun caso.
+func _load_impostazioni() -> void:
+	_volumi = {"monete": DEFAULT_VOLUME, "erogazione": DEFAULT_VOLUME, "guasto": DEFAULT_VOLUME}
+	if not FileAccess.file_exists(settings_path):
+		return
+	var f := FileAccess.open(settings_path, FileAccess.READ)
+	if f == null:
+		return
+	var data: Variant = JSON.parse_string(f.get_as_text())
+	f.close()
+	if typeof(data) != TYPE_DICTIONARY:
+		return
+	var d: Dictionary = data
+	for tipo in _volumi.keys():
+		var v: Variant = d.get("volume_" + tipo, null)
+		if typeof(v) != TYPE_INT and typeof(v) != TYPE_FLOAT:
+			continue  # chiave assente o non numerica: default
+		_volumi[tipo] = clampf(float(v), 0.0, 1.0)
+
+
+# Riscrive il file con i volumi correnti (a ogni modifica degli slider).
+# Un errore di scrittura non blocca il gioco: al restart si riparte dal
+# contenuto dell'ultimo file valido o dai default.
+func _save_impostazioni() -> void:
+	var data := {
+		"volume_monete": float(_volumi["monete"]),
+		"volume_erogazione": float(_volumi["erogazione"]),
+		"volume_guasto": float(_volumi["guasto"]),
+	}
+	var f := FileAccess.open(settings_path, FileAccess.WRITE)
+	if f == null:
+		push_warning("Audio: impossibile aprire il file impostazioni (%s)." \
+				% error_string(FileAccess.get_open_error()))
+		return
+	f.store_string(JSON.stringify(data))
+	f.flush()
+	var err: Error = f.get_error()
+	f.close()
+	if err != OK:
+		push_warning("Audio: scrittura del file impostazioni fallita (%s)." % error_string(err))
+
+
+# Slider del menu (valore 0–100): aggiorna volumi correnti, etichetta
+# percentuale, player e file. Collegato a value_changed (argomento del
+# segnale in prima posizione, tipo in seconda via bind).
+func _on_volume_slider(percent: float, tipo: String) -> void:
+	var v := clampf(percent / 100.0, 0.0, 1.0)
+	_volumi[tipo] = v
+	var lbl: Variant = _volume_labels.get(tipo, null)
+	if lbl != null:
+		lbl.text = "%d%%" % int(round(v * 100.0))
+	_applica_volumi()
+	_save_impostazioni()
+
+
+# Al rilascio dello slider (collegato a drag_ended): se il valore è
+# cambiato, un solo ascolto d'esempio del suono (un suono per azione, non
+# per tick).
+func _on_volume_drag_ended(value_changed: bool, tipo: String) -> void:
+	if value_changed:
+		_play_suono(tipo)
 
 
 # --- Helper -----------------------------------------------------------------

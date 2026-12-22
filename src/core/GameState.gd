@@ -27,6 +27,14 @@ extends Node
 # v1 senza questo campo restano validi (storico vuoto).
 # La simulazione del giorno è deterministica: il rischio guasto è seeded
 # per (giorno, locazione), quindi le simulazioni headless sono riproducibili.
+#
+# Varietà (v0.5.0): campo "seed" di partita, base deterministica per i
+# layout di mappa alternativi. Semina 0 = layout predefinito/legacy
+# (compatibilità con le partite v0.4.x). Campo OPZIONALE nello snapshot,
+# come "finanze": SCHEMA_VERSION resta 1 e i salvataggi senza "seed"
+# restano validi (caricano con seed 0). Il seme NON entra nei sorteggi RNG
+# della simulazione (rival_bid e _breakdown_roll restano deterministici su
+# (giorno, locazione)): la varietà riguarda solo i layout, non l'economia.
 # ---------------------------------------------------------------------------
 
 signal changed
@@ -42,6 +50,12 @@ var day := 1
 var reputation := 50.0
 var career_result := "active"
 var goal_days := 0
+
+# Seme di partita (v0.5.0): genera layout di mappa alternativi in modo
+# deterministico (stesso seme => stesso layout). 0 = layout predefinito/
+# legacy, come i salvataggi v0.4.x. Campo OPZIONALE nello snapshot: assente
+# => 0. Non influisce sulla simulazione economica (vedi header).
+var seed := 0
 
 var locations: Array = []
 var log_lines: Array[String] = []
@@ -86,7 +100,11 @@ func has_saved_game() -> bool:
 # l'autosave e salva. La scrittura è atomica: se il salvataggio fallisce
 # il file del salvataggio precedente resta intatto (e l'errore viene
 # riportato sia come valore di ritorno sia via save_failed).
-func start_new_game() -> Error:
+# Il parametro seed (v0.5.0) fissa il seme di partita: se omesso o 0 ne
+# genera uno casuale in [1, 2000000000]; se fornito viene usato con clamp
+# difensivo in [0, 2147483647]. In caso di scrittura fallita anche il seme
+# viene ripristinato al valore precedente, come le altre variabili.
+func start_new_game(seed: int = 0) -> Error:
 	var previous_cash := cash
 	var previous_day := day
 	var previous_reputation := reputation
@@ -95,7 +113,9 @@ func start_new_game() -> Error:
 	var previous_locations := locations.duplicate()
 	var previous_log := log_lines.duplicate()
 	var previous_finanze: Dictionary = finanze_storico.duplicate(true)
+	var previous_seed := self.seed
 	_reset_state()
+	self.seed = _resolve_seed(seed)
 	var err := SaveSystem.write_snapshot(_build_snapshot())
 	if err != OK:
 		cash = previous_cash
@@ -106,6 +126,7 @@ func start_new_game() -> Error:
 		locations = previous_locations
 		log_lines.assign(previous_log)
 		finanze_storico = previous_finanze
+		self.seed = previous_seed
 		save_failed.emit(err)
 		return err
 	_session_active = true
@@ -113,6 +134,19 @@ func start_new_game() -> Error:
 	changed.emit()  # la UI si aggiorna allo stato nuovo, senza raddoppiare il salvataggio
 	_autosave_suspended = false
 	return OK
+
+
+# Risolve il seme di partita (v0.5.0): argomento omesso o 0 => seme casuale
+# in [1, 2000000000] estratto da un RandomNumberGenerator dedicato (niente
+# randi() globale, per non toccare il flusso deterministico della
+# simulazione). Argomento fornito => usato con clamp difensivo in
+# [0, 2147483647]; lo 0 resta riservato al layout predefinito/legacy.
+func _resolve_seed(requested: int) -> int:
+	if requested == 0:
+		var rng := RandomNumberGenerator.new()
+		rng.randomize()
+		return rng.randi_range(1, 2000000000)
+	return clampi(requested, 0, 2147483647)
 
 
 # Riprende la partita salvata: valida prima di cambiare stato; solo se la
@@ -129,6 +163,14 @@ func load_saved_game() -> Error:
 	reputation = clampf(float(snapshot["reputation"]), 0.0, 100.0)
 	career_result = snapshot.get("career_result", "active")
 	goal_days = int(snapshot.get("goal_days", 0))
+	# Seme di partita (v0.5.0): campo OPZIONALE. Assente (salvataggi
+	# v0.4.x) o null => 0, layout predefinito/legacy. Copia difensiva: la
+	# validazione strutturale è già avvenuta in SaveSystem.validate_snapshot.
+	var raw_seed: Variant = snapshot.get("seed", 0)
+	if raw_seed == null:
+		seed = 0
+	else:
+		seed = clampi(int(raw_seed), 0, 2147483647)
 	_apply_snapshot(snapshot)
 	_session_active = true
 	_autosave_suspended = true
@@ -159,6 +201,7 @@ func _reset_state() -> void:
 	reputation = 50.0
 	career_result = "active"
 	goal_days = 0
+	seed = 0  # start_new_game lo riassegna subito dopo (o ne genera uno casuale)
 	log_lines.clear()
 	finanze_storico.clear()
 	_init_locations()
@@ -199,6 +242,7 @@ func _build_snapshot() -> Dictionary:
 		"reputation": reputation,
 		"career_result": career_result,
 		"goal_days": goal_days,
+		"seed": seed,
 		"locations": locs,
 		"finanze": _serialize_finanze(),
 		"log_lines": log_lines.duplicate(),

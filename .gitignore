@@ -14,3 +14,6 @@ godot/
 # Imported assets (regenerabili)
 # Uncomment if you don't want to track imports:
 # import/
+
+# Configurazione locale degli agenti di sviluppo (percorsi macchina-specifici)
+opencode.jsonc
