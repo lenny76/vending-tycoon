@@ -16,19 +16,32 @@ const PRODUCTS := [
 	{"id": "sandwich", "name": "Panino",       "cost": 1.20, "price": 4.00, "appeal": 1.2},
 ]
 
-# Locazioni: traffic = passaggi/giorno, rent = affitto/giorno, unlock = costo sblocco.
+# Locazioni e concessioni:
+#  - "pubblico": si ottiene con un bando (asta giornaliera), si paga un canone/giorno.
+#  - "privato":  si ottiene con un accordo diretto, si paga un patto una tantum.
+# Entrambi hanno una durata; alla scadenza c'è un periodo di grazia per il
+# rinnovo, altrimenti si perde la locazione (e il distributore).
+# "preferiti" = prodotti con domanda bonus in quella locazione.
 const LOCATIONS := [
-	{"id": "station",  "name": "Stazione", "traffic": 120, "rent": 18, "unlock": 0},
-	{"id": "office",   "name": "Ufficio",  "traffic": 85,  "rent": 12, "unlock": 0},
-	{"id": "park",     "name": "Parco",    "traffic": 60,  "rent": 7,  "unlock": 150},
-	{"id": "school",   "name": "Scuola",   "traffic": 100, "rent": 9,  "unlock": 220},
-	{"id": "hospital", "name": "Ospedale", "traffic": 90,  "rent": 14, "unlock": 320},
-	{"id": "gym",      "name": "Palestra", "traffic": 55,  "rent": 6,  "unlock": 260},
+	{"id": "station",  "name": "Stazione", "traffic": 120, "tipo": "pubblico", "canone": 16.0, "durata": 30, "rep_min": 0,  "preferiti": ["coffee", "snack"]},
+	{"id": "office",   "name": "Ufficio",  "traffic": 85,  "tipo": "privato",  "patto": 450.0, "durata": 45, "rep_min": 0,  "preferiti": ["coffee", "energy"]},
+	{"id": "park",     "name": "Parco",    "traffic": 60,  "tipo": "pubblico", "canone": 5.0,  "durata": 30, "rep_min": 52, "preferiti": ["water", "snack"]},
+	{"id": "school",   "name": "Scuola",   "traffic": 100, "tipo": "pubblico", "canone": 10.0, "durata": 30, "rep_min": 58, "preferiti": ["snack", "sandwich"]},
+	{"id": "hospital", "name": "Ospedale", "traffic": 90,  "tipo": "pubblico", "canone": 14.0, "durata": 30, "rep_min": 65, "preferiti": ["water", "sandwich"]},
+	{"id": "gym",      "name": "Palestra", "traffic": 55,  "tipo": "privato",  "patto": 380.0, "durata": 45, "rep_min": 0,  "preferiti": ["water", "energy"]},
 ]
 
 const MACHINE_COST := 250.0
 const MACHINE_CAPACITY := 40
 const REPAIR_COST := 40.0
+
+# Concessioni
+const GRACE_DAYS := 7             # giorni di grazia per il rinnovo dopo la scadenza
+const PREFERRED_BONUS := 1.25     # moltiplicatore domanda sui prodotti preferiti
+const RENEW_PUBLIC_RENTS := 3.0   # rinnovo pubblico = N canoni giornalieri
+const RENEW_PRIVATE_FRAC := 0.5   # rinnovo privato = frazione del patto
+const RIVAL_MIN := 0.8            # offerta rivale: range moltiplicativo sul canone base
+const RIVAL_MAX := 1.4
 
 # Fattori di bilanciamento (da rifinire playtestando).
 const CONVERSION := 0.20     # conversione passaggi -> clienti interessati

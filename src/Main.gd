@@ -21,18 +21,41 @@ var panel_backdrop: ColorRect
 var panel: PanelContainer
 var selected_loc_id := ""
 
+# Modal locazione (bando / accordo diretto / rinnovo concessione)
+var modal_backdrop: ColorRect
+var modal_panel: PanelContainer
+var modal_loc_id := ""
+
 
 func _ready() -> void:
 	game = get_node("/root/Game")
-	# Demo per screenshot/test: piazza e rifornisci un distributore alla Stazione.
+	# Demo per screenshot/test: vince il bando alla Stazione, piazza e rifornisce.
 	if not OS.get_environment("VT_DEMO").is_empty():
+		game.submit_bid("station", game.rival_bid("station"))
 		game.buy_machine("station")
 		game.restock("station")
 	_build_world()
 	_build_hud()
 	_build_panel()
+	_build_modal()
 	game.changed.connect(_on_changed)
 	_refresh()
+	# Debug per screenshot/test: apre il modal di una locazione.
+	# VT_MODAL=<id> apre il modal; VT_SCADUTA=<id> forza prima la scadenza.
+	var vt_modal: String = OS.get_environment("VT_MODAL")
+	if not vt_modal.is_empty():
+		var mloc: Dictionary = game._location(vt_modal)
+		if not mloc.is_empty():
+			# VT_SCADUTA: sblocca prima e forza la scadenza, per mostrare il modal "rinnovo".
+			if OS.get_environment("VT_SCADUTA") == vt_modal:
+				if String(mloc["tipo"]) == "pubblico":
+					game.submit_bid(vt_modal, game.rival_bid(vt_modal))
+				else:
+					game.sign_agreement(vt_modal)
+				var mc: Dictionary = mloc["concessione"]
+				mc["scade_al"] = game.day - 3
+				mc["scaduta"] = true
+			_on_district_clicked(vt_modal)
 
 
 # --- Mondo ------------------------------------------------------------------
@@ -40,6 +63,7 @@ func _ready() -> void:
 func _build_world() -> void:
 	city_map = preload("res://src/map/CityMap.gd").new()
 	city_map.machine_clicked.connect(_on_machine_clicked)
+	city_map.district_clicked.connect(_on_district_clicked)
 	add_child(city_map)
 
 
@@ -183,11 +207,23 @@ func _rebuild_panel() -> void:
 	header.add_child(close)
 	vbox.add_child(header)
 
-	# Info locazione
-	var info := _label("Transito: %d/giorno   ·   Affitto: €%.2f/giorno" \
-			% [int(loc["traffic"]), float(loc["rent"])], 13)
+	# Info locazione + concessione
+	var c: Dictionary = loc["concessione"]
+	var info_text := "Transito: %d/giorno" % int(loc["traffic"])
+	if loc["unlocked"]:
+		var left: int = int(c["scade_al"]) - int(game.day)
+		if String(loc["tipo"]) == "pubblico":
+			info_text += "   ·   Concessione: %d gg · canone €%.2f/giorno" % [left, float(c["canone"])]
+		else:
+			info_text += "   ·   Contratto: %d gg" % left
+	var info := _label(info_text, 13)
 	info.modulate = Color(1, 1, 1, 0.7)
 	vbox.add_child(info)
+
+	var pref := _label("Preferiti del luogo: %s (+%d%% domanda)" \
+			% [_preferred_names(loc), int((GameData.PREFERRED_BONUS - 1.0) * 100.0)], 12)
+	pref.modulate = Color(1, 1, 1, 0.55)
+	vbox.add_child(pref)
 
 	# UI macchina
 	if loc["machine"] != null:
@@ -294,6 +330,228 @@ func _build_machine_ui(vbox: VBoxContainer, loc: Dictionary, m: Dictionary) -> v
 	vbox.add_child(actions)
 
 
+# --- Modal locazione: bando / accordo diretto / rinnovo ---------------------
+
+func _build_modal() -> void:
+	var layer := CanvasLayer.new()
+	layer.layer = 3
+	add_child(layer)
+
+	modal_backdrop = ColorRect.new()
+	modal_backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	modal_backdrop.color = Color(0, 0, 0, 0.55)
+	modal_backdrop.mouse_filter = Control.MOUSE_FILTER_STOP
+	modal_backdrop.gui_input.connect(_on_modal_backdrop_input)
+	modal_backdrop.visible = false
+	layer.add_child(modal_backdrop)
+
+	modal_panel = PanelContainer.new()
+	modal_panel.anchor_left = 0.5
+	modal_panel.anchor_top = 0.5
+	modal_panel.anchor_right = 0.5
+	modal_panel.anchor_bottom = 0.5
+	modal_panel.offset_left = -250.0
+	modal_panel.offset_top = -190.0
+	modal_panel.offset_right = 250.0
+	modal_panel.offset_bottom = 190.0
+	modal_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	modal_panel.visible = false
+	layer.add_child(modal_panel)
+
+
+func _on_modal_backdrop_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton \
+			and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
+		_hide_modal()
+
+
+func _on_district_clicked(loc_id: String) -> void:
+	var loc: Dictionary = game._location(loc_id)
+	if loc.is_empty():
+		return
+	for c in modal_panel.get_children():
+		modal_panel.remove_child(c)
+		c.free()
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 10)
+	modal_panel.add_child(vbox)
+
+	if not loc["unlocked"]:
+		if String(loc["tipo"]) == "pubblico":
+			_build_bando_ui(vbox, loc)
+		else:
+			_build_accordo_ui(vbox, loc)
+	elif bool(loc["concessione"]["scaduta"]):
+		_build_rinnovo_ui(vbox, loc)
+	else:
+		return
+	modal_loc_id = loc_id
+	modal_backdrop.visible = true
+	modal_panel.visible = true
+
+
+func _hide_modal() -> void:
+	modal_loc_id = ""
+	modal_backdrop.visible = false
+	modal_panel.visible = false
+
+
+func _build_bando_ui(vbox: VBoxContainer, loc: Dictionary) -> void:
+	var lid: String = loc["id"]
+	var offer: float = game.rival_bid(lid)
+	var durata := int(loc["durata"])
+	var rep_min := int(loc["rep_min"])
+	var rep_now := int(game.reputation)
+
+	vbox.add_child(_label("🏛 Bando pubblico — %s" % loc["name"], 20))
+
+	var info1 := _label("Transito: %d/giorno   ·   Durata: %d giorni" % [int(loc["traffic"]), durata], 13)
+	info1.modulate = Color(1, 1, 1, 0.7)
+	vbox.add_child(info1)
+
+	var info2 := _label("Preferiti: %s (+%d%% domanda)" \
+			% [_preferred_names(loc), int((GameData.PREFERRED_BONUS - 1.0) * 100.0)], 13)
+	info2.modulate = Color(1, 1, 1, 0.7)
+	vbox.add_child(info2)
+
+	var rep_line := _label("Requisito: reputazione ≥ %d (attuale %d)" % [rep_min, rep_now], 13)
+	if rep_now < rep_min:
+		rep_line.modulate = Color(1, 0.5, 0.5)
+	vbox.add_child(rep_line)
+
+	var rival_line := _label("Offerta del concorrente: €%.2f/giorno" % offer, 16)
+	rival_line.modulate = MapData.COL["highlight"]
+	vbox.add_child(rival_line)
+
+	var total_line := _label("Vincendo paghi €%.2f/giorno per %d giorni (tot. €%.2f, canone giornaliero)" \
+			% [offer, durata, offer * float(durata)], 12)
+	total_line.modulate = Color(1, 1, 1, 0.55)
+	vbox.add_child(total_line)
+
+	var btn := Button.new()
+	btn.add_theme_font_size_override("font_size", 15)
+	var rep_blocked := rep_now < rep_min
+	var cash_blocked: bool = float(game.cash) < offer
+	btn.disabled = rep_blocked or cash_blocked
+	if rep_blocked:
+		btn.text = "Requisiti non soddisfatti"
+	elif cash_blocked:
+		btn.text = "Fondi insufficienti (serve €%.2f)" % offer
+	else:
+		btn.text = "Vinci il bando — offri €%.2f/giorno" % offer
+	btn.pressed.connect(func() -> void:
+		game.submit_bid(lid, game.rival_bid(lid))
+		_hide_modal()
+	)
+	vbox.add_child(btn)
+
+	var close := Button.new()
+	close.text = "Chiudi"
+	close.pressed.connect(_hide_modal)
+	vbox.add_child(close)
+
+
+func _build_accordo_ui(vbox: VBoxContainer, loc: Dictionary) -> void:
+	var lid: String = loc["id"]
+	var patto := float(loc["patto"])
+	var durata := int(loc["durata"])
+
+	vbox.add_child(_label("🤝 Accordo diretto — %s" % loc["name"], 20))
+
+	var info1 := _label("Transito: %d/giorno   ·   Durata: %d giorni   ·   Nessun canone giornaliero" \
+			% [int(loc["traffic"]), durata], 13)
+	info1.modulate = Color(1, 1, 1, 0.7)
+	vbox.add_child(info1)
+
+	var info2 := _label("Preferiti: %s (+%d%% domanda)" \
+			% [_preferred_names(loc), int((GameData.PREFERRED_BONUS - 1.0) * 100.0)], 13)
+	info2.modulate = Color(1, 1, 1, 0.7)
+	vbox.add_child(info2)
+
+	var cost_line := _label("Patto una tantum: €%.2f" % patto, 16)
+	cost_line.modulate = MapData.COL["highlight"]
+	vbox.add_child(cost_line)
+
+	var btn := Button.new()
+	btn.add_theme_font_size_override("font_size", 15)
+	btn.disabled = game.cash < patto
+	if btn.disabled:
+		btn.text = "Fondi insufficienti (serve €%.2f)" % patto
+	else:
+		btn.text = "Firma accordo (€%.2f)" % patto
+	btn.pressed.connect(func() -> void:
+		game.sign_agreement(lid)
+		_hide_modal()
+	)
+	vbox.add_child(btn)
+
+	var close := Button.new()
+	close.text = "Chiudi"
+	close.pressed.connect(_hide_modal)
+	vbox.add_child(close)
+
+
+func _build_rinnovo_ui(vbox: VBoxContainer, loc: Dictionary) -> void:
+	var lid: String = loc["id"]
+	var c: Dictionary = loc["concessione"]
+	var fee: float = game.renew_cost(lid)
+	var deadline: int = int(c["scade_al"]) + GameData.GRACE_DAYS
+	var left: int = deadline - game.day
+
+	vbox.add_child(_label("⚠ Concessione scaduta — %s" % loc["name"], 20))
+
+	var info1 := _label("Il distributore è sospeso: nessun incasso finché non rinnovi.", 14)
+	info1.modulate = Color(1, 0.6, 0.5)
+	vbox.add_child(info1)
+
+	var info2 := _label("Rinnova entro il giorno %d (ancora %d giorni), poi perdi la locazione." \
+			% [deadline, left], 13)
+	info2.modulate = Color(1, 1, 1, 0.7)
+	vbox.add_child(info2)
+
+	var fee_line := _label("Costo del rinnovo: €%.2f   ·   nuova durata: %d giorni" \
+			% [fee, int(loc["durata"])], 15)
+	fee_line.modulate = MapData.COL["highlight"]
+	vbox.add_child(fee_line)
+
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+
+	var renew := Button.new()
+	renew.add_theme_font_size_override("font_size", 15)
+	renew.text = "🔄 Rinnova (€%.2f)" % fee
+	renew.disabled = game.cash < fee
+	renew.pressed.connect(func() -> void:
+		game.renew_concession(lid)
+		_hide_modal()
+	)
+	row.add_child(renew)
+
+	var give_up := Button.new()
+	give_up.text = "Rinuncia"
+	give_up.pressed.connect(func() -> void:
+		game.abandon_concession(lid)
+		_hide_modal()
+	)
+	row.add_child(give_up)
+
+	var close := Button.new()
+	close.text = "Chiudi"
+	close.pressed.connect(_hide_modal)
+	row.add_child(close)
+
+	vbox.add_child(row)
+
+
+func _preferred_names(loc: Dictionary) -> String:
+	var names := PackedStringArray()
+	for pid in loc["preferiti"]:
+		var prod := GameData.product_by_id(String(pid))
+		if not prod.is_empty():
+			names.append(str(prod["name"]))
+	return ", ".join(names)
+
+
 # --- Refresh ----------------------------------------------------------------
 
 func _on_changed() -> void:
@@ -335,10 +593,20 @@ func _process(_delta: float) -> void:
 	_shot_frames += 1
 	if _shot_frames < 20:
 		return
-	var img := get_viewport().get_texture().get_image()
 	var path: String = OS.get_environment("VT_SHOT_PATH")
 	if path.is_empty():
 		path = OS.get_user_data_dir() + "/vending_shot.png"
+	# Guardie: in headless la texture potrebbe non esistere; esci comunque.
+	var tex := get_viewport().get_texture()
+	if tex == null:
+		push_warning("VT_SHOT: texture viewport non disponibile, escio senza screenshot")
+		get_tree().quit()
+		return
+	var img := tex.get_image()
+	if img == null:
+		push_warning("VT_SHOT: immagine null, escio senza screenshot")
+		get_tree().quit()
+		return
 	img.save_png(path)
 	get_tree().quit()
 

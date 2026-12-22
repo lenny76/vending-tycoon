@@ -19,10 +19,12 @@ La build web è automatica: a ogni push su `main`, GitHub Actions esporta il gio
 
 ## 🎮 Gameplay (prototipo)
 
-- Click su un quartiere bloccato → sbloccalo
+- Click su un quartiere bloccato → **bando** (luoghi pubblici: asta del canone giornaliero, requisiti di reputazione) o **accordo diretto** (luoghi privati: patto una tantum)
 - Click su uno slot libero → compra un distributore (€250)
-- Click su un distributore → pannello dettaglio (rifornimento, riparazione)
-- Pulsante "Avanza giorno" → incassi, costi, eventi
+- Click su un distributore → pannello dettaglio (rifornimento, riparazione, prezzo)
+- **Le concessioni scadono**: hai 7 giorni di grazia per rinnovarle, poi perdi locazione e distributore
+- **Preferenze**: ogni luogo gradisce certi prodotti (+25% domanda) — scegli con cura
+- "Avanza giorno" → incassi, canoni, eventi
 - Trascina = sposta la mappa · rotellina = zoom
 
 ## 📁 Struttura
@@ -40,6 +42,6 @@ tools/fetch_engine.ps1   download e verifica del motore Godot 4.8
 ## 🗺️ Roadmap
 
 - [x] Mappa top-down + placement distributori + economia base
-- [ ] Bandi e concessioni (canone, preferenze, scadenza e rinnovo)
+- [x] Bandi e concessioni (asta del canone, patto privato, preferenze, scadenza e rinnovo)
 - [ ] Mappa procedurale generata (seed diversa a ogni partita)
 - [ ] Polish grafico 8-bit e audio

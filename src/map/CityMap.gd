@@ -3,11 +3,12 @@ extends Node2D
 # ---------------------------------------------------------------------------
 # CityMap: renderizza la città 8-bit vista dall'alto e gestisce l'input.
 # È una "vista" su GameState: si ridisegna a ogni game.changed (e ogni frame
-# per i cittadini). Fase 1: layout fisso da MapData; piazzamento = click sul
-# quartiere (unlock -> compra -> seleziona). Bando/contratti arrivano dopo.
+# per i cittadini). Layout fisso da MapData; il click su un quartiere senza
+# concessione valida viene inoltrato a Main (bando / accordo / rinnovo).
 # ---------------------------------------------------------------------------
 
 signal machine_clicked(location_id: String)
+signal district_clicked(location_id: String)
 
 var game: Node
 var camera: Camera2D
@@ -153,8 +154,11 @@ func _handle_click(s: Vector2) -> void:
 	if d.is_empty():
 		return
 	var loc: Dictionary = game._location(d["id"])
-	if not loc["unlocked"]:
-		game.unlock_location(d["id"])
+	var c: Dictionary = loc["concessione"]
+	if not loc["unlocked"] or bool(c["scaduta"]):
+		# Locazione senza concessione valida: Main apre il modal
+		# (bando / accordo diretto / rinnovo).
+		district_clicked.emit(d["id"])
 	elif loc["machine"] == null:
 		game.buy_machine(d["id"])
 	else:
@@ -293,14 +297,26 @@ func _draw_citizens() -> void:
 func _draw_district_label(d: Dictionary) -> void:
 	var lot := _tile_rect(d["rect"])
 	var loc: Dictionary = game._location(d["id"])
+	var c: Dictionary = loc["concessione"]
 	var font: Font = ThemeDB.fallback_font
 	var label := str(d["name"])
 	if not loc["unlocked"]:
 		# Overlay scuro + lucchetto
 		draw_rect(lot, MapData.COL["locked"])
 		label = "🔒 " + label
+	elif bool(c["scaduta"]):
+		# Concessione scaduta: overlay rosso, distributore sospeso
+		draw_rect(lot, Color8(150, 40, 30, 120))
+		label = "⚠ " + label
 	var size: Vector2 = font.get_string_size(label, HORIZONTAL_ALIGNMENT_CENTER, -1, 13)
 	var pos := Vector2(lot.get_center().x - size.x / 2.0, lot.position.y + 6.0)
 	# ombra del testo
 	draw_string(font, pos + Vector2(1.0, 1.0), label, HORIZONTAL_ALIGNMENT_CENTER, -1, 13, Color(0, 0, 0, 0.6))
 	draw_string(font, pos, label, HORIZONTAL_ALIGNMENT_CENTER, -1, 13, MapData.COL["text"])
+	# Tag canone: concessioni pubbliche attive
+	if loc["unlocked"] and not bool(c["scaduta"]) and String(loc["tipo"]) == "pubblico":
+		var tag := "€%.0f/giorno" % float(c["canone"])
+		var tsize: Vector2 = font.get_string_size(tag, HORIZONTAL_ALIGNMENT_CENTER, -1, 10)
+		var tpos := Vector2(lot.get_center().x - tsize.x / 2.0, lot.position.y + 23.0)
+		draw_string(font, tpos + Vector2(1.0, 1.0), tag, HORIZONTAL_ALIGNMENT_CENTER, -1, 10, Color(0, 0, 0, 0.6))
+		draw_string(font, tpos, tag, HORIZONTAL_ALIGNMENT_CENTER, -1, 10, MapData.COL["highlight"])
