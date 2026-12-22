@@ -1,5 +1,9 @@
 extends Control
 
+const PRODUCT_ICONS := preload("res://assets/ui/prodotti.png")
+const PRODUCT_ICON_SIZE := Vector2(16, 16)
+const PRODUCT_ICON_ORDER := ["water", "soda", "coffee", "snack", "energy", "sandwich"]
+
 # ---------------------------------------------------------------------------
 # Main: orchestra la mappa (CityMap), l'HUD e il pannello di dettaglio.
 # Tutto costruito in codice. La mappa è la vista principale; il pannello
@@ -401,8 +405,17 @@ func _build_machine_ui(vbox: VBoxContainer, loc: Dictionary, m: Dictionary) -> v
 	var prod_row := HBoxContainer.new()
 	prod_row.add_child(_label("Prodotto:", 14))
 	var prod_opt := OptionButton.new()
+	prod_opt.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	for i in range(GameData.PRODUCTS.size()):
-		prod_opt.add_item(str(GameData.PRODUCTS[i]["name"]), i)
+		var product: Dictionary = GameData.PRODUCTS[i]
+		var icon_index := PRODUCT_ICON_ORDER.find(product["id"])
+		if icon_index < 0:
+			prod_opt.add_item(product["name"], i)
+			continue
+		var icon := AtlasTexture.new()
+		icon.atlas = PRODUCT_ICONS
+		icon.region = Rect2(Vector2(icon_index * PRODUCT_ICON_SIZE.x, 0), PRODUCT_ICON_SIZE)
+		prod_opt.add_icon_item(icon, product["name"], i)
 	prod_opt.select(_product_index(m["product_id"]))
 	prod_opt.item_selected.connect(func(idx: int) -> void:
 		game.set_product(lid, GameData.PRODUCTS[idx]["id"])

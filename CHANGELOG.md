@@ -4,6 +4,10 @@ Le novità e le correzioni rilevanti per chi gioca vengono raccolte sotto **In s
 
 ## In sviluppo
 
+### Aggiunte
+
+- Il selettore del distributore mostra un’icona diversa per ogni prodotto.
+
 ## 0.2.1 — 2026-12-22
 
 ### Correzioni
