@@ -17,12 +17,24 @@ extends Node
 # La UI usa anche save_game() in modo esplicito (es. a fine modifica del
 # cursore prezzo, che non emette "changed"). In caso di errore di scrittura
 # viene emesso save_failed(error); il salvataggio precedente resta intatto.
+#
+# Economia (v0.3.0): storico finanziario mobile per locazione (ultimi 7
+# giorni). location_finances(id) riporta il margine OPERATIVO della
+# locazione: contano solo rifornimenti e riparazioni (attribuiti al giorno
+# della transazione) e i canoni giornalieri. Acquisto distributori, patti
+# e rinnovi sono investimenti una tantum: restano fuori dal margine.
+# Lo storico è il campo OPZIONALE "finanze" dello snapshot: i salvataggi
+# v1 senza questo campo restano validi (storico vuoto).
+# La simulazione del giorno è deterministica: il rischio guasto è seeded
+# per (giorno, locazione), quindi le simulazioni headless sono riproducibili.
 # ---------------------------------------------------------------------------
 
 signal changed
 signal save_failed(error: Error)
 
 const MAX_LOG_LINES := 60
+# Finestra mobile di location_finances: ultimi N giorni, giorno corrente incluso.
+const FINANCE_WINDOW_DAYS := 7
 
 var cash := 600.0
 var day := 1
@@ -30,6 +42,16 @@ var reputation := 50.0
 
 var locations: Array = []
 var log_lines: Array[String] = []
+
+# Storico finanziario mobile per locazione (v0.3.0). Chiave: id locazione;
+# valore: Array di record giornalieri, uno per giorno con attività:
+#   {"day": int, "revenue": float, "stock_cost": float, "rent": float,
+#    "maintenance": float}
+# I costi una tantum (acquisto distributore, patto, rinnovo) NON finiscono
+# qui: sono investimenti, non costi operativi ricorrenti. I record più vecchi
+# della finestra vengono scartati a ogni advance_day per tenere il salvataggio
+# leggero. Campo opzionale nello snapshot: compatibile con i v1 precedenti.
+var finanze_storico: Dictionary = {}
 
 # Autosave attivo solo dopo start_new_game()/load_saved_game().
 var _session_active := false
@@ -67,6 +89,7 @@ func start_new_game() -> Error:
 	var previous_reputation := reputation
 	var previous_locations := locations.duplicate()
 	var previous_log := log_lines.duplicate()
+	var previous_finanze: Dictionary = finanze_storico.duplicate(true)
 	_reset_state()
 	var err := SaveSystem.write_snapshot(_build_snapshot())
 	if err != OK:
@@ -75,6 +98,7 @@ func start_new_game() -> Error:
 		reputation = previous_reputation
 		locations = previous_locations
 		log_lines.assign(previous_log)
+		finanze_storico = previous_finanze
 		save_failed.emit(err)
 		return err
 	_session_active = true
@@ -125,6 +149,7 @@ func _reset_state() -> void:
 	day = 1
 	reputation = 50.0
 	log_lines.clear()
+	finanze_storico.clear()
 	_init_locations()
 
 
@@ -162,8 +187,33 @@ func _build_snapshot() -> Dictionary:
 		"cash": cash,
 		"reputation": reputation,
 		"locations": locs,
+		"finanze": _serialize_finanze(),
 		"log_lines": log_lines.duplicate(),
 	}
+
+
+# Serializza lo storico finanziario in una forma stabile e verificabile.
+# I chiavi sono gli id locazione; i valori sono Array di record (vedi
+# finanze_storico). I float vengono arrotondati a 2 decimali per tenere il
+# file piccolo e i round-trip deterministici.
+func _serialize_finanze() -> Dictionary:
+	var out := {}
+	for loc_id in finanze_storico:
+		var recs: Array = []
+		for r in finanze_storico[loc_id]:
+			recs.append({
+				"day": int(r["day"]),
+				"revenue": _round2(float(r["revenue"])),
+				"stock_cost": _round2(float(r["stock_cost"])),
+				"rent": _round2(float(r["rent"])),
+				"maintenance": _round2(float(r["maintenance"])),
+			})
+		out[String(loc_id)] = recs
+	return out
+
+
+static func _round2(v: float) -> float:
+	return snappedf(v, 0.01)
 
 
 # Ricostruisce le locazioni dalle definizioni GameData e ci applica sopra
@@ -202,6 +252,29 @@ func _apply_snapshot(snapshot: Dictionary) -> void:
 		log_lines.append(String(line))
 	while log_lines.size() > MAX_LOG_LINES:
 		log_lines.pop_front()
+	_apply_finanze(snapshot.get("finanze", null))
+
+
+# Ripristina lo storico finanziario dallo snapshot. Il campo è OPZIONALE:
+# assente (snapshot v1 precedenti) o null => storico vuoto. La validazione
+# strutturale è già avvenuta in SaveSystem.validate_snapshot prima che
+# _apply_snapshot venga chiamato; qui copiamo in modo difensivo.
+func _apply_finanze(fin: Variant) -> void:
+	finanze_storico.clear()
+	if fin == null or typeof(fin) != TYPE_DICTIONARY:
+		return
+	var d: Dictionary = fin
+	for loc_id in d:
+		var recs: Array = []
+		for r in d[loc_id]:
+			recs.append({
+				"day": int(r["day"]),
+				"revenue": float(r["revenue"]),
+				"stock_cost": float(r["stock_cost"]),
+				"rent": float(r["rent"]),
+				"maintenance": float(r["maintenance"]),
+			})
+		finanze_storico[String(loc_id)] = recs
 
 
 func _init_locations() -> void:
@@ -353,6 +426,64 @@ func _release_location(loc: Dictionary) -> void:
 	c["scade_al"] = 0
 
 
+# --- Finanze per locazione (v0.3.0) -------------------------------------------
+
+# Riepilogo finanziario MOBILE degli ultimi FINANCE_WINDOW_DAYS giorni
+# (giorno corrente incluso) per una locazione. Chiavi numeriche:
+#   revenue     incassi delle vendite;
+#   stock_cost  costo dei rifornimenti (giorno della transazione);
+#   rent        canoni giornalieri (solo luoghi pubblici, giorno per giorno);
+#   maintenance costo delle riparazioni (giorno della transazione);
+#   net         revenue - stock_cost - rent - maintenance.
+# Solo costi OPERATIVI: acquisto distributori, patti e rinnovi sono
+# investimenti una tantum e restano fuori dal margine. Un id sconosciuto
+# (o senza storico) restituisce zeri.
+func location_finances(id: String) -> Dictionary:
+	var out := {"revenue": 0.0, "stock_cost": 0.0, "rent": 0.0, "maintenance": 0.0, "net": 0.0}
+	if not finanze_storico.has(id):
+		return out
+	var min_day: int = day - FINANCE_WINDOW_DAYS + 1
+	for r in finanze_storico[id]:
+		if int(r["day"]) < min_day:
+			continue
+		out["revenue"] = float(out["revenue"]) + float(r["revenue"])
+		out["stock_cost"] = float(out["stock_cost"]) + float(r["stock_cost"])
+		out["rent"] = float(out["rent"]) + float(r["rent"])
+		out["maintenance"] = float(out["maintenance"]) + float(r["maintenance"])
+	out["net"] = float(out["revenue"]) - float(out["stock_cost"]) - float(out["rent"]) - float(out["maintenance"])
+	return out
+
+
+# Record finanziario del giorno corrente per una locazione (lo crea se
+# assente). Ritorna una REFERENZA al dizionario memorizzato: le mutazioni
+# valgono in place.
+func _finance_record(loc_id: String) -> Dictionary:
+	if not finanze_storico.has(loc_id):
+		finanze_storico[loc_id] = []
+	var recs: Array = finanze_storico[loc_id]
+	for r in recs:
+		if int(r["day"]) == day:
+			return r
+	var rec := {"day": day, "revenue": 0.0, "stock_cost": 0.0, "rent": 0.0, "maintenance": 0.0}
+	recs.append(rec)
+	return rec
+
+
+# Scarta i record fuori finestra: il giorno è monotono e location_finances
+# non può mai leggere più indietro, così il salvataggio resta leggero.
+func _prune_finanze() -> void:
+	var min_day: int = day - FINANCE_WINDOW_DAYS + 1
+	for loc_id in finanze_storico.keys():
+		var kept: Array = []
+		for r in finanze_storico[loc_id]:
+			if int(r["day"]) >= min_day:
+				kept.append(r)
+		if kept.is_empty():
+			finanze_storico.erase(loc_id)
+		else:
+			finanze_storico[loc_id] = kept
+
+
 # --- Azioni del giocatore ---------------------------------------------------
 
 func buy_machine(location_id: String) -> void:
@@ -422,6 +553,9 @@ func restock(location_id: String) -> void:
 		changed.emit()
 		return
 	cash -= cost
+	# Costo del rifornimento: assegnato al giorno della transazione.
+	var rec := _finance_record(String(loc["id"]))
+	rec["stock_cost"] = float(rec["stock_cost"]) + cost
 	m["stock"] = GameData.MACHINE_CAPACITY
 	_log("Rifornito %s: %d unità (-€%.2f)." % [loc["name"], missing, cost])
 	changed.emit()
@@ -437,6 +571,9 @@ func repair(location_id: String) -> void:
 		changed.emit()
 		return
 	cash -= GameData.REPAIR_COST
+	# Riparazione: assegnata al giorno della transazione.
+	var rec := _finance_record(String(loc["id"]))
+	rec["maintenance"] = float(rec["maintenance"]) + GameData.REPAIR_COST
 	m["condition"] = 100.0
 	m["broken"] = false
 	_log("Macchina riparata a %s (-€%.2f)." % [loc["name"], GameData.REPAIR_COST])
@@ -481,14 +618,23 @@ func advance_day() -> void:
 		# canone valgono anche per oggi; la sospensione parte da domani.
 		if String(loc["tipo"]) == "pubblico":
 			canone_total += float(c["canone"])
+			# Canone giornaliero: assegnato al giorno (costo ricorrente).
+			var rent_rec := _finance_record(String(loc["id"]))
+			rent_rec["rent"] = float(rent_rec["rent"]) + float(c["canone"])
 		if loc["machine"] != null:
-			revenue += _simulate_machine(loc)
+			var day_revenue := _simulate_machine(loc)
+			revenue += day_revenue
+			if day_revenue > 0.0:
+				# Incassi: assegnati al giorno della vendita.
+				var rev_rec := _finance_record(String(loc["id"]))
+				rev_rec["revenue"] = float(rev_rec["revenue"]) + day_revenue
 		if day == scade_al:
 			c["scaduta"] = true
 			_log("⚠ Concessione scaduta: %s. Rinnova entro il giorno %d." \
 					% [loc["name"], scade_al + GameData.GRACE_DAYS])
 	cash += revenue
 	cash -= canone_total
+	_prune_finanze()
 	_log("— Giorno %d: incassi €%.2f · canoni €%.2f · variazione %+.2f € · saldo €%.2f —" \
 			% [day, revenue, canone_total, revenue - canone_total, cash])
 	changed.emit()
@@ -524,8 +670,10 @@ func _simulate_machine(loc: Dictionary) -> float:
 	m["stock"] = int(m["stock"]) - sales
 	m["condition"] = clampf(float(m["condition"]) - GameData.WEAR_PER_DAY - float(sales) * GameData.WEAR_PER_SALE, 0.0, 100.0)
 
-	# Rischio guasto quando la macchina è molto consumata.
-	if float(m["condition"]) < 25.0 and randf() < 0.15:
+	# Rischio guasto quando la macchina è molto consumata. Il sorteggio è
+	# deterministico per (giorno, locazione) — come rival_bid — così la
+	# simulazione (e i test headless) è riproducibile: niente randf() globale.
+	if float(m["condition"]) < 25.0 and _breakdown_roll(String(loc["id"])):
 		m["broken"] = true
 		_log("⚠ La macchina di %s si è rotta! Ripara al più presto." % loc["name"])
 
@@ -534,6 +682,70 @@ func _simulate_machine(loc: Dictionary) -> float:
 		reputation = clampf(reputation + 0.3, 0.0, 100.0)
 
 	return revenue
+
+
+# Sorteggio guasto deterministico: stesso (giorno, locazione) => stesso
+# esito, così save/load e simulazioni headless sono riproducibili. Stessa
+# idea di rival_bid: seed = combinazione di giorno e hash della locazione.
+func _breakdown_roll(loc_id: String) -> bool:
+	var rng := RandomNumberGenerator.new()
+	var h: int = absi(String(loc_id).hash())
+	rng.seed = (day * 7919 + h) % 2147483647
+	return rng.randf() < 0.15
+
+
+# --- Indicatore di stallo (v0.3.0, proposta sola-lettura) ----------------------
+# "Cassa senza operazioni": la situazione in cui il giocatore non può
+# sostenere ALCUNA operazione capace di generare incassi — tutte le macchine
+# attive sono guaste o senza scorte e la cassa non basta per la riparazione /
+# rifornimento / nuovo distributore più economico.
+# v0.3 ESPONE SOLO un indicatore di sola lettura (nessun effetto collaterale,
+# nessun win/loss modificato): v0.4 l'orchestratore deciderà se e come
+# mostrarlo o aggiungere condizioni di perdita.
+# Non considerati: concessioni scadute (il rinnovo è una scelta separata, la
+# UI già la segnala) e i canoni di domani (la pressione di cassa non entra
+# nell'indicatore).
+
+func stall_indicator() -> Dictionary:
+	var result := {"stuck": false, "needed": 0.0, "cash": cash, "reason": ""}
+	var active := 0
+	var selling := false
+	var needed := INF
+	for loc in locations:
+		if not bool(loc["unlocked"]) or bool(loc["concessione"]["scaduta"]):
+			continue
+		active += 1
+		if loc["machine"] == null:
+			needed = minf(needed, GameData.MACHINE_COST + _cheapest_restock())
+			continue
+		var m: Dictionary = loc["machine"]
+		if not bool(m["broken"]) and int(m["stock"]) > 0:
+			selling = true
+		if bool(m["broken"]):
+			needed = minf(needed, GameData.REPAIR_COST)
+		else:
+			var missing: int = GameData.MACHINE_CAPACITY - int(m["stock"])
+			var prod := GameData.product_by_id(String(m["product_id"]))
+			if missing > 0 and not prod.is_empty():
+				needed = minf(needed, missing * float(prod["cost"]))
+	# C'è almeno una macchina che venderà domani: non c'è stallo.
+	if selling or active == 0:
+		return result
+	# Nessuna macchina vende e non si può pagare l'operazione più economica.
+	if needed == INF or cash >= needed:
+		return result
+	result["stuck"] = true
+	result["needed"] = needed
+	result["reason"] = "Cassa insufficiente per l'operazione più economica (€%.2f): nessun incasso previsto." % needed
+	return result
+
+
+# Costo del rifornimento pieno del prodotto più economico disponibile.
+func _cheapest_restock() -> float:
+	var best := INF
+	for p in GameData.PRODUCTS:
+		best = minf(best, GameData.MACHINE_CAPACITY * float(p["cost"]))
+	return best
 
 
 # --- Utilità ---------------------------------------------------------------

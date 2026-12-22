@@ -30,6 +30,37 @@ func _run() -> void:
 	if not app.modal_panel.visible or app.modal_loc_id != "station":
 		_finish("Il clic sulla mappa non ha aperto il bando della Stazione.")
 		return
+
+	var game = root.get_node("Game")
+	game.submit_bid("station", game.rival_bid("station"))
+	app._hide_modal()
+	for button in app.find_children("*", "Button", true, false):
+		if button.text == "Rete":
+			_click(button.get_global_rect().get_center())
+			break
+	if not app.modal_panel.visible:
+		_finish("Il pulsante Rete non apre il riepilogo.")
+		return
+	var station_shown := false
+	for label in app.modal_panel.find_children("*", "Label", true, false):
+		if label.text.begins_with("Stazione · Margine"):
+			station_shown = true
+	if not station_shown:
+		_finish("La vista Rete non mostra il margine della Stazione.")
+		return
+
+	app._hide_modal()
+	_click(station_point)
+	_click(station_point)
+	var options: Array[Node] = app.panel.find_children("*", "OptionButton", true, false)
+	if options.is_empty() or options[0].item_count != GameData.PRODUCTS.size():
+		_finish("Il distributore non mostra il catalogo dei prodotti.")
+		return
+	for index in range(options[0].item_count):
+		var icon: Texture2D = options[0].get_item_icon(index)
+		if icon == null or icon.get_size() != Vector2(16, 16):
+			_finish("Icona del prodotto mancante o di dimensione errata.")
+			return
 	_finish("")
 
 
@@ -48,7 +79,7 @@ func _finish(failure: String) -> void:
 		if FileAccess.file_exists(path):
 			DirAccess.remove_absolute(path)
 	if failure.is_empty():
-		print("OK: Nuova partita e bando della Stazione raggiungibili tramite clic GUI.")
+		print("OK: Nuova partita, bando, vista Rete e icone dei prodotti verificati tramite clic GUI.")
 		quit()
 	else:
 		push_error(failure)

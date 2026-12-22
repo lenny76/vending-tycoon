@@ -4,9 +4,16 @@ Le novità e le correzioni rilevanti per chi gioca vengono raccolte sotto **In s
 
 ## In sviluppo
 
+## 0.3.0 — 2026-12-22
+
 ### Aggiunte
 
 - Il selettore del distributore mostra un’icona diversa per ogni prodotto.
+- Vista **Rete** con margini di cassa, costi operativi e avvisi per scorte, guasti e rinnovi.
+
+### Modifiche
+
+- La Palestra offre un accordo iniziale da €210: ora è un’alternativa alla Stazione anche per il primo distributore.
 
 ## 0.2.1 — 2026-12-22
 

@@ -28,7 +28,7 @@ const LOCATIONS := [
 	{"id": "park",     "name": "Parco",    "traffic": 60,  "tipo": "pubblico", "canone": 5.0,  "durata": 30, "rep_min": 52, "preferiti": ["water", "snack"]},
 	{"id": "school",   "name": "Scuola",   "traffic": 100, "tipo": "pubblico", "canone": 10.0, "durata": 30, "rep_min": 58, "preferiti": ["snack", "sandwich"]},
 	{"id": "hospital", "name": "Ospedale", "traffic": 90,  "tipo": "pubblico", "canone": 14.0, "durata": 30, "rep_min": 65, "preferiti": ["water", "sandwich"]},
-	{"id": "gym",      "name": "Palestra", "traffic": 55,  "tipo": "privato",  "patto": 380.0, "durata": 45, "rep_min": 0,  "preferiti": ["water", "energy"]},
+	{"id": "gym",      "name": "Palestra", "traffic": 55,  "tipo": "privato",  "patto": 210.0, "durata": 45, "rep_min": 0,  "preferiti": ["water", "energy"]},
 ]
 
 const MACHINE_COST := 250.0

@@ -91,7 +91,7 @@ func _init() -> void:
 	g.sign_agreement("gym")
 	var gc: Dictionary = gym["concessione"]
 	gc["scaduta"] = true
-	_check(g.renew_cost("gym") == 190.0, "costo rinnovo privato = 50% del patto (380/2)")
+	_check(g.renew_cost("gym") == float(gym["patto"]) * 0.5, "costo rinnovo privato = 50% del patto")
 
 	# Preferiti: dopo il rinnovo, simulazione con prodotto preferito (energy
 	# alla palestra) deve generare incassi senza errori.

@@ -29,6 +29,7 @@ La build web è automatica: a ogni push su `main`, GitHub Actions esporta il gio
 - **Le concessioni scadono**: hai 7 giorni di grazia per rinnovarle, poi perdi locazione e distributore
 - **Preferenze**: ogni luogo gradisce certi prodotti (+25% domanda) — scegli con cura
 - "Avanza giorno" → incassi, canoni, variazione della cassa e motivi delle vendite mancate
+- **Rete** → margini di cassa degli ultimi sette giorni e avvisi su scorte, guasti e rinnovi.
 - Trascina = sposta la mappa · rotellina = zoom
 
 ## 📁 Struttura
@@ -48,7 +49,7 @@ tools/test_*.gd          test headless per interfaccia, concessioni e salvataggi
 
 ## 🗺️ Roadmap
 
-**Punto di partenza: v0.2.1.** La città ha sei quartieri su una mappa fissa 64×40. Si può ottenere una concessione, installare e gestire un distributore, avanzare di giorno e riprendere la partita salvata. I test ora precedono la pubblicazione web.
+**Stato attuale: v0.3.0.** La città ha sei quartieri su una mappa fissa 64×40. Si può partire dalla Stazione o dalla Palestra, gestire i distributori nella vista Rete e riprendere la partita salvata. I test precedono la pubblicazione web.
 
 **Obiettivo v1.0:** una partita completa su Windows e web, in cui il giocatore parte con una sola macchina, costruisce una rete redditizia e raggiunge un traguardo chiaro. Durata di riferimento: 45–90 minuti, da confermare con i playtest.
 
@@ -60,4 +61,4 @@ tools/test_*.gd          test headless per interfaccia, concessioni e salvataggi
 | **v0.5.0 · Varietà e audio** | Aggiungere layout alternativi selezionati da un seed salvato, suoni di monete, erogazione e guasti e controlli di volume. Rifinire gli sprite dove lo stato non si legge a colpo d’occhio. | Lo stesso seed viene ripristinato dopo il caricamento, i layout offrono opportunità diverse e ogni layout ha almeno una partenza sostenibile. |
 | **v0.9.0 → v1.0 · Beta e rilascio** | Playtest con persone nuove; rifinire bilanciamento, leggibilità e comportamento su finestre piccole; verificare upgrade dei salvataggi e build finali. | Nuovi giocatori completano una partita senza assistenza; le build Windows e web non hanno difetti noti che bloccano la partita o fanno perdere i progressi. |
 
-**Priorità di bilanciamento:** oggi si parte con €600 e reputazione 50. Gli accordi privati costano almeno €380, a cui si aggiungono €250 per la macchina; gli altri bandi richiedono almeno 52 di reputazione. La Stazione è quindi l’unica apertura in cui si può installare subito un distributore. Prima di aggiungere mappe, la v0.3.0 deve offrire un’alternativa praticabile e distinguere gli **incassi** dal **margine** dopo scorte, canoni e manutenzione.
+**Aperture:** si parte con €600 e reputazione 50. La Stazione offre più passaggio ma richiede il canone giornaliero; la Palestra costa €210 una tantum, più macchina e scorte. La vista Rete distingue gli incassi dal margine dopo scorte, canoni e riparazioni.

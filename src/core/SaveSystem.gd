@@ -10,6 +10,12 @@ extends RefCounted
 # durate, ...) non vengono serializzate: vengono ricostruite da GameData al
 # caricamento, così il salvataggio resta valido se il bilanciamento cambia.
 #
+# Da v0.3.0 lo snapshot include inoltre il campo OPZIONALE "finanze" (storico
+# finanziario mobile per locazione, vedi GameState). Il campo è opzionale:
+# gli snapshot v1 senza "finanze" restano validi e si caricano con storico
+# vuoto; se presente, la sua forma è validata prima di applicare lo snapshot.
+# SCHEMA_VERSION resta 1: il campo aggiuntivo è retro-compatibile.
+#
 # Scrittura atomica: file temporaneo -> il salvataggio precedente diventa
 # backup -> sostituzione del file principale. Se la sostituzione fallisce il
 # salvataggio precedente viene ripristinato: non si perdono mai progressi.
@@ -115,6 +121,12 @@ static func validate_snapshot(data: Variant) -> Error:
 	for line in logs:
 		if typeof(line) != TYPE_STRING:
 			return ERR_FILE_CORRUPT
+	# Campo opzionale (v0.3.0): storico finanziario per locazione. Assente =>
+	# storico vuoto (snapshot v1 precedenti). Se presente, la forma deve essere
+	# valida prima di applicare lo snapshot.
+	var fin: Variant = dict.get("finanze", null)
+	if fin != null and not _validate_finanze(fin):
+		return ERR_FILE_CORRUPT
 	return OK
 
 
@@ -164,6 +176,38 @@ static func _validate_location(entry: Variant) -> bool:
 		return false
 	if typeof(mac.get("broken", null)) != TYPE_BOOL:
 		return false
+	return true
+
+
+# Storico finanziario (campo opzionale v0.3.0): chiavi = id locazione (stringa),
+# valori = Array di record giornalieri. Validazione strutturale: tipo, chiavi
+# presenti e intervalli. Non muta nulla.
+static func _validate_finanze(fin: Variant) -> bool:
+	if typeof(fin) != TYPE_DICTIONARY:
+		return false
+	var d: Dictionary = fin
+	for loc_id in d:
+		if typeof(loc_id) != TYPE_STRING:
+			return false
+		var recs: Variant = d[loc_id]
+		if typeof(recs) != TYPE_ARRAY:
+			return false
+		for r in recs:
+			if not _validate_finance_record(r):
+				return false
+	return true
+
+
+static func _validate_finance_record(r: Variant) -> bool:
+	if typeof(r) != TYPE_DICTIONARY:
+		return false
+	var rec: Dictionary = r
+	if not _is_int(rec.get("day", null)) or int(rec["day"]) < 1:
+		return false
+	for key in ["revenue", "stock_cost", "rent", "maintenance"]:
+		var v: Variant = rec.get(key, null)
+		if not _is_finite(v) or float(v) < 0.0:
+			return false
 	return true
 
 

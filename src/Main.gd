@@ -138,6 +138,11 @@ func _build_hud() -> void:
 	next_day.pressed.connect(game.advance_day)
 	top_h.add_child(next_day)
 
+	var network_button := Button.new()
+	network_button.text = "Rete"
+	network_button.pressed.connect(_show_network)
+	top_h.add_child(network_button)
+
 	var menu_button := Button.new()
 	menu_button.text = "Menu"
 	menu_button.pressed.connect(_show_menu)
@@ -547,12 +552,7 @@ func _on_district_clicked(loc_id: String) -> void:
 	var loc: Dictionary = game._location(loc_id)
 	if loc.is_empty():
 		return
-	for c in modal_panel.get_children():
-		modal_panel.remove_child(c)
-		c.free()
-	var vbox := VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 10)
-	modal_panel.add_child(vbox)
+	var vbox := _new_modal_contents()
 
 	if not loc["unlocked"]:
 		if String(loc["tipo"]) == "pubblico":
@@ -566,6 +566,88 @@ func _on_district_clicked(loc_id: String) -> void:
 	modal_loc_id = loc_id
 	modal_backdrop.visible = true
 	modal_panel.visible = true
+
+
+func _new_modal_contents() -> VBoxContainer:
+	for child in modal_panel.get_children():
+		modal_panel.remove_child(child)
+		child.queue_free()
+	var contents := VBoxContainer.new()
+	contents.add_theme_constant_override("separation", 10)
+	modal_panel.add_child(contents)
+	return contents
+
+
+func _show_network() -> void:
+	var contents := _new_modal_contents()
+	contents.add_child(_label("La tua rete · ultimi 7 giorni", 20))
+	var description := _label("Margine di cassa: incassi meno rifornimenti, canoni e riparazioni. Acquisti, accordi e rinnovi sono esclusi.", 13)
+	description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	contents.add_child(description)
+	var stall: Dictionary = game.stall_indicator()
+	if stall["stuck"]:
+		var warning := _label("Nelle concessioni attive nessun distributore può vendere: servono almeno %.2f € per ripartire." % stall["needed"], 13)
+		warning.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		warning.modulate = Color(1.0, 0.77, 0.46)
+		contents.add_child(warning)
+
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size.y = 230
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	contents.add_child(scroll)
+	var rows := VBoxContainer.new()
+	rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rows.add_theme_constant_override("separation", 8)
+	scroll.add_child(rows)
+	var has_locations := false
+	for loc in game.locations:
+		if not loc["unlocked"]:
+			continue
+		has_locations = true
+		var finances: Dictionary = game.location_finances(loc["id"])
+		rows.add_child(_label("%s · Margine %+.2f €" % [loc["name"], finances["net"]], 16))
+		var breakdown := _label("Incassi %.2f € · Scorte %.2f € · Canoni %.2f € · Riparazioni %.2f €" \
+				% [finances["revenue"], finances["stock_cost"], finances["rent"], finances["maintenance"]], 13)
+		breakdown.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		rows.add_child(breakdown)
+		var alerts := _network_alerts(loc)
+		if not alerts.is_empty():
+			var alert := _label(alerts, 13)
+			alert.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			alert.modulate = Color(1.0, 0.77, 0.46)
+			rows.add_child(alert)
+	if not has_locations:
+		rows.add_child(_label("Nessuna concessione attiva o da rinnovare.", 14))
+
+	var close := Button.new()
+	close.text = "Chiudi"
+	close.pressed.connect(_hide_modal)
+	contents.add_child(close)
+	modal_loc_id = ""
+	modal_backdrop.show()
+	modal_panel.show()
+
+
+func _network_alerts(loc: Dictionary) -> String:
+	var alerts := PackedStringArray()
+	var concession: Dictionary = loc["concessione"]
+	var expires: int = int(concession["scade_al"])
+	if concession["scaduta"]:
+		alerts.append("Rinnova entro il giorno %d" % (expires + GameData.GRACE_DAYS))
+	elif expires - game.day <= 3:
+		alerts.append("Scade il giorno %d" % expires)
+	var machine: Variant = loc["machine"]
+	if machine == null:
+		alerts.append("Nessun distributore")
+	else:
+		if machine["broken"]:
+			alerts.append("Da riparare")
+		if int(machine["stock"]) == 0:
+			alerts.append("Scorte esaurite")
+		elif int(machine["stock"]) <= GameData.MACHINE_CAPACITY / 4.0:
+			alerts.append("Scorte basse (%d)" % machine["stock"])
+	return " · ".join(alerts)
 
 
 func _hide_modal() -> void:
@@ -775,7 +857,7 @@ func _first_day_hint() -> String:
 		return "3/4 · Clicca sul distributore e premi «Rifornisci»."
 	if has_concession:
 		return "2/4 · Clicca su un quartiere sbloccato per comprare un distributore (€250)."
-	return "1/4 · Clicca sulla Stazione e vinci il bando per ottenere la prima concessione."
+	return "1/4 · Per iniziare, scegli il bando della Stazione o l’accordo diretto con la Palestra."
 
 
 # --- Helper -----------------------------------------------------------------
