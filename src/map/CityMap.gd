@@ -326,6 +326,9 @@ func _draw() -> void:
 	# Nomi dei quartieri + overlay blocco
 	for d in MapData.DISTRICTS:
 		_draw_district_label(d)
+	# Avvisi sopra gli overlay dei quartieri, vicino al distributore.
+	for d in MapData.DISTRICTS:
+		_draw_machine_alert(d)
 	# Hover
 	if not _hover.is_empty():
 		draw_rect(_tile_rect(_hover["rect"]), MapData.COL["highlight"], false, 3.0)
@@ -381,6 +384,7 @@ func _draw_pad_and_machine(d: Dictionary) -> void:
 		_draw_machine(pad, loc["machine"])
 	elif loc["unlocked"]:
 		# Lotto libero: tratteggiino giallo per suggerire "piazza qui"
+		draw_rect(pad, Color(0.08, 0.10, 0.15, 0.80))
 		draw_rect(pad, MapData.COL["highlight"], false, 2.0)
 		var c := pad.get_center()
 		draw_line(c + Vector2(-6, 0), c + Vector2(6, 0), MapData.COL["highlight"], 2.0)
@@ -395,15 +399,45 @@ func _draw_machine(pad: Rect2, m: Dictionary) -> void:
 		frame = 1
 	var top_left := pad.get_center() - MACHINE_FRAME_SIZE / 2.0
 	var source := Rect2(Vector2(frame * MACHINE_FRAME_SIZE.x, 0), MACHINE_FRAME_SIZE)
+	draw_rect(Rect2(top_left + Vector2(1, 25), Vector2(30, 12)), Color(0.05, 0.08, 0.12, 0.85))
 	draw_texture_rect_region(MACHINE_SHEET, Rect2(top_left, MACHINE_FRAME_SIZE), source)
 
 	var frac := clampf(float(m["stock"]) / float(GameData.MACHINE_CAPACITY), 0.0, 1.0)
-	var bar := Rect2(top_left + Vector2(5, 33), Vector2(22, 3))
-	draw_rect(bar, Color(0, 0, 0, 0.45))
+	var bar := Rect2(top_left + Vector2(3, 32), Vector2(26, 4))
+	draw_rect(bar, Color8(41, 52, 65))
 	if frac > 0.0:
-		var product_color: Color = MapData.PRODUCT_COL.get(m["product_id"], MapData.COL["machine_g"])
-		bar.size.x *= frac
+		var product_color: Color = MapData.PRODUCT_COL.get(m["product_id"], MapData.COL["machine_g"]).lightened(0.28)
+		bar.size.x = maxf(1.0, floorf(bar.size.x * frac))
 		draw_rect(bar, product_color)
+
+
+func _draw_machine_alert(d: Dictionary) -> void:
+	var loc: Dictionary = game._location(d["id"])
+	if not loc["unlocked"] or loc["machine"] == null or bool(loc["concessione"]["scaduta"]):
+		return
+	var m: Dictionary = loc["machine"]
+	var text := ""
+	var accent := Color8(255, 142, 128)
+	if bool(m["broken"]):
+		text = "Guasto"
+	elif int(m["stock"]) == 0:
+		text = "Vuoto"
+	elif int(m["stock"]) <= GameData.MACHINE_CAPACITY / 4.0:
+		text = "Scorte basse"
+		accent = Color8(255, 215, 120)
+	else:
+		return
+
+	var font := ThemeDB.fallback_font
+	var center := _tile_rect(MapData.pad_for(d)).get_center()
+	var text_width := ceilf(font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x)
+	var badge := Rect2(center + Vector2(48, -9), Vector2(text_width + 19, 19))
+	draw_rect(Rect2(badge.position + Vector2(1, 2), badge.size), Color(0, 0, 0, 0.45))
+	draw_rect(badge, Color8(24, 30, 43))
+	draw_rect(badge, accent, false, 1.0)
+	draw_rect(Rect2(badge.position + Vector2(6, 4), Vector2(2, 6)), accent)
+	draw_rect(Rect2(badge.position + Vector2(6, 12), Vector2(2, 2)), accent)
+	draw_string(font, badge.position + Vector2(13, 14), text, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, accent)
 
 
 func _draw_citizens() -> void:
@@ -420,22 +454,31 @@ func _draw_district_label(d: Dictionary) -> void:
 	var c: Dictionary = loc["concessione"]
 	var font: Font = ThemeDB.fallback_font
 	var label := str(d["name"])
-	if not loc["unlocked"]:
+	var locked := not bool(loc["unlocked"])
+	var expired := not locked and bool(c["scaduta"])
+	if locked:
 		# Overlay scuro + lucchetto
 		draw_rect(lot, MapData.COL["locked"])
-		label = "🔒 " + label
-	elif bool(c["scaduta"]):
+	elif expired:
 		# Concessione scaduta: overlay rosso, distributore sospeso
 		draw_rect(lot, Color8(150, 40, 30, 120))
-		label = "⚠ " + label
 	var size: Vector2 = font.get_string_size(label, HORIZONTAL_ALIGNMENT_CENTER, -1, 13)
-	var pos := Vector2(lot.get_center().x - size.x / 2.0, lot.position.y + 22.0)
+	# Nei lotti sotto il viale il pad occupa il bordo superiore: separa
+	# insegna e distributore/slot, senza spostare l'area cliccabile.
+	var label_y := lot.position.y
+	if loc["unlocked"] and _tile_rect(MapData.pad_for(d)).position.y == lot.position.y:
+		label_y += 40.0
+	var marker_width := 16.0 if locked or expired else 0.0
+	var pos := Vector2(lot.get_center().x - (size.x + marker_width) / 2.0, label_y + 22.0)
 	if DISTRICT_SIGN_FRAMES.has(d["id"]):
 		var frame: int = DISTRICT_SIGN_FRAMES[d["id"]]
 		var source := Rect2(Vector2(frame * DISTRICT_SIGN_SIZE.x, 0), DISTRICT_SIGN_SIZE)
 		pos.x += (DISTRICT_SIGN_SIZE.x + 4.0) / 2.0
-		var sign_pos := Vector2(pos.x - DISTRICT_SIGN_SIZE.x - 4.0, lot.position.y + 5.0)
+		var sign_pos := Vector2(pos.x - DISTRICT_SIGN_SIZE.x - 4.0, label_y + 5.0)
 		draw_texture_rect_region(DISTRICT_SIGN_SHEET, Rect2(sign_pos, DISTRICT_SIGN_SIZE), source)
+	if locked or expired:
+		_draw_district_marker((pos + Vector2(0, -11)).floor(), locked)
+		pos.x += marker_width
 	# ombra del testo
 	draw_string(font, pos + Vector2(1.0, 1.0), label, HORIZONTAL_ALIGNMENT_CENTER, -1, 13, Color(0, 0, 0, 0.6))
 	draw_string(font, pos, label, HORIZONTAL_ALIGNMENT_CENTER, -1, 13, MapData.COL["text"])
@@ -443,6 +486,19 @@ func _draw_district_label(d: Dictionary) -> void:
 	if loc["unlocked"] and not bool(c["scaduta"]) and String(loc["tipo"]) == "pubblico":
 		var tag := "€%.0f/giorno" % float(c["canone"])
 		var tsize: Vector2 = font.get_string_size(tag, HORIZONTAL_ALIGNMENT_CENTER, -1, 10)
-		var tpos := Vector2(pos.x + (size.x - tsize.x) / 2.0, lot.position.y + 38.0)
+		var tpos := Vector2(pos.x + (size.x - tsize.x) / 2.0, label_y + 38.0)
 		draw_string(font, tpos + Vector2(1.0, 1.0), tag, HORIZONTAL_ALIGNMENT_CENTER, -1, 10, Color(0, 0, 0, 0.6))
 		draw_string(font, tpos, tag, HORIZONTAL_ALIGNMENT_CENTER, -1, 10, MapData.COL["highlight"])
+
+
+func _draw_district_marker(p: Vector2, locked: bool) -> void:
+	# Glifi disegnati a pixel: non dipendono dalle emoji installate.
+	var ink := MapData.COL["highlight"] if locked else Color8(255, 142, 128)
+	if locked:
+		draw_rect(Rect2(p + Vector2(2, 0), Vector2(7, 7)), ink, false, 1.0)
+		draw_rect(Rect2(p + Vector2(0, 5), Vector2(11, 7)), ink)
+		draw_rect(Rect2(p + Vector2(5, 7), Vector2(1, 3)), Color8(38, 28, 22))
+	else:
+		draw_rect(Rect2(p + Vector2(1, 0), Vector2(9, 12)), ink, false, 1.0)
+		draw_rect(Rect2(p + Vector2(5, 2), Vector2(1, 5)), ink)
+		draw_rect(Rect2(p + Vector2(5, 9), Vector2(1, 1)), ink)

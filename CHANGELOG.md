@@ -4,6 +4,18 @@ Le novità e le correzioni rilevanti per chi gioca vengono raccolte sotto **In s
 
 ## In sviluppo
 
+## 0.4.1 — 2026-12-22
+
+### Aggiunte
+
+- Pannello del distributore ridisegnato in sezioni (prodotto, scorte, prezzo, stato): **Compra scorte** mostra unità mancanti e costo totale e spiega quando l'acquisto non è possibile (scorte piene, macchina rotta, fondi insufficienti).
+- Cambiare prodotto con scorte a bordo chiede conferma («Cambia e svuota» / «Mantieni prodotto»), così le unità residue non si perdono per un clic accidentale.
+
+### Modifiche
+
+- Sulla mappa si distinguono meglio gli slot liberi e i distributori, con badge di avviso per macchinari vuoti, con scorte basse o guasti.
+- Lucchetti e avvisi di concessione sulla mappa non dipendono più dal font delle emoji: i glifi sono disegnati nel codice.
+
 ## 0.4.0 — 2026-12-22
 
 ### Aggiunte

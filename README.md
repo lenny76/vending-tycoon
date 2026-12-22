@@ -25,7 +25,7 @@ La build web è automatica: a ogni push su `main`, GitHub Actions esporta il gio
 - La prima partita ti guida dalla concessione al primo giorno di vendite.
 - Click su un quartiere bloccato → **bando** (luoghi pubblici: asta del canone giornaliero, requisiti di reputazione) o **accordo diretto** (luoghi privati: patto una tantum)
 - Click su uno slot libero → compra un distributore (€250)
-- Click su un distributore → pannello dettaglio (rifornimento, riparazione, prezzo)
+- Click su un distributore → scegli il **Prodotto** e premi **Compra scorte** per acquistare e caricare le unità mancanti. Lo stesso pannello permette di riparare la macchina e modificare il prezzo di vendita.
 - **Le concessioni scadono**: hai 7 giorni di grazia per rinnovarle, poi perdi locazione e distributore
 - **Preferenze**: ogni luogo gradisce certi prodotti (+25% domanda) — scegli con cura
 - "Avanza giorno" → incassi, canoni, variazione della cassa e motivi delle vendite mancate
@@ -59,6 +59,7 @@ tools/test_*.gd          test headless per interfaccia, concessioni e salvataggi
 | **v0.2.1 · Stabilità** | Aggiungere un test del percorso reale da «Nuova partita» al clic sulla Stazione; eseguire i test di concessioni e salvataggio in CI prima dell’export; controllare la ripresa di una partita esistente. | I test bloccano un deploy difettoso. Su Windows e web si apre il bando dalla mappa e si riprende un salvataggio v0.2.0. |
 | **v0.3.0 · Economia ed espansione** | Misurare i primi 30 giorni per quartiere, prezzo e prodotto; dare almeno due aperture credibili; aggiungere una vista rete con margini per macchina e avvisi per scorte, guasti e rinnovi. Definire come gestire una cassa che non consente più di operare. | Due strategie iniziali consentono di arrivare alla seconda macchina; il giocatore capisce dove guadagna e quanto gli costa espandersi o rinnovare. |
 | **v0.4.0 · Partita con un finale** | Aggiungere obiettivi progressivi, una vittoria basata su rete attiva, redditività e reputazione, un esito chiaro quando l’impresa non è più recuperabile e un riepilogo finale. Permettere di continuare dopo la vittoria. | Si può concludere una partita sulla mappa attuale senza istruzioni esterne; obiettivi e finale restano coerenti dopo il caricamento. |
+| **v0.4.1 · Acquisto scorte e leggibilità** | Rendere riconoscibili quantità, prezzi e motivi di blocco nel pannello del distributore; mostrare sulla mappa quali macchine richiedono attenzione. | Si capisce come scegliere un prodotto e comprare scorte senza aiuto esterno. |
 | **v0.5.0 · Varietà e audio** | Aggiungere layout alternativi selezionati da un seed salvato, suoni di monete, erogazione e guasti e controlli di volume. Rifinire gli sprite dove lo stato non si legge a colpo d’occhio. | Lo stesso seed viene ripristinato dopo il caricamento, i layout offrono opportunità diverse e ogni layout ha almeno una partenza sostenibile. |
 | **v0.9.0 → v1.0 · Beta e rilascio** | Playtest con persone nuove; rifinire bilanciamento, leggibilità e comportamento su finestre piccole; verificare upgrade dei salvataggi e build finali. | Nuovi giocatori completano una partita senza assistenza; le build Windows e web non hanno difetti noti che bloccano la partita o fanno perdere i progressi. |
 

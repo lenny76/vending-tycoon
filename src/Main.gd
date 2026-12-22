@@ -3,7 +3,17 @@ extends Control
 const PRODUCT_ICONS := preload("res://assets/ui/prodotti.png")
 const PRODUCT_ICON_SIZE := Vector2(16, 16)
 const PRODUCT_ICON_ORDER := ["water", "soda", "coffee", "snack", "energy", "sandwich"]
+# Sheet degli stati del distributore (stesso asset usato dalla mappa):
+# frame 0 = operativa, 1 = senza scorte, 2 = guasta.
+const MACHINE_SHEET := preload("res://assets/prototipi/distributore_tre_stati.png")
+const MACHINE_FRAME_SIZE := Vector2(32, 32)
 const CareerRules := preload("res://src/core/CareerRules.gd")
+
+# Accenti del pannello (stessa palette 8-bit della mappa).
+const COL_WARN := Color8(255, 142, 128)     # errori / blocchi (guasti)
+const COL_ALERT := Color8(255, 215, 120)    # avvisi (fondi, usura)
+const COL_OK := Color8(150, 220, 140)       # tutto a posto
+const COL_DIM := Color(1, 1, 1, 0.6)
 
 # ---------------------------------------------------------------------------
 # Main: orchestra la mappa (CityMap), l'HUD e il pannello di dettaglio.
@@ -29,6 +39,14 @@ var next_day: Button
 var panel_backdrop: ColorRect
 var panel: PanelContainer
 var selected_loc_id := ""
+
+# Conferma del cambio prodotto: cambiare prodotto svuota le scorte residue
+# (GameState.set_product azzera lo stock), quindi lo chiediamo esplicitamente
+# per non fare perdere unità al giocatore per un clic accidentale.
+var product_confirm: ConfirmationDialog
+var _pending_product_id := ""
+var _confirm_loc_id := ""
+var _prod_opt: OptionButton
 
 # Modal locazione (bando / accordo diretto / rinnovo concessione)
 var modal_backdrop: ColorRect
@@ -325,13 +343,33 @@ func _build_panel() -> void:
 	panel.anchor_top = 0.5
 	panel.anchor_right = 0.5
 	panel.anchor_bottom = 0.5
-	panel.offset_left = -190.0
-	panel.offset_top = -230.0
-	panel.offset_right = 190.0
-	panel.offset_bottom = 230.0
+	# 420×600: ingombro contenuto anche nel viewport 1100×720 di base
+	# (stiramento "expand"): margini verticali ≥ 60 px per lato.
+	panel.offset_left = -210.0
+	panel.offset_top = -300.0
+	panel.offset_right = 210.0
+	panel.offset_bottom = 300.0
+	var frame := StyleBoxFlat.new()
+	frame.bg_color = Color8(26, 31, 42)
+	frame.set_border_width_all(2)
+	frame.border_color = Color8(71, 83, 101)
+	frame.content_margin_top = 14.0
+	frame.content_margin_bottom = 14.0
+	frame.content_margin_left = 16.0
+	frame.content_margin_right = 16.0
+	panel.add_theme_stylebox_override("panel", frame)
 	panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	panel.visible = false
 	layer.add_child(panel)
+
+	# Conferma cambio prodotto (persistente fuori dal pannello: sopravvive
+	# ai rebuild causati da game.changed).
+	product_confirm = ConfirmationDialog.new()
+	product_confirm.title = "Cambiare prodotto?"
+	product_confirm.ok_button_text = "Cambia e svuota"
+	product_confirm.cancel_button_text = "Mantieni prodotto"
+	product_confirm.confirmed.connect(_on_product_change_confirmed)
+	add_child(product_confirm)
 
 
 func _on_backdrop_input(event: InputEvent) -> void:
@@ -351,6 +389,11 @@ func _hide_panel() -> void:
 	if not price_save_timer.is_stopped():
 		price_save_timer.stop()
 		_save_price()
+	# Chiude anche l'eventuale conferma cambio prodotto pendente.
+	product_confirm.hide()
+	_pending_product_id = ""
+	_confirm_loc_id = ""
+	_prod_opt = null
 	selected_loc_id = ""
 	panel_backdrop.visible = false
 	panel.visible = false
@@ -359,17 +402,46 @@ func _hide_panel() -> void:
 func _rebuild_panel() -> void:
 	for c in panel.get_children():
 		panel.remove_child(c)
-		c.free()
+		# queue_free, non free: il pulsante d'azione può chiamare la
+		# ricostruzione mentre sta ancora emettendo il proprio segnale
+		# (pressed → restock → changed → rebuild): liberarlo subito
+		# spegnerebbe l'emissione in corso.
+		c.queue_free()
+	_prod_opt = null
 	var loc: Dictionary = game._location(selected_loc_id)
 	if loc.is_empty():
 		return
 
-	var vbox := VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 10)
-	panel.add_child(vbox)
+	# Scroll di sicurezza: il pannello resta entro il viewport anche se il
+	# contenuto cresce (avvisi in più), senza mai tagliare le azioni.
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	panel.add_child(scroll)
 
-	# Header: nome + chiudi
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 5)
+	vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(vbox)
+
+	# Header: icona dello stato della macchina (come sulla mappa) + nome + chiudi
+	var machine: Variant = loc["machine"]
 	var header := HBoxContainer.new()
+	header.add_theme_constant_override("separation", 10)
+	if machine != null:
+		var mh: Dictionary = machine
+		var frame := 0
+		if bool(mh["broken"]):
+			frame = 2
+		elif int(mh["stock"]) == 0:
+			frame = 1
+		var frame_atlas := AtlasTexture.new()
+		frame_atlas.atlas = MACHINE_SHEET
+		frame_atlas.region = Rect2(Vector2(frame * int(MACHINE_FRAME_SIZE.x), 0), MACHINE_FRAME_SIZE)
+		var icon := TextureRect.new()
+		icon.texture = frame_atlas
+		icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		icon.custom_minimum_size = MACHINE_FRAME_SIZE
+		header.add_child(icon)
 	var title := _label(str(loc["name"]), 20)
 	header.add_child(title)
 	var sp := Control.new()
@@ -410,49 +482,106 @@ func _rebuild_panel() -> void:
 		vbox.add_child(_label("Nessun distributore in questa locazione.", 14))
 
 
-# --- UI del distributore (riusata dal prototipo a card) --------------------
+# --- UI del distributore (pannello v0.4.1) ----------------------------------
+# Gerarchia in sezioni riconoscibili: PRODOTTO (passo 1) → SCORTE (passo 2,
+# con CTA «Compra scorte») → Prezzo → Stato. L'acquisto resta a riempimento
+# completo (nessun inventario separato): il pannello mostra presenti/mancanti,
+# costo unitario e totale, e spiega perché l'acquisto è bloccato (pieno,
+# guasto, fondi insufficienti).
 
 func _build_machine_ui(vbox: VBoxContainer, loc: Dictionary, m: Dictionary) -> void:
-	var prod := GameData.product_by_id(m["product_id"])
 	var lid: String = loc["id"]
+	var prod := GameData.product_by_id(m["product_id"])
+	# Le azioni della macchina sono collegate alla locazione, non al
+	# Dictionary temporaneo dei controlli: il rebuild le dealloca subito.
+	var stock := int(game._location(lid)["machine"]["stock"])
+	var missing := GameData.MACHINE_CAPACITY - stock
+	var unit_cost := float(prod["cost"])
+	var total := float(missing) * unit_cost
 
-	# Selettore prodotto
+	# --- Passo 1: prodotto ---------------------------------------------------
+	_section(vbox, "PRODOTTO · passo 1")
+
 	var prod_row := HBoxContainer.new()
-	prod_row.add_child(_label("Prodotto:", 14))
-	var prod_opt := OptionButton.new()
-	prod_opt.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	for i in range(GameData.PRODUCTS.size()):
-		var product: Dictionary = GameData.PRODUCTS[i]
-		var icon_index := PRODUCT_ICON_ORDER.find(product["id"])
-		if icon_index < 0:
-			prod_opt.add_item(product["name"], i)
-			continue
-		var icon := AtlasTexture.new()
-		icon.atlas = PRODUCT_ICONS
-		icon.region = Rect2(Vector2(icon_index * PRODUCT_ICON_SIZE.x, 0), PRODUCT_ICON_SIZE)
-		prod_opt.add_icon_item(icon, product["name"], i)
-	prod_opt.select(_product_index(m["product_id"]))
-	prod_opt.item_selected.connect(func(idx: int) -> void:
-		game.set_product(lid, GameData.PRODUCTS[idx]["id"])
-	)
+	prod_row.add_theme_constant_override("separation", 8)
+	prod_row.add_child(_label("Vende:", 14))
+	var prod_opt := _product_option(lid, String(m["product_id"]))
+	prod_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	prod_row.add_child(prod_opt)
 	vbox.add_child(prod_row)
+	_prod_opt = prod_opt
 
-	# Scorte
+	var prod_hint := _label("Scegli il prodotto prima di comprare le scorte: le scorte si comprano per quello che vendi.", 12)
+	prod_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	prod_hint.modulate = COL_DIM
+	vbox.add_child(prod_hint)
+
+	if stock > 0:
+		var warn := _label("Con %d unità a bordo, cambiare prodotto le fa perdere: il distributore riparte con le scorte vuote." % stock, 12)
+		warn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		warn.modulate = COL_ALERT
+		vbox.add_child(warn)
+
+	# --- Passo 2: scorte -------------------------------------------------------
+	_section(vbox, "SCORTE · passo 2")
+
 	var stock_row := HBoxContainer.new()
 	stock_row.add_theme_constant_override("separation", 8)
-	stock_row.add_child(_label("Scorte:", 14))
 	var stock_bar := ProgressBar.new()
 	stock_bar.min_value = 0
 	stock_bar.max_value = GameData.MACHINE_CAPACITY
-	stock_bar.value = int(m["stock"])
+	stock_bar.value = stock
 	stock_bar.show_percentage = false
 	stock_bar.custom_minimum_size = Vector2(200, 16)
+	stock_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	# Barra colorata come il prodotto, come sui distributori in mappa.
+	var stock_fill := StyleBoxFlat.new()
+	var pcol: Color = MapData.PRODUCT_COL.get(String(m["product_id"]), MapData.COL["machine_g"])
+	stock_fill.bg_color = pcol.lightened(0.28)
+	var stock_track := StyleBoxFlat.new()
+	stock_track.bg_color = Color8(48, 59, 75)
+	stock_bar.add_theme_stylebox_override("background", stock_track)
+	stock_bar.add_theme_stylebox_override("fill", stock_fill)
 	stock_row.add_child(stock_bar)
-	stock_row.add_child(_label("%d/%d" % [int(m["stock"]), GameData.MACHINE_CAPACITY], 13))
+	stock_row.add_child(_label("%d/%d unità" % [stock, GameData.MACHINE_CAPACITY], 13))
 	vbox.add_child(stock_row)
 
-	# Prezzo (slider live, senza rebuild)
+	var units_txt := "Presenti: %d" % stock
+	if missing > 0:
+		units_txt += " · da comprare: %d" % missing
+	else:
+		units_txt += " · pieno, niente da comprare"
+	vbox.add_child(_label(units_txt, 13))
+
+	var cost_txt := "Costo unitario €%.2f" % unit_cost
+	if missing > 0:
+		cost_txt += " · totale €%.2f" % total
+	else:
+		cost_txt += " · nessuna unità da comprare"
+	vbox.add_child(_label(cost_txt, 13))
+
+	# CTA prominente: acquisto a riempimento completo.
+	var restock_btn := Button.new()
+	if missing > 0:
+		restock_btn.text = "Compra scorte — €%.2f" % total
+	else:
+		restock_btn.text = "Scorte piene (%d/%d)" % [GameData.MACHINE_CAPACITY, GameData.MACHINE_CAPACITY]
+	var blocked_broken: bool = bool(m["broken"])
+	var blocked_cash: bool = float(game.cash) < total
+	restock_btn.disabled = missing <= 0 or blocked_broken or blocked_cash
+	_style_cta(restock_btn, not restock_btn.disabled)
+	if missing > 0:
+		restock_btn.pressed.connect(_on_restock_pressed.bind(lid))
+	vbox.add_child(restock_btn)
+
+	var explain := _label(_restock_explanation(blocked_broken, missing, total), 12)
+	explain.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	explain.modulate = _restock_explanation_color(blocked_broken, missing, total)
+	vbox.add_child(explain)
+
+	# --- Prezzo di vendita (slider live, senza rebuild) ------------------------
+	_section(vbox, "PREZZO DI VENDITA")
+
 	var price_row := HBoxContainer.new()
 	price_row.add_theme_constant_override("separation", 8)
 	price_row.add_child(_label("Prezzo:", 14))
@@ -463,6 +592,7 @@ func _build_machine_ui(vbox: VBoxContainer, loc: Dictionary, m: Dictionary) -> v
 	slider.step = 0.05
 	slider.value = float(m["price"])
 	slider.custom_minimum_size = Vector2(200, 0)
+	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var price_txt := _label("€%.2f" % float(m["price"]), 13)
 	slider.value_changed.connect(func(v: float) -> void:
 		game.set_price(lid, v)
@@ -478,7 +608,9 @@ func _build_machine_ui(vbox: VBoxContainer, loc: Dictionary, m: Dictionary) -> v
 	price_row.add_child(price_txt)
 	vbox.add_child(price_row)
 
-	# Stato macchina
+	# --- Stato macchina --------------------------------------------------------
+	_section(vbox, "STATO MACCHINA")
+
 	var cond_row := HBoxContainer.new()
 	cond_row.add_theme_constant_override("separation", 8)
 	cond_row.add_child(_label("Stato:", 14))
@@ -488,39 +620,182 @@ func _build_machine_ui(vbox: VBoxContainer, loc: Dictionary, m: Dictionary) -> v
 	cond_bar.value = float(m["condition"])
 	cond_bar.show_percentage = false
 	cond_bar.custom_minimum_size = Vector2(200, 16)
+	cond_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var cond_fill := StyleBoxFlat.new()
+	cond_fill.bg_color = COL_WARN if blocked_broken else Color8(120, 200, 130)
+	cond_bar.add_theme_stylebox_override("fill", cond_fill)
 	cond_row.add_child(cond_bar)
 	var cond_txt := _label("", 13)
-	if m["broken"]:
-		cond_txt.text = "ROTTA ⚠"
-		cond_txt.modulate = Color(1, 0.4, 0.4)
+	if blocked_broken:
+		cond_txt.text = "GUASTA"
+		cond_txt.modulate = COL_WARN
 	else:
 		cond_txt.text = "%d%%" % int(m["condition"])
 	cond_row.add_child(cond_txt)
 	vbox.add_child(cond_row)
 
-	# Azioni
-	var actions := HBoxContainer.new()
-	actions.add_theme_constant_override("separation", 8)
+	if blocked_broken:
+		var broken_note := _label("Nessuna vendita finché la macchina non è riparata.", 12)
+		broken_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		broken_note.modulate = COL_WARN
+		vbox.add_child(broken_note)
+	elif float(m["condition"]) < 30.0:
+		var wear_note := _label("Usura elevata: rischio guasto, valuta una riparazione.", 12)
+		wear_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		wear_note.modulate = COL_ALERT
+		vbox.add_child(wear_note)
 
-	var missing := GameData.MACHINE_CAPACITY - int(m["stock"])
-	var restock_cost := float(missing) * float(prod["cost"])
-	var restock_btn := Button.new()
-	if missing > 0:
-		restock_btn.text = "Rifornisci %d (€%.2f)" % [missing, restock_cost]
+	if blocked_broken or float(m["condition"]) < 60.0:
+		var repair_btn := Button.new()
+		repair_btn.text = "Ripara (€%.2f)" % GameData.REPAIR_COST
+		repair_btn.disabled = game.cash < GameData.REPAIR_COST
+		repair_btn.pressed.connect(game.repair.bind(lid))
+		vbox.add_child(repair_btn)
+
+
+# Titolo di sezione: linea divisoria + etichetta in colore d'accento.
+func _section(vbox: VBoxContainer, title: String) -> void:
+	var sep := ColorRect.new()
+	sep.color = Color(0.98, 0.87, 0.38, 0.30)
+	sep.custom_minimum_size = Vector2(0, 2)
+	sep.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vbox.add_child(sep)
+	var t := _label(title, 13)
+	t.modulate = MapData.COL["highlight"]
+	vbox.add_child(t)
+
+
+# Selettore prodotto con icone (16×16 dall'atlante prodotti).
+func _product_option(loc_id: String, product_id: String) -> OptionButton:
+	var prod_opt := OptionButton.new()
+	prod_opt.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	for i in range(GameData.PRODUCTS.size()):
+		var product: Dictionary = GameData.PRODUCTS[i]
+		var icon_index := PRODUCT_ICON_ORDER.find(product["id"])
+		if icon_index < 0:
+			prod_opt.add_item(product["name"], i)
+			continue
+		var icon := AtlasTexture.new()
+		icon.atlas = PRODUCT_ICONS
+		icon.region = Rect2(Vector2(icon_index * PRODUCT_ICON_SIZE.x, 0), PRODUCT_ICON_SIZE)
+		prod_opt.add_icon_item(icon, product["name"], i)
+	prod_opt.select(_product_index(product_id))
+	prod_opt.item_selected.connect(func(idx: int) -> void:
+		_on_product_selected(loc_id, idx)
+	)
+	return prod_opt
+
+
+# Selezione prodotto dall'OptionButton. Con scorte residue il cambio le
+# perderebbe (GameState.set_product azzera lo stock): chiediamo conferma e
+# riportiamo la selezione al prodotto attuale fino alla risposta del giocatore.
+func _on_product_selected(loc_id: String, idx: int) -> void:
+	var loc: Dictionary = game._location(loc_id)
+	if loc.is_empty() or loc["machine"] == null:
+		return
+	var m: Dictionary = loc["machine"]
+	var pid: String = String(GameData.PRODUCTS[idx]["id"])
+	if String(m["product_id"]) == pid:
+		return
+	var stock := int(m["stock"])
+	if stock > 0:
+		if _prod_opt != null:
+			_prod_opt.select(_product_index(String(m["product_id"])))
+		_pending_product_id = pid
+		_confirm_loc_id = loc_id
+		var old_prod := GameData.product_by_id(String(m["product_id"]))
+		var new_prod := GameData.product_by_id(pid)
+		product_confirm.dialog_text = \
+				"Cambi da %s a %s.\nLe %d unità rimaste andranno perse.\nIl prezzo di vendita torna a €%.2f." \
+				% [old_prod["name"], new_prod["name"], stock, float(new_prod["price"])]
+		product_confirm.popup_centered()
 	else:
-		restock_btn.text = "Scorte piene"
-	restock_btn.disabled = missing <= 0 or m["broken"] or game.cash < restock_cost
-	restock_btn.pressed.connect(game.restock.bind(lid))
-	actions.add_child(restock_btn)
+		game.set_product(loc_id, pid)
 
-	var repair_btn := Button.new()
-	repair_btn.text = "Ripara (€%.2f)" % GameData.REPAIR_COST
-	repair_btn.visible = bool(m["broken"]) or float(m["condition"]) < 60.0
-	repair_btn.disabled = game.cash < GameData.REPAIR_COST
-	repair_btn.pressed.connect(game.repair.bind(lid))
-	actions.add_child(repair_btn)
 
-	vbox.add_child(actions)
+func _on_restock_pressed(loc_id: String) -> void:
+	# Rileggere lo stato al momento del click, non da un Dictionary
+	# temporaneo dei controlli: il rebuild lo dealloca subito.
+	game.restock(loc_id)
+
+
+func _on_product_change_confirmed() -> void:
+	var lid := _confirm_loc_id
+	var pid := _pending_product_id
+	_pending_product_id = ""
+	_confirm_loc_id = ""
+	if lid.is_empty() or pid.is_empty():
+		return
+	game.set_product(lid, pid)
+
+
+# Stile "8-bit" del pulsante d'azione principale: piatto, bordo scuro con
+# lato inferiore più spesso (effetto "profondità"), niente angoli arrotondati.
+func _style_cta(btn: Button, enabled: bool) -> void:
+	btn.add_theme_font_size_override("font_size", 16)
+	var accent: Color = MapData.COL["highlight"]
+	if enabled:
+		var ink := Color(0.12, 0.10, 0.04)
+		btn.add_theme_color_override("font_color", ink)
+		btn.add_theme_color_override("font_hover_color", ink)
+		btn.add_theme_color_override("font_pressed_color", ink)
+		btn.add_theme_color_override("font_focus_color", ink)
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = accent
+		sb.border_width_left = 2
+		sb.border_width_right = 2
+		sb.border_width_top = 2
+		sb.border_width_bottom = 4
+		sb.border_color = accent.darkened(0.55)
+		sb.content_margin_left = 16.0
+		sb.content_margin_right = 16.0
+		sb.content_margin_top = 8.0
+		sb.content_margin_bottom = 8.0
+		btn.add_theme_stylebox_override("normal", sb)
+		var hover_sb := sb.duplicate()
+		hover_sb.bg_color = accent.lightened(0.12)
+		btn.add_theme_stylebox_override("hover", hover_sb)
+		var press_sb := sb.duplicate()
+		press_sb.bg_color = accent.darkened(0.10)
+		press_sb.border_width_bottom = 2
+		btn.add_theme_stylebox_override("pressed", press_sb)
+	else:
+		btn.add_theme_color_override("font_disabled_color", Color(0.62, 0.64, 0.68))
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color8(64, 70, 80)
+		sb.border_width_left = 2
+		sb.border_width_right = 2
+		sb.border_width_top = 2
+		sb.border_width_bottom = 4
+		sb.border_color = Color(0.08, 0.09, 0.11)
+		sb.content_margin_left = 16.0
+		sb.content_margin_right = 16.0
+		sb.content_margin_top = 8.0
+		sb.content_margin_bottom = 8.0
+		btn.add_theme_stylebox_override("disabled", sb)
+
+
+# Spiegazione del motivo per cui l'acquisto è possibile o bloccato.
+func _restock_explanation(broken: bool, missing: int, total: float) -> String:
+	if broken:
+		return "Macchina rotta: prima ripara, poi compra le scorte."
+	if missing <= 0:
+		return "Scorte al massimo (%d/%d): vendi per liberare spazio." \
+				% [GameData.MACHINE_CAPACITY, GameData.MACHINE_CAPACITY]
+	if float(game.cash) < total:
+		return "Fondi insufficienti: servono €%.2f, in cassa €%.2f." % [total, float(game.cash)]
+	return "L'acquisto riempie il distributore fino a %d/%d unità." \
+			% [GameData.MACHINE_CAPACITY, GameData.MACHINE_CAPACITY]
+
+
+func _restock_explanation_color(broken: bool, missing: int, total: float) -> Color:
+	if broken:
+		return COL_WARN
+	if missing <= 0:
+		return COL_OK
+	if float(game.cash) < total:
+		return COL_ALERT
+	return COL_DIM
 
 
 # --- Modal locazione: bando / accordo diretto / rinnovo ---------------------
@@ -934,7 +1209,7 @@ func _first_day_hint() -> String:
 			if int(machine["stock"]) > 0:
 				return "4/4 · Premi «Avanza giorno» per vedere le prime vendite."
 	if has_machine:
-		return "3/4 · Clicca sul distributore e premi «Rifornisci»."
+		return "3/4 · Clicca sul distributore, scegli il prodotto e premi «Compra scorte» per riempirlo."
 	if has_concession:
 		return "2/4 · Clicca su un quartiere sbloccato per comprare un distributore (€250)."
 	return "1/4 · Per iniziare, scegli il bando della Stazione o l’accordo diretto con la Palestra."
