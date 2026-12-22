@@ -1,6 +1,6 @@
 # Vending Tycoon 🥤
 
-Gioco tycoon/management su distributori automatici — prototipo in **Godot 4.8**: mappa top-down in stile 8-bit disegnata interamente via codice (nessun asset esterno), UI in italiano.
+Gioco gestionale sui distributori automatici in **Godot 4.8**, con mappa top-down in stile 8-bit, sprite originali e interfaccia in italiano.
 
 [Changelog](CHANGELOG.md) · Novità e correzioni del gioco.
 
@@ -35,17 +35,29 @@ La build web è automatica: a ogni push su `main`, GitHub Actions esporta il gio
 
 ```
 src/
-  Main.gd / Main.tscn    orchestratore: HUD, log eventi, pannello dettaglio
-  core/GameData.gd       dati statici (prodotti,locations,bilanciamento)
+  Main.gd / Main.tscn    menu, guida, HUD, registro eventi e pannelli
+  core/GameData.gd       prodotti, locazioni e parametri di bilanciamento
   core/GameState.gd      economia e stato di gioco (autoload "Game")
+  core/SaveSystem.gd     salvataggio versionato e recupero da backup
   map/MapData.gd         layout città, palette, quartieri, slot
   map/CityMap.gd         renderer mappa + input (pan/zoom/click, cittadini)
+assets/                  sprite di gioco e sorgenti ArtCraft modificabili
 tools/fetch_engine.ps1   download e verifica del motore Godot 4.8
+tools/test_*.gd          test headless per interfaccia, concessioni e salvataggio
 ```
 
 ## 🗺️ Roadmap
 
-- [x] Mappa top-down + placement distributori + economia base
-- [x] Bandi e concessioni (asta del canone, patto privato, preferenze, scadenza e rinnovo)
-- [ ] Mappa procedurale generata (seed diversa a ogni partita)
-- [ ] Polish grafico 8-bit e audio
+**Punto di partenza: v0.2.1.** La città ha sei quartieri su una mappa fissa 64×40. Si può ottenere una concessione, installare e gestire un distributore, avanzare di giorno e riprendere la partita salvata. I test ora precedono la pubblicazione web.
+
+**Obiettivo v1.0:** una partita completa su Windows e web, in cui il giocatore parte con una sola macchina, costruisce una rete redditizia e raggiunge un traguardo chiaro. Durata di riferimento: 45–90 minuti, da confermare con i playtest.
+
+| Tappa | Cosa sviluppare | Quando è pronta |
+|---|---|---|
+| **v0.2.1 · Stabilità** | Aggiungere un test del percorso reale da «Nuova partita» al clic sulla Stazione; eseguire i test di concessioni e salvataggio in CI prima dell’export; controllare la ripresa di una partita esistente. | I test bloccano un deploy difettoso. Su Windows e web si apre il bando dalla mappa e si riprende un salvataggio v0.2.0. |
+| **v0.3.0 · Economia ed espansione** | Misurare i primi 30 giorni per quartiere, prezzo e prodotto; dare almeno due aperture credibili; aggiungere una vista rete con margini per macchina e avvisi per scorte, guasti e rinnovi. Definire come gestire una cassa che non consente più di operare. | Due strategie iniziali consentono di arrivare alla seconda macchina; il giocatore capisce dove guadagna e quanto gli costa espandersi o rinnovare. |
+| **v0.4.0 · Partita con un finale** | Aggiungere obiettivi progressivi, una vittoria basata su rete attiva, redditività e reputazione, un esito chiaro quando l’impresa non è più recuperabile e un riepilogo finale. Permettere di continuare dopo la vittoria. | Si può concludere una partita sulla mappa attuale senza istruzioni esterne; obiettivi e finale restano coerenti dopo il caricamento. |
+| **v0.5.0 · Varietà e audio** | Aggiungere layout alternativi selezionati da un seed salvato, suoni di monete, erogazione e guasti e controlli di volume. Rifinire gli sprite dove lo stato non si legge a colpo d’occhio. | Lo stesso seed viene ripristinato dopo il caricamento, i layout offrono opportunità diverse e ogni layout ha almeno una partenza sostenibile. |
+| **v0.9.0 → v1.0 · Beta e rilascio** | Playtest con persone nuove; rifinire bilanciamento, leggibilità e comportamento su finestre piccole; verificare upgrade dei salvataggi e build finali. | Nuovi giocatori completano una partita senza assistenza; le build Windows e web non hanno difetti noti che bloccano la partita o fanno perdere i progressi. |
+
+**Priorità di bilanciamento:** oggi si parte con €600 e reputazione 50. Gli accordi privati costano almeno €380, a cui si aggiungono €250 per la macchina; gli altri bandi richiedono almeno 52 di reputazione. La Stazione è quindi l’unica apertura in cui si può installare subito un distributore. Prima di aggiungere mappe, la v0.3.0 deve offrire un’alternativa praticabile e distinguere gli **incassi** dal **margine** dopo scorte, canoni e manutenzione.

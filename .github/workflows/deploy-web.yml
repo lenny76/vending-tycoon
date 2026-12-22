@@ -70,6 +70,14 @@ jobs:
       - name: Import progetto (genera la cache risorse)
         run: ~/godot-tools/Godot --headless --path . --import
 
+      - name: Test Godot headless
+        timeout-minutes: 2
+        run: |
+          set -euo pipefail
+          for test in concessioni salvataggio interfaccia; do
+            ~/godot-tools/Godot --headless --path . --script "tools/test_${test}.gd"
+          done
+
       - name: Export web
         run: |
           set -euo pipefail

@@ -4,9 +4,12 @@ Le novità e le correzioni rilevanti per chi gioca vengono raccolte sotto **In s
 
 ## In sviluppo
 
+## 0.2.1 — 2026-12-22
+
 ### Correzioni
 
 - I clic sulla Stazione e sugli altri quartieri raggiungono di nuovo la mappa attraverso le parti non interattive dell’interfaccia.
+- I test di interfaccia, concessioni e salvataggio vengono eseguiti prima di pubblicare la build web.
 
 ## 0.2.0 — 2026-12-22
 
