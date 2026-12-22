@@ -21,6 +21,12 @@ extends SceneTree
 #     preserva lo storico.
 #  5. Indicatore di stallo ("cassa senza operazioni"): proposta v0.3 di
 #     sola lettura, senza modifiche a win/loss.
+#  6. Previsione di domanda (forecast_for_product, v0.6.0): stima pura e
+#     deterministica della domanda per prodotto/locazione, con macchina
+#     nuova e prezzo di listino; zeri per input sconosciuti.
+#  7. Delta di reputazione della simulazione (v0.6.0): sold-out e nessuna
+#     vendita applicano le costanti GameData.REP_SOLD_OUT_BONUS e
+#     REP_NOSALE_PENALTY (nessun delta hardcoded nel test).
 #
 # Usa un percorso di salvataggio ISOLATO (univoco per run, mai
 # user://vending_save.json) e lo ripulisce a fine test: non tocca i dati
@@ -50,6 +56,8 @@ func _init() -> void:
 	_test_finestre_mobili()
 	_test_guasto_deterministico()
 	_test_indicatore_stallo()
+	_test_previsione_domanda()
+	_test_delta_reputazione()
 	_test_compatibilita_salvataggio()
 
 	_cleanup_files()
@@ -455,6 +463,78 @@ func _test_compatibilita_salvataggio() -> void:
 	# Dopo il load lo storico continua a crescere (record dei nuovi giorni).
 	g3.advance_day()
 	_check(g3.finanze_storico.has("station"), "round-trip: storico prosegue dopo il load")
+
+
+# --- Previsione di domanda (v0.6.0, sola lettura) --------------------------------
+
+func _test_previsione_domanda() -> void:
+	print("-- Previsione di domanda per prodotto (forecast_for_product) --")
+	var g = _new_game()
+	var coffee := GameData.product_by_id("coffee")  # preferito della Stazione
+	# Formula attesa a reputazione 50: rep_factor = 0.6 + 50/125 = 1.0;
+	# prezzo = listino => price_factor = 1.0; macchina nuova => cond_factor = 1.0.
+	var expected: float = float(g._location("station")["traffic"]) * float(coffee["appeal"]) \
+			* (0.6 + g.reputation / 125.0) * GameData.CONVERSION * GameData.PREFERRED_BONUS
+	var fc: Dictionary = g.forecast_for_product("station", "coffee")
+	_check(is_equal_approx(float(fc["interested"]), expected), \
+			"Stazione + caffè (preferito): interested %.2f secondo la formula" % expected)
+	_check(int(fc["sales"]) == clampi(roundi(expected), 0, GameData.MACHINE_CAPACITY), \
+			"sales = round(interested) limitato alla capacità (%d)" % int(fc["sales"]))
+	_check(is_equal_approx(float(fc["revenue"]), float(int(fc["sales"])) * float(coffee["price"])), \
+			"revenue = sales × prezzo di listino (€%.2f)" % float(coffee["price"]))
+	# Determinismo e purezza: nessun effetto collaterale, re-call identico.
+	var cash_before: float = g.cash
+	var day_before: int = g.day
+	var rep_before: float = g.reputation
+	var log_before: int = g.log_lines.size()
+	var fc2: Dictionary = g.forecast_for_product("station", "coffee")
+	_check(is_equal_approx(float(fc2["interested"]), float(fc["interested"])) \
+			and int(fc2["sales"]) == int(fc["sales"]), "determinismo: re-call identico")
+	_check(g.cash == cash_before and g.day == day_before and g.reputation == rep_before \
+			and g.log_lines.size() == log_before, "purezza: nessuna mutazione di stato")
+	# Locazione/prodotto sconosciuti: zeri.
+	var unknown_loc: Dictionary = g.forecast_for_product("locazione_sconosciuta", "coffee")
+	_check(float(unknown_loc["interested"]) == 0.0 and int(unknown_loc["sales"]) == 0 \
+			and float(unknown_loc["revenue"]) == 0.0, "locazione sconosciuta: zeri")
+	var unknown_prod: Dictionary = g.forecast_for_product("station", "prodotto_sconosciuto")
+	_check(float(unknown_prod["interested"]) == 0.0 and int(unknown_prod["sales"]) == 0 \
+			and float(unknown_prod["revenue"]) == 0.0, "prodotto sconosciuto: zeri")
+	# La reputazione corrente sposta la previsione (rep 100 => domanda più alta).
+	g.reputation = 100.0
+	var fc_high: Dictionary = g.forecast_for_product("station", "coffee")
+	_check(float(fc_high["interested"]) > float(fc["interested"]), \
+			"reputazione più alta => domanda prevista più alta (%.2f > %.2f)" \
+			% [float(fc_high["interested"]), float(fc["interested"])])
+
+
+# --- Delta di reputazione (v0.6.0, costanti GameData.REP_*) ----------------------
+
+func _test_delta_reputazione() -> void:
+	print("-- Delta di reputazione della simulazione (costanti GameData.REP_*) --")
+	# Sold-out: domanda oltre la capacità => reputazione + REP_SOLD_OUT_BONUS.
+	var g = _new_game()
+	g.cash = 1000.0
+	g.submit_bid("station", g.rival_bid("station"))
+	g.buy_machine("station")
+	g.set_product("station", "coffee")  # preferito della Stazione
+	g.restock("station")
+	g.reputation = 90.0  # fixture: a rep 90 la domanda prevista supera la capacità (40)
+	var rep_before: float = g.reputation
+	g.advance_day()
+	_check(int(g._location("station")["machine"]["stock"]) == 0, \
+			"fixture: la macchina è andata a sold-out")
+	_check(is_equal_approx(g.reputation, rep_before + GameData.REP_SOLD_OUT_BONUS), \
+			"sold-out: reputazione +%.2f (REP_SOLD_OUT_BONUS)" % GameData.REP_SOLD_OUT_BONUS)
+	# Nessuna vendita (scorte vuote): reputazione - REP_NOSALE_PENALTY.
+	var g2 = _new_game()
+	g2.cash = 1000.0
+	g2.submit_bid("station", g2.rival_bid("station"))
+	g2.buy_machine("station")  # distributore senza rifornimento: scorte a 0
+	var rep2_before: float = g2.reputation
+	g2.advance_day()
+	_check(int(g2._location("station")["machine"]["stock"]) == 0, "fixture: scorte esaurite")
+	_check(is_equal_approx(g2.reputation, rep2_before - GameData.REP_NOSALE_PENALTY), \
+			"nessuna vendita: reputazione -%.2f (REP_NOSALE_PENALTY)" % GameData.REP_NOSALE_PENALTY)
 
 
 # --- Helper --------------------------------------------------------------------

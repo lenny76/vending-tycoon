@@ -2,6 +2,22 @@
 
 Le novità e le correzioni rilevanti per chi gioca vengono raccolte sotto **In sviluppo** fino al prossimo rilascio. Al rilascio, le voci passano in una sezione con numero di versione e data.
 
+## 0.6.0 — 2026-12-23
+
+### Aggiunte
+
+- **Asta a offerta libera nei bandi pubblici**: non più offerta automatica pari a quella del concorrente. Un range indicativo mostra l'andata del rivale; trascini lo slider per stabilire la tua offerta giornaliera. Vinci se la tua offerta è almeno quella del concorrente e **paghi la tua offerta** (primo prezzo): offrire meno rischia di perdere il bando.
+- **Stima di domanda** nei pannelli di bando e accordo: per ogni prodotto preferito del luogo, vendite giornaliere e incassi lordi previsti con una macchina nuova al prezzo di listino, per scegliere la location con consapevolezza.
+- **Seme di partita selezionabile dal menu**: campo opzionale (con il dado 🎲 per un seme a caso) per una nuova partita con città riproducibile; campo vuoto o non numerico = seme casuale.
+- **Mappa a schermo intero su mobile verticale**: su smartphone in portrait la mappa riempie la larghezza dello schermo, l'HUD si compacta e pannelli e menu si adattano alla dimensione reale del display (anche al resize della finestra desktop).
+- **Tasto ESC** chiude il pannello di dettaglio o la finestra del luogo (il riepilogo finale di carriera no, per scegliere con calma «Continua» o «Torna al menu»).
+
+### Modifiche
+
+- **Reputazione più raggiungibile**: una macchina che va a sold-out vale +0,6 (prima +0,3) e una giornata senza vendite costa −0,25 (prima −0,5). Raggiungere la reputazione 55 degli obiettivi non è più un muro per chi gestisce bene le scorte.
+- Le preferenze dei volumi si salvano una sola volta al rilascio dello slider, invece di riscrivere il file a ogni tick del trascinamento.
+- Corretto: un rilascio del mouse arrivato da solo sulla mappa (per esempio subito dopo «Compra scorte») poteva aprire la finestra indesiderata del quartiere sotto il cursore.
+
 ## 0.5.0 — 2026-12-22
 
 ### Aggiunte

@@ -43,6 +43,18 @@ const RENEW_PRIVATE_FRAC := 0.5   # rinnovo privato = frazione del patto
 const RIVAL_MIN := 0.8            # offerta rivale: range moltiplicativo sul canone base
 const RIVAL_MAX := 1.4
 
+# Reputazione (v0.6.0): delta applicati dalla simulazione (GameState).
+# Estratti come costanti qui, non nella logica, per bilanciare la crescita
+# della reputazione senza toccare il codice:
+#  - REP_SOLD_OUT_BONUS: una macchina che va a sold-out segnala domanda alta;
+#  - REP_NOSALE_PENALTY: una macchina che non vende nulla (scorte esaurite
+#    o domanda insufficiente) segnala cattiva gestione;
+#  - REP_LOSS_PENALTY: si perde la concessione (mancato rinnovo entro la
+#    grazia) e la reputazione ne risente.
+const REP_SOLD_OUT_BONUS := 0.6
+const REP_NOSALE_PENALTY := 0.25
+const REP_LOSS_PENALTY := 2.0
+
 # Fattori di bilanciamento (da rifinire playtestando).
 const CONVERSION := 0.20     # conversione passaggi -> clienti interessati
 const ELASTICITY := 1.2      # sensibilità della domanda al prezzo

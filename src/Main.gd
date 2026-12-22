@@ -25,7 +25,8 @@ const COL_DIM := Color(1, 1, 1, 0.6)
 #
 # Contratto del file impostazioni (user://vending_settings.json):
 #   {"volume_monete": 0..1, "volume_erogazione": 0..1, "volume_guasto": 0..1}
-# Caricato all'avvio, riscritto a ogni modifica dagli slider del menu.
+# Caricato all'avvio; riscritto una sola volta a fine drag degli slider del
+# menu (debounce v0.6.0: niente scrittura a ogni tick del trascinamento).
 # File mancante, JSON corrotto, chiavi mancanti o valori non numerici =>
 # DEFAULT_VOLUME per quella chiave (fallback per chiave, senza crash);
 # valori numerici fuori [0, 1] sono clampati difensivamente.
@@ -95,6 +96,12 @@ var menu_root: ColorRect
 var menu_resume: Button
 var menu_new_game: Button
 var menu_status: Label
+# Seme di partita (v0.6.0): campo opzionale del menu per una nuova partita
+# con layout riproducibile; vuoto o non numerico => seme casuale (il core
+# ne genera uno). Il dado 🎲 usa un RandomNumberGenerator dedicato, niente
+# randi() globale.
+var seed_input: LineEdit
+var _seed_rng := RandomNumberGenerator.new()
 var restart_confirm: ConfirmationDialog
 var playing := false
 
@@ -109,6 +116,48 @@ var _suoni_contatore := {"monete": 0, "erogazione": 0, "guasto": 0}
 var _volumi := {"monete": DEFAULT_VOLUME, "erogazione": DEFAULT_VOLUME, "guasto": DEFAULT_VOLUME}
 var _volume_sliders := {}
 var _volume_labels := {}
+
+# Riferimenti dell'HUD per il layout responsivo (v0.6.0).
+var hud_top_h: HBoxContainer
+var log_panel: PanelContainer
+var build_label: Label
+# Riferimenti del menu per il layout responsivo (v0.6.0).
+var menu_scroll: ScrollContainer
+var menu_center: CenterContainer
+var menu_contents: VBoxContainer
+
+
+# --- Helper puri responsivi (v0.6.0) -----------------------------------------
+# Size dell'UI in funzione del viewport REALE. Lo stretch del progetto
+# (canvas_items + aspect expand) rende il viewport portrait su un telefono in
+# verticale (es. 1100×2378): non si assume MAI la risoluzione base. Gli
+# helper sono PURI e statici — verificabili headless con size arbitrari
+# (vedi tools/test_interfaccia.gd).
+
+# Portrait = viewport più alto che largo (stessa regola strict di CityMap:
+# il quadrato non è portrait).
+static func is_portrait_vp(vp_size: Vector2) -> bool:
+	return vp_size.y > vp_size.x
+
+
+# Modal locazione (bando / accordo / rinnovo / rete / obiettivi / finale):
+# 500×490 su desktop, clampato al viewport con 16 px di margine complessivo
+# (8 per lato). Il contenuto autowrappa già: in portrait stretta le etichette
+# si avvolgono invece di uscire dal pannello.
+static func responsive_panel_size(vp_size: Vector2) -> Vector2:
+	return Vector2(minf(500.0, vp_size.x - 16.0), minf(490.0, vp_size.y - 16.0))
+
+
+# Pannello distributore: 420×600 di base, clampato al viewport con 16 px di
+# margine; lo ScrollContainer interno gestisce il contenuto più alto.
+static func responsive_detail_panel_size(vp_size: Vector2) -> Vector2:
+	return Vector2(minf(420.0, vp_size.x - 16.0), minf(600.0, vp_size.y - 16.0))
+
+
+# Larghezza della card del menu: 280 di base, clampata al viewport con 32 px
+# di margine complessivo (16 per lato).
+static func responsive_menu_width(vp_size: Vector2) -> float:
+	return minf(280.0, vp_size.x - 32.0)
 
 
 func _ready() -> void:
@@ -134,6 +183,12 @@ func _ready() -> void:
 	_build_panel()
 	_build_modal()
 	_build_menu()
+	# Layout responsivo (v0.6.0): si applica alla size REALE del viewport e
+	# si riapplica a ogni cambio di size (resize desktop, rotazione mobile).
+	# Il segnale è guidato dal sistema: niente rifit a ogni frame (niente
+	# jitter), solo quando la size cambia davvero.
+	get_viewport().size_changed.connect(_apply_responsive_layout)
+	_apply_responsive_layout()
 	game.changed.connect(_on_changed)
 	_refresh()
 	# Debug per screenshot/test: apre il modal di una locazione.
@@ -154,6 +209,14 @@ func _ready() -> void:
 			_on_district_clicked(vt_modal)
 	if vt_modal.is_empty() and OS.get_environment("VT_DEMO").is_empty():
 		_show_menu()
+	# Smoke test portrait (v0.6.0): con VT_SMOKE_PORTRAIT=1 la finestra viene
+	# portata in verticale (430×930 → viewport canvas portrait con lo stretch
+	# "expand") e il gioco si chiude da solo dopo ~5 s: verifica best-effort
+	# che l'adattamento portrait non produca errori di script.
+	if OS.get_environment("VT_SMOKE_PORTRAIT") == "1":
+		get_window().size = Vector2i(430, 930)
+		var smoke_timer := get_tree().create_timer(5.0)
+		smoke_timer.timeout.connect(get_tree().quit)
 
 
 # --- Mondo ------------------------------------------------------------------
@@ -194,6 +257,7 @@ func _build_hud() -> void:
 	top_h.add_theme_constant_override("separation", 18)
 	top_h.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	top.add_child(top_h)
+	hud_top_h = top_h
 
 	cash_label = _label("", 20)
 	day_label = _label("", 20)
@@ -266,6 +330,7 @@ func _build_hud() -> void:
 	log_panel.offset_bottom = -28.0
 	log_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(log_panel)
+	self.log_panel = log_panel
 
 	log_label = RichTextLabel.new()
 	log_label.scroll_following = true
@@ -285,6 +350,7 @@ func _build_hud() -> void:
 	build_label.add_theme_constant_override("outline_size", 4)
 	build_layer.add_child(build_label)
 	build_label.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT, Control.PRESET_MODE_MINSIZE, 8)
+	self.build_label = build_label
 
 
 # --- Menu partita -----------------------------------------------------------
@@ -300,15 +366,26 @@ func _build_menu() -> void:
 	menu_root.color = Color(0.06, 0.08, 0.12, 0.88)
 	menu_root.hide()
 
-	var center := CenterContainer.new()
-	menu_root.add_child(center)
-	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	# Scroll di sicurezza (v0.6.0): la card resta centrata e, se fosse più
+	# alta del viewport (con lo stretch corrente non accade — il viewport
+	# portrait è ≥ 1100×720 in unità canvas — ma in modo difensivo), diventa
+	# scrollabile verticalmente. L'altezza minima del CenterContainer viene
+	# alzata alla viewport in _layout_responsive: centratura quando la card
+	# è più corta, scroll quando è più alta.
+	menu_scroll = ScrollContainer.new()
+	menu_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	menu_root.add_child(menu_scroll)
+	menu_scroll.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+	menu_center = CenterContainer.new()
+	menu_scroll.add_child(menu_center)
 	var card := PanelContainer.new()
-	center.add_child(card)
+	menu_center.add_child(card)
 	var contents := VBoxContainer.new()
 	contents.custom_minimum_size.x = 280
 	contents.add_theme_constant_override("separation", 12)
 	card.add_child(contents)
+	menu_contents = contents
 
 	var title := _label("Vending Tycoon", 28)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -320,13 +397,34 @@ func _build_menu() -> void:
 	menu_new_game.text = "Nuova partita"
 	menu_new_game.pressed.connect(_request_new_game)
 	contents.add_child(menu_new_game)
+	# Seme di partita (v0.6.0): riga opzionale sotto «Nuova partita». Campo
+	# vuoto o non numerico => seme casuale (lo risolve il core); il dado 🎲
+	# propone un seme casuale da un RNG dedicato (niente randi() globale, per
+	# non interferire con nessun altro flusso del gioco).
+	var seed_row := HBoxContainer.new()
+	seed_row.add_theme_constant_override("separation", 8)
+	var seed_title := _label("Seme (opzionale):", 14)
+	seed_row.add_child(seed_title)
+	seed_input = LineEdit.new()
+	seed_input.placeholder_text = "casuale"
+	seed_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	seed_input.tooltip_text = "Lascia vuoto per un seme casuale: lo stesso seme genera la stessa città."
+	seed_row.add_child(seed_input)
+	var seed_dice := Button.new()
+	seed_dice.text = "🎲"
+	seed_dice.tooltip_text = "Proponi un seme casuale"
+	seed_dice.pressed.connect(_on_seed_dice_pressed)
+	seed_row.add_child(seed_dice)
+	contents.add_child(seed_row)
 	menu_status = _label("", 14)
 	menu_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	contents.add_child(menu_status)
 
 	# Sezione Volume (v0.5.0): tre slider 0–100%, uno per evento sonoro.
-	# Ogni modifica aggiorna i player, riscrive il file impostazioni e,
-	# al rilascio dello slider, fa sentire un ascolto d'esempio del suono.
+	# Ogni modifica aggiorna in tempo reale player ed etichetta; al rilascio
+	# dello slider (drag_ended) si fa sentire un ascolto d'esempio del suono
+	# e il file impostazioni viene riscritto UNA sola volta (debounce v0.6.0:
+	# niente scrittura a ogni tick del trascinamento).
 	var volume_title := _label("Volume", 16)
 	volume_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	volume_title.modulate = MapData.COL["highlight"]
@@ -366,6 +464,70 @@ func _build_menu() -> void:
 	add_child(restart_confirm)
 
 
+# --- Layout responsivo (v0.6.0) ----------------------------------------------
+# Adatta HUD, pannelli e card del menu alla size REALE del viewport: su un
+# telefono in verticale lo stretch (canvas_items + aspect expand) produce un
+# viewport portrait (es. 1100×2378), su desktop resta landscape. Chiamata
+# all'avvio e a ogni cambio di size del viewport (segnale size_changed:
+# evento del sistema, niente rifit a ogni frame → niente jitter).
+
+func _apply_responsive_layout() -> void:
+	_layout_responsive(get_viewport().get_visible_rect().size)
+
+
+# Applica il layout a una size data. Deterministica (stessa size ⇒ stesso
+# risultato): i test la chiamano anche con size fittizie (vedi
+# tools/test_interfaccia.gd) per verificare il clamp senza resize reale.
+func _layout_responsive(vp_size: Vector2) -> void:
+	# Modal locazione: centrato (anchor 0.5), size clampata al viewport
+	# (500×490 di base, 16 px di margine complessivo). Il contenuto autowrappa.
+	var ms := responsive_panel_size(vp_size)
+	modal_panel.offset_left = -ms.x / 2.0
+	modal_panel.offset_top = -ms.y / 2.0
+	modal_panel.offset_right = ms.x / 2.0
+	modal_panel.offset_bottom = ms.y / 2.0
+
+	# Pannello distributore: stessa logica (420×600 di base); lo
+	# ScrollContainer interno gestisce il contenuto più alto del pannello.
+	var ds := responsive_detail_panel_size(vp_size)
+	panel.offset_left = -ds.x / 2.0
+	panel.offset_top = -ds.y / 2.0
+	panel.offset_right = ds.x / 2.0
+	panel.offset_bottom = ds.y / 2.0
+
+	# Menu: card clampata in larghezza; il CenterContainer non scende sotto
+	# l'altezza del viewport, così la card resta centrata e — se più alta —
+	# lo ScrollContainer esterno la rende scrollabile.
+	menu_contents.custom_minimum_size.x = responsive_menu_width(vp_size)
+	menu_center.custom_minimum_size.y = vp_size.y
+
+	# --- HUD -------------------------------------------------------------------
+	var portrait := is_portrait_vp(vp_size)
+	# Barra top: in portrait la label del seme sparisce (il seme è già nel
+	# menu) e font/spaziature si riducono: la barra non si taglia né si
+	# sovrappone e i pulsanti restano raggiungibili col dito. In landscape il
+	# look attuale resta invariato (font 20, separazione 18).
+	seed_label.visible = not portrait
+	hud_top_h.add_theme_constant_override("separation", 10 if portrait else 18)
+	var stat_size := 16 if portrait else 20
+	cash_label.add_theme_font_size_override("font_size", stat_size)
+	day_label.add_theme_font_size_override("font_size", stat_size)
+	rep_label.add_theme_font_size_override("font_size", stat_size)
+
+	# Registro eventi: in portrait meno righe e font più piccolo (la mappa
+	# resta visibile); in landscape invariato (font 13, altezza 70).
+	log_label.add_theme_font_size_override("normal_font_size", 11 if portrait else 13)
+	log_panel.offset_top = -70.0 if portrait else -98.0
+	log_panel.offset_bottom = -24.0 if portrait else -28.0
+
+	# Build label (versione · build): in portrait si alza sopra il log
+	# compatto per non sovrapporsi; in landscape resta l'angolo in basso a
+	# destra (preset invariato, margine 8).
+	build_label.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT, Control.PRESET_MODE_MINSIZE, 8.0)
+	if portrait:
+		build_label.offset_bottom -= 66.0
+
+
 func _show_menu() -> void:
 	_hide_panel()
 	_hide_modal()
@@ -399,8 +561,23 @@ func _request_new_game() -> void:
 		_start_new_game()
 
 
+# Il dado 🎲 propone un seme casuale nel campo di testo: usa un
+# RandomNumberGenerator dedicato (rng.randomize() + randi_range), niente
+# randi() globale, per non interferire con nessun altro flusso deterministico.
+func _on_seed_dice_pressed() -> void:
+	_seed_rng.randomize()
+	seed_input.text = str(_seed_rng.randi_range(1, 2000000000))
+
+
 func _start_new_game() -> void:
-	if game.start_new_game() != OK:
+	# Seme opzionale (v0.6.0): campo vuoto o non numerico => 0, il core ne
+	# genera uno casuale; numerico => clamp difensivo in [0, 2147483647]
+	# (lo 0 resta riservato al layout predefinito/legacy).
+	var seed_value := 0
+	var seed_text := seed_input.text.strip_edges() if seed_input != null else ""
+	if not seed_text.is_empty() and seed_text.is_valid_int():
+		seed_value = clampi(int(seed_text), 0, 2147483647)
+	if game.start_new_game(seed_value) != OK:
 		menu_status.text = "Impossibile salvare la nuova partita. Riprova."
 		return
 	playing = true
@@ -930,10 +1107,14 @@ func _build_modal() -> void:
 	modal_panel.anchor_top = 0.5
 	modal_panel.anchor_right = 0.5
 	modal_panel.anchor_bottom = 0.5
+	# 500×490 (v0.6.0): il modal del bando a offerta libera (range + slider +
+	# regola + stima di domanda) richiede ~459 px di contenuto misurati con
+	# il layout reale; 490 px lasciano margine e restano comodi nel viewport
+	# 1100×720 (≥ 115 px liberi per lato).
 	modal_panel.offset_left = -250.0
-	modal_panel.offset_top = -190.0
+	modal_panel.offset_top = -245.0
 	modal_panel.offset_right = 250.0
-	modal_panel.offset_bottom = 190.0
+	modal_panel.offset_bottom = 245.0
 	modal_panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	modal_panel.visible = false
 	layer.add_child(modal_panel)
@@ -1056,6 +1237,22 @@ func _hide_modal() -> void:
 	modal_panel.visible = false
 
 
+# Chiusura rapida con ESC (v0.6.0): prima il pannello di dettaglio, poi il
+# modal della locazione. Il finale di carriera NON si chiude con ESC (il
+# giocatore deve scegliere «Continua» o «Torna al menu»). CityMap gestisce
+# gli eventi mouse in _unhandled_input, quindi nessun conflitto. L'evento
+# viene marcato come gestito per non propagarsi oltre.
+func _unhandled_input(event: InputEvent) -> void:
+	if not event.is_action_pressed("ui_cancel"):
+		return
+	if panel.visible:
+		_hide_panel()
+		get_viewport().set_input_as_handled()
+	elif modal_backdrop.visible and not showing_career_end:
+		_hide_modal()
+		get_viewport().set_input_as_handled()
+
+
 func _show_objectives() -> void:
 	var contents := _new_modal_contents()
 	contents.add_child(_label("Obiettivi d’impresa", 20))
@@ -1122,19 +1319,28 @@ func _career_ended() -> bool:
 
 func _build_bando_ui(vbox: VBoxContainer, loc: Dictionary) -> void:
 	var lid: String = loc["id"]
-	var offer: float = game.rival_bid(lid)
 	var durata := int(loc["durata"])
 	var rep_min := int(loc["rep_min"])
 	var rep_now := int(game.reputation)
+	var canone_base := float(loc["canone_base"])
+
+	# Asta a offerta libera (v0.6.0): l'offerta ESATTA del concorrente non
+	# viene mostrata — al giocatore solo un range indicativo, coerente con
+	# i moltiplicatori RIVAL_MIN/RIVAL_MAX del core; il verdetto (vince o
+	# perde) arriva al momento dell'offerta, non prima.
+	var range_min := snappedf(canone_base * GameData.RIVAL_MIN, 0.5)
+	var range_max := snappedf(canone_base * GameData.RIVAL_MAX, 0.5)
 
 	vbox.add_child(_label("🏛 Bando pubblico — %s" % loc["name"], 20))
 
 	var info1 := _label("Transito: %d/giorno   ·   Durata: %d giorni" % [int(loc["traffic"]), durata], 13)
+	info1.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	info1.modulate = Color(1, 1, 1, 0.7)
 	vbox.add_child(info1)
 
 	var info2 := _label("Preferiti: %s (+%d%% domanda)" \
 			% [_preferred_names(loc), int((GameData.PREFERRED_BONUS - 1.0) * 100.0)], 13)
+	info2.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	info2.modulate = Color(1, 1, 1, 0.7)
 	vbox.add_child(info2)
 
@@ -1143,31 +1349,67 @@ func _build_bando_ui(vbox: VBoxContainer, loc: Dictionary) -> void:
 		rep_line.modulate = Color(1, 0.5, 0.5)
 	vbox.add_child(rep_line)
 
-	var rival_line := _label("Offerta del concorrente: €%.2f/giorno" % offer, 16)
+	var rival_line := _label("Offerta del concorrente: tra €%.2f e €%.2f/giorno" % [range_min, range_max], 16)
 	rival_line.modulate = MapData.COL["highlight"]
 	vbox.add_child(rival_line)
 
-	var total_line := _label("Vincendo paghi €%.2f/giorno per %d giorni (tot. €%.2f, canone giornaliero)" \
-			% [offer, durata, offer * float(durata)], 12)
+	# Offerta libera: slider a passi da 0,5 €. Il massimo vale 1,5 volte il
+	# limite alto del range (spazio per chi vuole offrire generosamente);
+	# il valore iniziale è il centro del range indicativo.
+	var slider := HSlider.new()
+	slider.min_value = 0.5
+	slider.max_value = snappedf(range_max * 1.5, 0.5)
+	slider.step = 0.5
+	slider.value = snappedf((range_min + range_max) / 2.0, 0.5)
+	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	vbox.add_child(slider)
+
+	# Etichetta live dell'offerta scelta (aggiornata da value_changed).
+	var offer_line := _label("", 14)
+	vbox.add_child(offer_line)
+
+	# Regola dell'asta, espressa testualmente e senza ambiguità (v0.6.0):
+	# si vince offrendo ALMENO quanto il concorrente e si paga la PROPRIA
+	# offerta (first-price); sotto, si perde e il rivale si aggiorna domani.
+	var rule_line := _label("Vinci se la tua offerta è almeno quella del concorrente e paghi la tua offerta. Offrire meno rischia di perdere il bando (il concorrente si aggiorna domani).", 12)
+	rule_line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	rule_line.modulate = COL_DIM
+	vbox.add_child(rule_line)
+
+	var total_line := _label("", 12)
 	total_line.modulate = Color(1, 1, 1, 0.55)
 	vbox.add_child(total_line)
 
 	var btn := Button.new()
-	btn.add_theme_font_size_override("font_size", 15)
-	var rep_blocked := rep_now < rep_min
-	var cash_blocked: bool = float(game.cash) < offer
-	btn.disabled = rep_blocked or cash_blocked
-	if rep_blocked:
-		btn.text = "Requisiti non soddisfatti"
-	elif cash_blocked:
-		btn.text = "Fondi insufficienti (serve €%.2f)" % offer
-	else:
-		btn.text = "Vinci il bando — offri €%.2f/giorno" % offer
 	btn.pressed.connect(func() -> void:
-		game.submit_bid(lid, game.rival_bid(lid))
+		game.submit_bid(lid, slider.value)
 		_hide_modal()
 	)
 	vbox.add_child(btn)
+
+	# Aggiornamento in tempo reale di etichette, totale e CTA (testo +
+	# stato). value_changed è emesso anche dalle modifiche programmatiche
+	# del valore (Godot 4.x), quindi i test GUI seguono lo stesso percorso
+	# del trascinamento reale. _style_cta può essere richiamato più volte:
+	# gli override theme vengono sostituiti, non accumulati.
+	var refresh := func() -> void:
+		var v := slider.value
+		offer_line.text = "Offri: €%.2f/giorno" % v
+		total_line.text = "Vincendo paghi €%.2f/giorno per %d giorni (tot. €%.2f)" % [v, durata, v * float(durata)]
+		var rep_blocked := rep_now < rep_min
+		var cash_blocked: bool = float(game.cash) < v
+		btn.disabled = rep_blocked or cash_blocked
+		if rep_blocked:
+			btn.text = "Requisiti non soddisfatti"
+		elif cash_blocked:
+			btn.text = "Fondi insufficienti (serve €%.2f)" % v
+		else:
+			btn.text = "Vinci il bando — offri €%.2f/giorno" % v
+		_style_cta(btn, not btn.disabled)
+	refresh.call()
+	slider.value_changed.connect(func(_v: float) -> void: refresh.call())
+
+	_add_demand_forecast(vbox, loc)
 
 	var close := Button.new()
 	close.text = "Chiudi"
@@ -1184,17 +1426,21 @@ func _build_accordo_ui(vbox: VBoxContainer, loc: Dictionary) -> void:
 
 	var info1 := _label("Transito: %d/giorno   ·   Durata: %d giorni   ·   Nessun canone giornaliero" \
 			% [int(loc["traffic"]), durata], 13)
+	info1.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	info1.modulate = Color(1, 1, 1, 0.7)
 	vbox.add_child(info1)
 
 	var info2 := _label("Preferiti: %s (+%d%% domanda)" \
 			% [_preferred_names(loc), int((GameData.PREFERRED_BONUS - 1.0) * 100.0)], 13)
+	info2.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	info2.modulate = Color(1, 1, 1, 0.7)
 	vbox.add_child(info2)
 
 	var cost_line := _label("Patto una tantum: €%.2f" % patto, 16)
 	cost_line.modulate = MapData.COL["highlight"]
 	vbox.add_child(cost_line)
+
+	_add_demand_forecast(vbox, loc)
 
 	var btn := Button.new()
 	btn.add_theme_font_size_override("font_size", 15)
@@ -1239,6 +1485,7 @@ func _build_rinnovo_ui(vbox: VBoxContainer, loc: Dictionary) -> void:
 
 	var fee_line := _label("Costo del rinnovo: €%.2f   ·   nuova durata: %d giorni" \
 			% [fee, int(loc["durata"])], 15)
+	fee_line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	fee_line.modulate = MapData.COL["highlight"]
 	vbox.add_child(fee_line)
 
@@ -1278,6 +1525,26 @@ func _preferred_names(loc: Dictionary) -> String:
 		if not prod.is_empty():
 			names.append(str(prod["name"]))
 	return ", ".join(names)
+
+
+# Stima di domanda (v0.6.0): per ogni prodotto preferito della locazione,
+# una riga con vendite/giorno e ricavi lordi attesi, con macchina nuova e
+# prezzo di listino. forecast_for_product è una proposta di sola lettura
+# (nessun salvataggio né rebuild del core): sicura da chiamare durante la
+# costruzione della UI, sia nel bando che nell'accordo.
+func _add_demand_forecast(vbox: VBoxContainer, loc: Dictionary) -> void:
+	_section(vbox, "Stima di domanda (macchina nuova, al listino)")
+	var lid: String = loc["id"]
+	for pid in loc["preferiti"]:
+		var prod := GameData.product_by_id(String(pid))
+		if prod.is_empty():
+			continue
+		var fc: Dictionary = game.forecast_for_product(lid, String(pid))
+		var line := _label("Con %s: ~%d vendite/giorno · ~€%.2f lordi" \
+				% [String(prod["name"]), int(fc["sales"]), float(fc["revenue"])], 12)
+		line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		line.modulate = COL_DIM
+		vbox.add_child(line)
 
 
 # --- Refresh ----------------------------------------------------------------
@@ -1479,8 +1746,11 @@ func _save_impostazioni() -> void:
 
 
 # Slider del menu (valore 0–100): aggiorna volumi correnti, etichetta
-# percentuale, player e file. Collegato a value_changed (argomento del
-# segnale in prima posizione, tipo in seconda via bind).
+# percentuale e player. Il salvataggio su file NON avviene qui: è rimandato
+# al rilascio dello slider (drag_ended), così il file viene riscritto una
+# sola volta per regolazione e non a ogni tick del trascinamento (debounce
+# v0.6.0). Collegato a value_changed (argomento del segnale in prima
+# posizione, tipo in seconda via bind).
 func _on_volume_slider(percent: float, tipo: String) -> void:
 	var v := clampf(percent / 100.0, 0.0, 1.0)
 	_volumi[tipo] = v
@@ -1488,15 +1758,17 @@ func _on_volume_slider(percent: float, tipo: String) -> void:
 	if lbl != null:
 		lbl.text = "%d%%" % int(round(v * 100.0))
 	_applica_volumi()
-	_save_impostazioni()
 
 
 # Al rilascio dello slider (collegato a drag_ended): se il valore è
 # cambiato, un solo ascolto d'esempio del suono (un suono per azione, non
-# per tick).
+# per tick) e UN solo salvataggio su file con i valori finali. value_changed
+# è garantito prima di drag_ended per ogni variazione; se non ci sono state
+# modifiche il file conserva comunque i valori corretti (round-trip invariato).
 func _on_volume_drag_ended(value_changed: bool, tipo: String) -> void:
 	if value_changed:
 		_play_suono(tipo)
+		_save_impostazioni()
 
 
 # --- Helper -----------------------------------------------------------------

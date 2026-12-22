@@ -8,8 +8,9 @@ extends SceneTree
 # Copre:
 #  1. Impostazioni (user://vending_settings.json):
 #     - file assente all'avvio => default (0.8) senza crash;
-#     - round-trip: slider del menu => file scritto => reload => valori
-#       ricaricati e applicati ai player (linear_to_db, 0 => -80 dB);
+#     - round-trip: slider del menu => file scritto UNA volta al rilascio
+#       (debounce v0.6.0: niente scrittura a ogni tick del drag) => reload =>
+#       valori ricaricati e applicati ai player (linear_to_db, 0 => -80 dB);
 #     - file corrotto / JSON non numerico => default per chiave, senza crash.
 #  2. Pool: almeno un player per evento con lo stream precaricato, almeno
 #     3 player in totale (sovrapposizioni).
@@ -90,13 +91,22 @@ func _test_default(app) -> void:
 
 
 # Slider del menu (stesso percorso del segnale value_changed): volumi
-# correnti, etichette, player e file aggiornato.
+# correnti, etichette e player aggiornati in tempo reale; il file impostazioni
+# viene scritto UNA sola volta al rilascio (drag_ended), mai a ogni tick del
+# trascinamento (debounce v0.6.0).
 func _test_round_trip(app) -> void:
 	print("-- Round-trip: slider => file => player --")
 	app._volume_sliders["monete"].value = 25.0
 	app._volume_sliders["erogazione"].value = 100.0
 	app._volume_sliders["guasto"].value = 0.0
-	_check(FileAccess.file_exists(settings_file), "la modifica degli slider scrive il file impostazioni")
+	# Debounce: durante il trascinamento il file NON va riscritto.
+	_check(not FileAccess.file_exists(settings_file), \
+			"durante il drag il file impostazioni non viene riscritto (debounce)")
+	# Al rilascio di ogni slider: un solo salvataggio con i valori finali.
+	app._volume_sliders["monete"].emit_signal("drag_ended", true)
+	app._volume_sliders["erogazione"].emit_signal("drag_ended", true)
+	app._volume_sliders["guasto"].emit_signal("drag_ended", true)
+	_check(FileAccess.file_exists(settings_file), "al rilascio degli slider il file impostazioni viene scritto")
 	var data: Variant = JSON.parse_string(FileAccess.get_file_as_string(settings_file))
 	_check(typeof(data) == TYPE_DICTIONARY, "il file è un JSON valido")
 	if typeof(data) != TYPE_DICTIONARY:

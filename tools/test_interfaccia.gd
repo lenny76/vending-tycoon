@@ -7,7 +7,11 @@ extends SceneTree
 #
 # Copre il percorso reale da «Nuova partita» al pannello del distributore:
 #  1. Menu iniziale e avvio di una nuova partita.
-#  2. Bando della Stazione via clic sulla mappa.
+#  2. Bando della Stazione via clic sulla mappa — asta a offerta libera
+#     (v0.6.0): stima di domanda visibile, range del concorrente (non l'offerta
+#     esatta), slider dell'offerta; perdita con offerta minima (stazione
+#     bloccata, cassa intatta, log «Bando perso») e vittoria con offerta al
+#     limite alto del range (canone = offerta propria, first-price).
 #  3. Vista Rete con il margine della Stazione.
 #  4. Pannello del distributore v0.4.1:
 #     - sezioni PRODOTTO / SCORTE riconoscibili e suggerimento del giorno 1;
@@ -17,6 +21,11 @@ extends SceneTree
 #     - cambio prodotto con conferma (nessuna perdita accidentale di scorte)
 #       e annullamento che lascia tutto invariato.
 #  5. Obiettivi e finale di sconfitta (blocco dell'avanzamento giorno).
+#  6. Layout responsivo (v0.6.0): helper PURI portrait/landscape con size
+#     arbitrari (fit della mappa: portrait riempie la larghezza, landscape
+#     resta min(assi)×0.92; clamp modal/pannello/menu), clamp applicato con
+#     size fittizie e adattamento live al resize del viewport (best effort:
+#     il DisplayServer headless applica il cambio di size del Window).
 #
 # Usa un percorso di salvataggio ISOLATO (univoco per run) e lo ripulisce a
 # fine test: non tocca i dati del giocatore.
@@ -32,6 +41,87 @@ func _initialize() -> void:
 func _run() -> void:
 	save_path = "user://test_interfaccia_%d_%d.json" % [OS.get_process_id(), Time.get_ticks_usec()]
 	SaveSystem.save_path = save_path
+
+	# --- Helper puri responsivi (v0.6.0): size arbitrari, nessun nodo live ----
+	# Portrait/landscape, fit della mappa e clamp dei pannelli: funzioni
+	# statiche e pure di CityMap/MainApp, verificabili senza scena né finestra.
+	var CityMapScript := preload("res://src/map/CityMap.gd")
+	# is_portrait: più alto che largo = portrait; il quadrato NON è portrait
+	# (regola strict: in headless la size di default è quadrata 1100×1100).
+	if not CityMapScript.is_portrait(Vector2(400, 800)):
+		_finish("is_portrait(400×800) deve essere true (viewport più alto che largo).")
+		return
+	if CityMapScript.is_portrait(Vector2(1100, 720)):
+		_finish("is_portrait(1100×720) deve essere false (landscape).")
+		return
+	if CityMapScript.is_portrait(Vector2(800, 800)):
+		_finish("is_portrait(800×800) deve essere false (il quadrato non è portrait).")
+		return
+	if MainApp.is_portrait_vp(Vector2(400, 800)) != CityMapScript.is_portrait(Vector2(400, 800)):
+		_finish("is_portrait_vp e is_portrait devono condividere la stessa regola.")
+		return
+	# Fit portrait: l'intera larghezza mappa riempie il viewport (margine
+	# 0.98): lo zoom atteso è > 0.9 × vp.x/WORLD_W e esattamente vp.x/WORLD_W × 0.98.
+	var pz := CityMapScript.portrait_fit_zoom(Vector2(400, 800))
+	if not pz > 0.9 * 400.0 / float(MapData.WORLD_W):
+		_finish("Il fit portrait non riempie la larghezza del viewport (zoom %.4f)." % pz)
+		return
+	if not is_equal_approx(pz, 400.0 / float(MapData.WORLD_W) * 0.98):
+		_finish("Il fit portrait deve valere vp.x/WORLD_W × 0.98 (atteso %.4f, trovato %.4f)." \
+				% [400.0 / float(MapData.WORLD_W) * 0.98, pz])
+		return
+	# Fit landscape INVARIATO: min dei due assi × 0.92 (comportamento desktop).
+	var lz := CityMapScript.fit_zoom(Vector2(1100, 720))
+	if not is_equal_approx(lz, 0.92 * minf(1100.0 / float(MapData.WORLD_W), 720.0 / float(MapData.WORLD_H))):
+		_finish("Il fit landscape 1100×720 deve restare min(assi) × 0.92 (atteso %.4f, trovato %.4f)." \
+				% [0.92 * minf(1100.0 / float(MapData.WORLD_W), 720.0 / float(MapData.WORLD_H)), lz])
+		return
+	# In portrait il fit deve riempire la larghezza di un viewport tipicamente
+	# mobile (1100×2379 = 430×930 con lo stretch "expand").
+	if not CityMapScript.fit_zoom(Vector2(1100, 2379)) * float(MapData.WORLD_W) > 0.9 * 1100.0:
+		_finish("Il fit portrait 1100×2379 non riempie la larghezza della mappa.")
+		return
+	# Zoom manuale: in landscape il minimo resta ZOOM_MIN; in portrait scende
+	# al fit quando il fit lo richiede (viewport molto stretti), altrimenti no.
+	if not is_equal_approx(CityMapScript.effective_zoom_min(Vector2(1100, 720)), CityMapScript.ZOOM_MIN):
+		_finish("In landscape lo zoom manuale deve mantenere ZOOM_MIN.")
+		return
+	if not is_equal_approx(CityMapScript.effective_zoom_min(Vector2(1100, 2379)), CityMapScript.ZOOM_MIN):
+		_finish("Su portrait largo (fit > ZOOM_MIN) il minimo manuale resta ZOOM_MIN.")
+		return
+	if not is_equal_approx(CityMapScript.effective_zoom_min(Vector2(400, 800)), pz):
+		_finish("Su portrait stretto il minimo manuale deve scendere al fit (%.4f)." % pz)
+		return
+	# Clamp dei pannelli (MainApp): 500×490 su desktop largo, vp−16 su viewport stretti.
+	var ms_desktop := MainApp.responsive_panel_size(Vector2(1920, 1080))
+	if not is_equal_approx(ms_desktop.x, 500.0) or not is_equal_approx(ms_desktop.y, 490.0):
+		_finish("Su desktop largo il modal deve restare 500×490 (trovato %s)." % str(ms_desktop))
+		return
+	var ms_stretto := MainApp.responsive_panel_size(Vector2(400, 800))
+	if not is_equal_approx(ms_stretto.x, 384.0) or not is_equal_approx(ms_stretto.y, 490.0):
+		_finish("Su 400×800 il modal deve essere 384×490 (vp−16 in larghezza; trovato %s)." % str(ms_stretto))
+		return
+	var ms_bassa := MainApp.responsive_panel_size(Vector2(400, 400))
+	if not is_equal_approx(ms_bassa.x, 384.0) or not is_equal_approx(ms_bassa.y, 384.0):
+		_finish("Su 400×400 il modal deve essere 384×384 (vp−16 su entrambi gli assi; trovato %s)." % str(ms_bassa))
+		return
+	# Pannello distributore: 420×600 di base, clampato a vp−16.
+	var dp := MainApp.responsive_detail_panel_size(Vector2(1100, 720))
+	if not is_equal_approx(dp.x, 420.0) or not is_equal_approx(dp.y, 600.0):
+		_finish("Il pannello distributore su 1100×720 deve restare 420×600 (trovato %s)." % str(dp))
+		return
+	var dp_stretto := MainApp.responsive_detail_panel_size(Vector2(400, 800))
+	if not is_equal_approx(dp_stretto.x, 384.0):
+		_finish("Il pannello distributore su 400×800 deve clampare a 384 in larghezza (trovato %s)." % str(dp_stretto))
+		return
+	# Card del menu: 280 di base, clampata a vp−32.
+	if not is_equal_approx(MainApp.responsive_menu_width(Vector2(1100, 720)), 280.0):
+		_finish("La card del menu su 1100×720 deve restare 280.")
+		return
+	if not is_equal_approx(MainApp.responsive_menu_width(Vector2(200, 720)), 168.0):
+		_finish("La card del menu su 200×720 deve clampare a 168 (vp−32).")
+		return
+
 	change_scene_to_file("res://src/Main.tscn")
 	await scene_changed
 	await process_frame
@@ -46,6 +136,16 @@ func _run() -> void:
 
 	var map = app.city_map
 	map.camera.force_update_scroll()
+	# In headless la viewport non è valida nei primi frame e il fit della camera
+	# (CityMap._process) arriva in ritardo: aspetto che _fit_done sia true prima di
+	# calcolare le coordinate screen della Stazione. Altrimenti, se il fit scattasse
+	# a metà test, station_point (calcolato con la camera non fittata) diventerebbe
+	# incoerente con i clic successivi (camera già fittata). Bound: il fit arriva
+	# in pochi frame; il ciclo è solo una rete di sicurezza.
+	for _i in range(180):
+		if map._fit_done:
+			break
+		await process_frame
 	# Il layout attivo dipende dal seme di partita (v0.5.0): il lotto della
 	# Stazione si legge dalla mappa attiva, non dalle costanti legacy.
 	var lot: Rect2 = map._tile_rect(map._district_by_id("station")["rect"])
@@ -56,7 +156,79 @@ func _run() -> void:
 		return
 
 	var game = root.get_node("Game")
-	game.submit_bid("station", game.rival_bid("station"))
+
+	# --- Bando a offerta libera (v0.6.0): percorso completo via UI -----------
+	# Nel modal: la stima di domanda (vendite/giorno per prodotto preferito)
+	# e il range indicativo dell'offerta del rivale; l'offerta ESATTA del
+	# rivale non è mostrata (decisione v0.6.0).
+	if not _modal_has_text(app, "vendite/giorno"):
+		_finish("Il bando non mostra la stima di domanda (vendite/giorno).")
+		return
+	if not _modal_has_text(app, "Offerta del concorrente: tra €"):
+		_finish("Il bando non mostra il range indicativo dell'offerta del concorrente.")
+		return
+	var sliders: Array[Node] = app.modal_panel.find_children("*", "HSlider", true, false)
+	if sliders.is_empty():
+		_finish("Il bando non ha lo slider dell'offerta libera.")
+		return
+	var slider = sliders[0]
+	var cash_before_bid: float = game.cash
+	# Limite alto del range indicativo: il rivale (deterministico per giorno e
+	# locazione) non può superarlo, quindi un'offerta a range_max vince sempre.
+	var range_max := snappedf(float(game._location("station")["canone_base"]) * GameData.RIVAL_MAX, 0.5)
+
+	# Caso 1 — offerta sotto il rivale (slider al minimo 0,5 < range_min):
+	# bando perso, stazione bloccata, cassa intatta, traccia nel log, modal
+	# chiuso. Il rivale è rigenerato dal core solo al giorno successivo.
+	slider.value = slider.min_value
+	if not _modal_has_text(app, "Offri: €%.2f/giorno" % slider.min_value):
+		_finish("L'etichetta dell'offerta non segue lo slider in tempo reale.")
+		return
+	if not _click_button_containing(app.modal_panel, "Vinci il bando"):
+		_finish("Il pulsante del bando non è stato trovato (prima offerta).")
+		return
+	var station_loc: Dictionary = game._location("station")
+	if bool(station_loc["unlocked"]):
+		_finish("Offrire meno del concorrente non deve sbloccare la stazione.")
+		return
+	if not is_equal_approx(game.cash, cash_before_bid):
+		_finish("Perdere il bando non deve addebitare nulla in cassa.")
+		return
+	if not _log_has_text(game, "Bando perso"):
+		_finish("Perdere il bando deve lasciare una traccia nel log.")
+		return
+	if app.modal_panel.visible:
+		_finish("Dopo l'offerta il modal del bando deve chiudersi.")
+		return
+
+	# Caso 2 — offerta almeno pari al limite alto del range: vittoria
+	# deterministica. First-price: il canone è la PROPRIA offerta, non quella
+	# del concorrente; la cassa è scalata dell'offerta.
+	_click(station_point)
+	if not app.modal_panel.visible or app.modal_loc_id != "station":
+		_finish("Il secondo clic sulla mappa non ha riaperto il bando della Stazione.")
+		return
+	sliders = app.modal_panel.find_children("*", "HSlider", true, false)
+	if sliders.is_empty():
+		_finish("Il bando riaperto non ha lo slider dell'offerta libera.")
+		return
+	slider = sliders[0]
+	slider.value = range_max
+	if not _click_button_containing(app.modal_panel, "Vinci il bando"):
+		_finish("Il pulsante del bando non è stato trovato (seconda offerta).")
+		return
+	station_loc = game._location("station")
+	if not bool(station_loc["unlocked"]):
+		_finish("Offrire almeno quanto il concorrente deve vincere il bando.")
+		return
+	if not is_equal_approx(float(station_loc["concessione"]["canone"]), range_max):
+		_finish("Vincendo si paga la PROPRIA offerta: canone atteso €%.2f, trovato €%.2f." \
+				% [range_max, float(station_loc["concessione"]["canone"])])
+		return
+	if not is_equal_approx(game.cash, cash_before_bid - range_max):
+		_finish("La vittoria del bando deve scalare in cassa l'offerta propria (€%.2f)." % range_max)
+		return
+
 	app._hide_modal()
 	for button in app.find_children("*", "Button", true, false):
 		if button.text == "Rete":
@@ -273,6 +445,64 @@ func _run() -> void:
 	if not _click_button(app.modal_panel, "Torna al menu") or not app.menu_root.visible:
 		_finish("Il finale non permette di tornare al menu.")
 		return
+
+	# --- Layout responsivo applicato (v0.6.0): clamp con size fittizie --------
+	# _layout_responsive è deterministica (stessa size ⇒ stesso risultato): la
+	# chiamo con size ARBITRARIE e verifico che modal, pannello distributore e
+	# card del menu si clampino davvero (non solo gli helper puri).
+	app._layout_responsive(Vector2(400, 800))
+	if not is_equal_approx(app.modal_panel.offset_right - app.modal_panel.offset_left, 384.0) \
+			or not is_equal_approx(app.modal_panel.offset_bottom - app.modal_panel.offset_top, 490.0):
+		_finish("Con viewport 400×800 il modal deve essere 384×490 (vp−16 in larghezza).")
+		return
+	if not is_equal_approx(app.panel.offset_right - app.panel.offset_left, 384.0) \
+			or not is_equal_approx(app.panel.offset_bottom - app.panel.offset_top, 600.0):
+		_finish("Con viewport 400×800 il pannello distributore deve essere 384×600.")
+		return
+	if not is_equal_approx(app.menu_contents.custom_minimum_size.x, 280.0):
+		_finish("Con viewport 400×800 la card del menu resta 280 (400−32 > 280).")
+		return
+	app._layout_responsive(Vector2(200, 600))
+	if not is_equal_approx(app.modal_panel.offset_right - app.modal_panel.offset_left, 184.0):
+		_finish("Con viewport 200×600 il modal deve clampare a 184 (vp−16).")
+		return
+	if not is_equal_approx(app.menu_contents.custom_minimum_size.x, 168.0):
+		_finish("Con viewport 200×600 la card del menu deve clampare a 168 (vp−32).")
+		return
+	# Ripristino il layout con la size reale del viewport.
+	app._apply_responsive_layout()
+
+	# --- Adattamento live (best effort): resize reale del viewport ------------
+	# Il DisplayServer headless applica il cambio di size del Window (verificato
+	# con la 430×930 → viewport canvas 1100×2379): imposto una size portrait e
+	# verifico che camera e pannelli si riadattino DA SOLI (segnale size_changed,
+	# senza intervento manuale). Se in futuro il headless non lo applicasse, il
+	# check resta coperto dagli helper puri in cima a questo test (limite noto).
+	var vp := root.get_viewport()
+	var size_prima: Vector2 = vp.get_visible_rect().size
+	root.size = Vector2i(430, 930)
+	await process_frame
+	await process_frame
+	await process_frame
+	var size_dopo: Vector2 = vp.get_visible_rect().size
+	if size_dopo != size_prima and CityMapScript.is_portrait(size_dopo):
+		# La camera deve aver rifittato sulla nuova size portrait (fit = larghezza mappa).
+		if not is_equal_approx(map.camera.zoom.x, CityMapScript.fit_zoom(size_dopo)):
+			_finish("Dopo il resize portrait la camera non ha rifittato la mappa (zoom %.4f)." % map.camera.zoom.x)
+			return
+		# Il modal deve essere riadattato alla nuova size.
+		var atteso: Vector2 = MainApp.responsive_panel_size(size_dopo)
+		if not is_equal_approx(app.modal_panel.offset_right - app.modal_panel.offset_left, atteso.x):
+			_finish("Dopo il resize il modal non si è riadattato alla nuova size.")
+			return
+		# HUD compatto: in portrait la label del seme sparisce dalla barra top.
+		if app.seed_label.visible:
+			_finish("In portrait la label del seme deve sparire dalla barra top.")
+			return
+	else:
+		print("Nota: il resize headless non ha avuto effetto — verifica coperta dagli helper puri.")
+	root.size = Vector2i(1100, 720)
+	await process_frame
 	_finish("")
 
 
@@ -281,6 +511,20 @@ func _run() -> void:
 func _panel_has_text(app, text: String) -> bool:
 	for label in app.panel.find_children("*", "Label", true, false):
 		if text in label.text:
+			return true
+	return false
+
+
+func _modal_has_text(app, text: String) -> bool:
+	for label in app.modal_panel.find_children("*", "Label", true, false):
+		if text in label.text:
+			return true
+	return false
+
+
+func _log_has_text(game, text: String) -> bool:
+	for line in game.log_lines:
+		if text in String(line):
 			return true
 	return false
 
@@ -323,7 +567,7 @@ func _finish(failure: String) -> void:
 		if FileAccess.file_exists(path):
 			DirAccess.remove_absolute(path)
 	if failure.is_empty():
-		print("OK: menu, bando, rete, pannello distributore v0.4.1 (sezioni, scorte, acquisto a riempimento, spiegazioni, cambio prodotto con conferma), obiettivi e finale verificati tramite clic GUI.")
+		print("OK: menu, asta a offerta libera (perdita minima + vittoria first-price, stima di domanda), rete, pannello distributore v0.4.1 (sezioni, scorte, acquisto a riempimento, spiegazioni, cambio prodotto con conferma), obiettivi, finale e layout responsivo v0.6.0 (helper puri, clamp pannelli, resize live) verificati tramite clic GUI.")
 		quit()
 	else:
 		push_error(failure)

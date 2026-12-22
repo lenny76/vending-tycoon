@@ -37,6 +37,50 @@ const DISTRICT_SIGN_FRAMES := {
 }
 const CITIZEN_SHEET := preload("res://assets/mappa/passanti.png")
 const CITIZEN_FRAME_SIZE := Vector2(8, 8)
+# Margine del fit in portrait: la larghezza mappa riempie il viewport ma non
+# lo tocca del tutto (0.98 ≈ 2% di respiro per lato, bordi non incollati).
+const PORTRAIT_FIT_MARGIN := 0.98
+
+# --- Helper puri di adattamento (v0.6.0) -------------------------------------
+# Funzioni STATICHE e PURE (nessuna dipendenza da nodi live): verificabili
+# headless con size arbitrari (vedi tools/test_interfaccia.gd). Il viewport
+# reale dipende dallo stretch (canvas_items + aspect expand): su un telefono
+# in verticale diventa portrait (es. 1100×2378), mai ASSUMERE la size base.
+
+# Portrait = viewport più alto che largo. Regola strict: il quadrato (h == w)
+# non è portrait — con lo stretch "expand" la size quadrata si verifica in
+# headless e va trattata come landscape (fit 0.92 invariato).
+static func is_portrait(vp_size: Vector2) -> bool:
+	return vp_size.y > vp_size.x
+
+
+# Zoom di FIT in portrait: l'INTERA larghezza della mappa (WORLD_W) riempie
+# il viewport, con margine piccolissimo (PORTRAIT_FIT_MARGIN). Su viewport
+# molto stretti il valore può essere < ZOOM_MIN (0.6): il clamp dello zoom
+# manuale non deve bloccare il fit (vedi effective_zoom_min e _zoom_at).
+static func portrait_fit_zoom(vp_size: Vector2) -> float:
+	return vp_size.x / float(MapData.WORLD_W) * PORTRAIT_FIT_MARGIN
+
+
+# Zoom di fit per qualsiasi orientamento: portrait = riempimento in larghezza;
+# landscape = INVARIATO (min dei due assi × 0.92), come prima della v0.6.0.
+static func fit_zoom(vp_size: Vector2) -> float:
+	if is_portrait(vp_size):
+		return portrait_fit_zoom(vp_size)
+	return minf(vp_size.x / float(MapData.WORLD_W), vp_size.y / float(MapData.WORLD_H)) * 0.92
+
+
+# Limite INFERIORE dello zoom manuale (rotellina): in landscape resta ZOOM_MIN
+# (comportamento desktop invariato); in portrait scende al fit quando il fit
+# lo richiede, così il viewport portrait viene sempre "riempiuto" e lo zoom
+# manuale non può risalire oltre ZOOM_MIN impedendo il fit. Lo zoom manuale
+# non può invece scendere SOTTO il fit (la mappa non si rimpicciolisce più
+# del necessario: niente barre laterali enormi).
+static func effective_zoom_min(vp_size: Vector2) -> float:
+	if is_portrait(vp_size):
+		return minf(ZOOM_MIN, portrait_fit_zoom(vp_size))
+	return ZOOM_MIN
+
 
 var _citizens: Array = []
 var _lanes: Array = []
@@ -63,7 +107,19 @@ func _ready() -> void:
 	add_child(camera)
 	camera.make_current()
 	game.changed.connect(_on_game_changed)
+	# Resize live (desktop) e cambio di orientamento (mobile): il segnale è
+	# guidato dal sistema, quindi il rifit non avviene a ogni frame (niente
+	# jitter) ma solo quando la size del viewport cambia davvero.
+	get_viewport().size_changed.connect(_on_viewport_size_changed)
 	_rebuild_layout()
+
+
+# Al cambio di size del viewport (resize finestra, rotazione dispositivo,
+# cambio di classe portrait↔landscape) il fit viene ricalcolato da zero:
+# zoom e centratura seguono la nuova size, e _clamp_camera resta coerente
+# (pan verticale abilitato quando la mappa è più alta della vista).
+func _on_viewport_size_changed() -> void:
+	_fit_camera()
 
 
 # Ricostruisce il layout attivo dal seme di partita (v0.5.0): al cambio di
@@ -225,7 +281,10 @@ func _fit_camera() -> void:
 	var vp := get_viewport().get_visible_rect().size
 	if vp.x <= 0 or vp.y <= 0:
 		return
-	var zoom := minf(vp.x / float(MapData.WORLD_W), vp.y / float(MapData.WORLD_H)) * 0.92
+	# Portrait (mobile verticale): la larghezza mappa riempie il viewport
+	# (vedi fit_zoom / portrait_fit_zoom), niente barre laterali nere.
+	# Landscape: fit invariato (min dei due assi × 0.92).
+	var zoom := fit_zoom(vp)
 	camera.zoom = Vector2(zoom, zoom)
 	camera.position = Vector2(MapData.WORLD_W / 2.0, MapData.WORLD_H / 2.0)
 	_fit_done = true
@@ -233,7 +292,10 @@ func _fit_camera() -> void:
 
 # Mantiene la visuale dentro i bordi della mappa: il pan non si "perde"
 # nemmeno con la mappa allargata; se l'intera mappa entra nel viewport,
-# la centratura resta quella di _fit_camera.
+# la centratura resta quella di _fit_camera. La regola è simmetrica sui due
+# assi: in portrait la mappa (1024×640) può essere più alta della vista solo
+# con zoom manuale spinto — in quel caso il pan verticale funziona e i bordi
+# mappa non si scoprono mai (stessa regola di landscape).
 func _clamp_camera() -> void:
 	var vp := get_viewport().get_visible_rect().size
 	var w := float(MapData.WORLD_W)
@@ -278,8 +340,15 @@ func _unhandled_input(event: InputEvent) -> void:
 					_drag_screen = event.position
 					_cam_start = camera.position
 				else:
+					# Un click valido sulla mappa richiede press E release sulla
+					# mappa stessa. Se il press è stato consumato da un control UI
+					# (es. «Compra scorte» del pannello, il cui release non viene
+					# accettato perché il rebuild distacca il pulsante durante la
+					# propria emissione) e qui arriva da solo, NON è un click sulla
+					# mappa: ignorarlo evita modal spurii del quartiere sotto il cursore.
+					var era_in_press := _dragging
 					_dragging = false
-					if not _moved:
+					if era_in_press and not _moved:
 						_handle_click(event.position)
 			MOUSE_BUTTON_WHEEL_UP:
 				_zoom_at(event.position, 1.12)
@@ -298,7 +367,11 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _zoom_at(s: Vector2, factor: float) -> void:
 	var before := _screen_to_world(s)
-	var nz := clampf(camera.zoom.x * factor, ZOOM_MIN, ZOOM_MAX)
+	# Limite inferiore adattivo (vedi effective_zoom_min): in landscape resta
+	# ZOOM_MIN; in portrait scende al fit quando serve, così il fit completo
+	# non viene mai "bloccato" sopra ZOOM_MIN.
+	var zmin := effective_zoom_min(get_viewport().get_visible_rect().size)
+	var nz := clampf(camera.zoom.x * factor, zmin, ZOOM_MAX)
 	camera.zoom = Vector2(nz, nz)
 	var after := _screen_to_world(s)
 	camera.position += before - after

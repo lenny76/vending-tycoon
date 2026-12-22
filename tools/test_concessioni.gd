@@ -21,11 +21,14 @@ func _init() -> void:
 	_check(g.cash == 600.0, "cassa iniziale 600")
 	g.cash = 5000.0  # fixture: il test verifica la logica, non il bilanciamento
 
-	# Bando perso: offerta troppo bassa -> la locazione resta bloccata.
+	# Bando perso: offerta sotto il rivale -> nessuna perdita di cassa e
+	# la locazione resta bloccata (asta a offerta libera, v0.6.0).
 	var station = g._location("station")
 	var rival: float = g.rival_bid("station")
 	_check(rival > 0.0, "offerta rivale generate (> 0)")
+	var cash_pre_bid: float = g.cash
 	g.submit_bid("station", rival - 5.0)
+	_check(g.cash == cash_pre_bid, "bando perso: cassa intatta")
 	_check(bool(station["unlocked"]) == false, "bando perso: locazione ancora bloccata")
 
 	# Vincere il bando alla stazione (pubblico, rep_min 0).
@@ -173,6 +176,42 @@ func _init() -> void:
 	g4.advance_day()  # giorno 39: oltre la grazia
 	_check(bool(g4._location("station")["unlocked"]) == false, "giorno 39: perdita dal giorno dopo la grazia")
 	_check(g4._location("station")["machine"] == null, "giorno 39: distributore rimosso")
+
+	# --- Asta a offerta libera (v0.6.0) ----------------------------------------
+	# Il bando accetta qualunque offerta positiva: sotto il rivale si perde
+	# (cassa intatta), a partire dal rivale si vince pagando la PROPRIA
+	# offerta (first-price). Offerte non positive (0 o negative) sono
+	# rifiutate: nessun addebito, nessun cambio di stato, solo un log.
+	var g5 = load("res://src/core/GameState.gd").new()
+	g5.call("_ready")
+	_instances.append(g5)
+	g5.cash = 5000.0
+	var s5: Dictionary = g5._location("station")
+	var rival5: float = g5.rival_bid("station")
+	var cash5: float = g5.cash
+	# (c) Offerta non valida: nessun effetto.
+	g5.submit_bid("station", 0.0)
+	g5.submit_bid("station", -10.0)
+	_check(g5.cash == cash5, "offerta 0/negativa: nessun addebito")
+	_check(bool(s5["unlocked"]) == false, "offerta 0/negativa: locazione ancora bloccata")
+	var invalid_logged := false
+	for line in g5.log_lines:
+		if String(line).find("Offerta non valida") != -1:
+			invalid_logged = true
+	_check(invalid_logged, "offerta non valida registrata nel log")
+	# (a) Offerta sotto il rivale: perdita, cassa intatta.
+	g5.submit_bid("station", rival5 - 5.0)
+	_check(g5.cash == cash5, "offerta sotto il rivale: perdita, cassa intatta")
+	_check(bool(s5["unlocked"]) == false, "offerta sotto il rivale: locazione ancora bloccata")
+	# (b) Offerta sopra il rivale: vittoria e addebito della propria offerta.
+	var offer5: float = rival5 + 10.0
+	g5.submit_bid("station", offer5)
+	_check(bool(s5["unlocked"]) == true, "offerta sopra il rivale: bando vinto")
+	_check(is_equal_approx(g5.cash, cash5 - offer5), \
+			"offerta sopra il rivale: addebitata la PROPRIA offerta (€%.2f)" % offer5)
+	var c5: Dictionary = s5["concessione"]
+	_check(is_equal_approx(float(c5["canone"]), offer5), \
+			"canone = offerta libera vinta (first-price, non quella del rivale)")
 
 	print("=== Fine test: %d fallimenti ===" % _failures)
 	for gs in _instances:

@@ -35,6 +35,15 @@ extends Node
 # restano validi (caricano con seed 0). Il seme NON entra nei sorteggi RNG
 # della simulazione (rival_bid e _breakdown_roll restano deterministici su
 # (giorno, locazione)): la varietà riguarda solo i layout, non l'economia.
+#
+# Loop vero (v0.6.0): forecast_for_product() stima in modo PURE (nessuna
+# mutazione, nessun RNG) la domanda di un prodotto in una locazione, con
+# macchina "nuova" e prezzo di listino — proposta sola-lettura per la UI.
+# Il bando è a offerta libera (first-price): chi vince paga la PROPRIA
+# offerta; le offerte non positive (<= 0) vengono rifiutate senza addebito.
+# I delta di reputazione della simulazione sono costanti di GameData
+# (REP_SOLD_OUT_BONUS, REP_NOSALE_PENALTY, REP_LOSS_PENALTY). Nessun campo
+# nuovo nello snapshot: SCHEMA_VERSION resta 1.
 # ---------------------------------------------------------------------------
 
 signal changed
@@ -387,11 +396,20 @@ func submit_bid(loc_id: String, offer: float) -> void:
 	var loc := _location(loc_id)
 	if loc.is_empty() or loc["unlocked"] or String(loc["tipo"]) != "pubblico":
 		return
+	# Guardia v0.6: il bando è a offerta libera, ma un'offerta non positiva
+	# non è ammessa: nessun addebito e nessun cambio di stato, solo un log.
+	if offer <= 0.0:
+		_log("Offerta non valida per il bando di %s: serve un'offerta positiva." % loc["name"])
+		changed.emit()
+		return
 	if reputation < float(loc["rep_min"]):
 		_log("Bando di %s: requisiti non soddisfatti (reputazione %d < %d)." \
 				% [loc["name"], int(reputation), int(loc["rep_min"])])
 		changed.emit()
 		return
+	# Asta a offerta libera (first-price): sotto il rivale si perde (nessun
+	# addebito); a partire dal rivale si vince e si paga la PROPRIA offerta,
+	# non quella del concorrente.
 	var rival := rival_bid(loc_id)
 	if offer < rival - 0.001:
 		_log("Bando perso per %s: il concorrente offriva €%.2f/giorno. Riprova domani." \
@@ -657,7 +675,7 @@ func advance_day() -> void:
 			if day > scade_al + GameData.GRACE_DAYS:
 				_release_location(loc)
 				_log("❌ Concessione perso: %s. Il distributore è stato rimosso." % loc["name"])
-				reputation = clampf(reputation - 2.0, 0.0, 100.0)
+				reputation = clampf(reputation - GameData.REP_LOSS_PENALTY, 0.0, 100.0)
 			elif day == scade_al + GameData.GRACE_DAYS:
 				_log("⚠ Ultimo giorno per rinnovare la concessione di %s!" % loc["name"])
 			continue
@@ -743,7 +761,7 @@ func _simulate_machine(loc: Dictionary) -> float:
 	if sales <= 0:
 		var reason := "scorte esaurite" if int(m["stock"]) == 0 else "domanda insufficiente"
 		_log("%s: nessuna vendita — %s." % [loc["name"], reason])
-		reputation = clampf(reputation - 0.5, 0.0, 100.0)
+		reputation = clampf(reputation - GameData.REP_NOSALE_PENALTY, 0.0, 100.0)
 		return 0.0
 
 	var revenue := float(sales) * price
@@ -757,9 +775,10 @@ func _simulate_machine(loc: Dictionary) -> float:
 		m["broken"] = true
 		_log("⚠ La macchina di %s si è rotta! Ripara al più presto." % loc["name"])
 
-	# Andare a sold out segnala domanda alta: reputazione in lieve crescita.
+	# Andare a sold out segnala domanda alta: reputazione in lieve crescita
+	# (delta come costante di GameData, v0.6.0).
 	if int(m["stock"]) == 0:
-		reputation = clampf(reputation + 0.3, 0.0, 100.0)
+		reputation = clampf(reputation + GameData.REP_SOLD_OUT_BONUS, 0.0, 100.0)
 
 	return revenue
 
@@ -772,6 +791,41 @@ func _breakdown_roll(loc_id: String) -> bool:
 	var h: int = absi(String(loc_id).hash())
 	rng.seed = (day * 7919 + h) % 2147483647
 	return rng.randf() < 0.15
+
+
+# --- Previsione di domanda (v0.6.0, proposta sola-lettura) ----------------------
+# Stima PURE della domanda giornaliera di un prodotto in una locazione:
+# replica la formula di domanda di _simulate_machine con una macchina
+# "nuova" (stato perfetto => cond_factor = 1.0) al prezzo di listino base
+# (prezzo/listino = 1 => la curva di domanda è neutra, price_factor = 1.0).
+# È il potenziale di apertura: niente usura, niente aggiustamenti di prezzo,
+# nessuna mutazione di stato e nessun RNG (deterministica: dipende solo dal
+# stato corrente — traffico, reputazione, preferiti). La vendita è limitata
+# dalla capacità della macchina. Locazione o prodotto sconosciuti => zeri.
+
+func forecast_for_product(loc_id: String, product_id: String) -> Dictionary:
+	var zero := {"interested": 0.0, "sales": 0, "revenue": 0.0}
+	var loc := _location(loc_id)
+	if loc.is_empty():
+		return zero
+	var prod := GameData.product_by_id(product_id)
+	if prod.is_empty():
+		return zero
+	var price := float(prod["price"])
+	# Prezzo = listino base: clampf(pow(1.0, ELASTICITY), 0.2, 2.5) = 1.0.
+	var price_factor := 1.0
+	var rep_factor := 0.6 + reputation / 125.0  # reputazione corrente
+	var cond_factor := 1.0                      # macchina nuova
+	var pref: Array = loc["preferiti"]
+	var pref_mult := GameData.PREFERRED_BONUS if pref.has(product_id) else 1.0
+	var interested := float(loc["traffic"]) * float(prod["appeal"]) * price_factor \
+			* rep_factor * cond_factor * GameData.CONVERSION * pref_mult
+	var sales := clampi(roundi(interested), 0, GameData.MACHINE_CAPACITY)
+	return {
+		"interested": interested,
+		"sales": sales,
+		"revenue": float(sales) * price,
+	}
 
 
 # --- Indicatore di stallo (v0.3.0, proposta sola-lettura) ----------------------
