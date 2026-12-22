@@ -23,9 +23,19 @@ const SWITCH_CHANCE := 0.4        # probabilità di cambiare strada a un incroci
 const SWITCH_COOLDOWN := 0.6      # s di attesa prima di un altro cambio (niente oscillazioni)
 const LANE_MARGIN := 6.0          # i segmenti corsia restano dentro i bordi strada
 const LANE_OFF := 9.0             # offset laterale massimo del passante dal centro strada
+const MACHINE_SHEET := preload("res://assets/prototipi/distributore_tre_stati.png")
+const MACHINE_FRAME_SIZE := Vector2(32, 32)
+const DISTRICT_SIGN_SHEET := preload("res://assets/mappa/insegne.png")
+const DISTRICT_SIGN_SIZE := Vector2(24, 24)
+const DISTRICT_SIGN_FRAMES := {
+	"station": 0, "office": 1, "hospital": 2, "park": 3, "school": 4, "gym": 5,
+}
+const CITIZEN_SHEET := preload("res://assets/mappa/passanti.png")
+const CITIZEN_FRAME_SIZE := Vector2(8, 8)
 
 var _citizens: Array = []
 var _lanes: Array = []
+var _walk_clock := 0.0
 var _hover: Dictionary = {}
 var _fit_done := false
 
@@ -38,6 +48,7 @@ var _cam_start := Vector2.ZERO
 
 func _ready() -> void:
 	game = get_node("/root/Game")
+	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	camera = Camera2D.new()
 	add_child(camera)
 	camera.make_current()
@@ -100,7 +111,6 @@ func _seed_citizens() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 20261222
 	for i in range(CITIZEN_COUNT):
-		var shade := rng.randf()
 		var lane := i % _lanes.size()  # distribuzione uniforme sulle strade
 		var l: Dictionary = _lanes[lane]
 		var c := {
@@ -109,7 +119,7 @@ func _seed_citizens() -> void:
 			"dir": 1.0 if rng.randf() < 0.5 else -1.0,
 			"off": rng.randf_range(-LANE_OFF, LANE_OFF),
 			"speed": rng.randf_range(10.0, 26.0),
-			"color": Color8(210, 195, 175).lightened(shade * 0.35).darkened(rng.randf() * 0.2),
+			"walk_offset": rng.randf(),
 			"cool": 0.0,
 		}
 		c["pos"] = _citizen_pos(c)
@@ -175,6 +185,7 @@ func _crossed_between(a: float, b: float, x: float) -> bool:
 func _process(delta: float) -> void:
 	if not _fit_done:
 		_fit_camera()
+	_walk_clock = fmod(_walk_clock + delta, 1.0)
 	_move_citizens(delta)
 	queue_redraw()
 
@@ -377,43 +388,30 @@ func _draw_pad_and_machine(d: Dictionary) -> void:
 
 
 func _draw_machine(pad: Rect2, m: Dictionary) -> void:
-	var center := pad.get_center()
-	var mw := 22.0
-	var mh := 28.0
-	var body := Rect2(center - Vector2(mw / 2.0, mh / 2.0), Vector2(mw, mh))
-	# Ombra
-	draw_rect(Rect2(body.position + Vector2(2.0, 2.0), body.size), Color(0, 0, 0, 0.25))
-	# Corpo
-	draw_rect(body, MapData.COL["machine"])
-	draw_rect(body, MapData.COL["machine_d"], false, 2.0)
-	# Vetrina con tinta del prodotto
-	var prod_id: String = m["product_id"]
-	var glass := Rect2(body.position + Vector2(3.0, 4.0), Vector2(mw - 12.0, mh - 12.0))
-	var pc: Color = MapData.PRODUCT_COL.get(prod_id, MapData.COL["machine_g"])
-	draw_rect(glass, pc.darkened(0.15))
-	draw_rect(glass, MapData.COL["machine_d"], false, 1.0)
-	# Spie prodotto nella vetrina
-	for i in range(3):
-		draw_rect(Rect2(glass.position + Vector2(3.0 + i * 5.0, 4.0), Vector2(3.0, 3.0)), pc.lightened(0.3))
-	# Spia di stato (verde/giallo/rosso)
-	var status_col := Color(0.3, 0.9, 0.35)
+	var frame := 0
 	if bool(m["broken"]):
-		status_col = Color(1.0, 0.25, 0.25)
+		frame = 2
 	elif int(m["stock"]) == 0:
-		status_col = Color(1.0, 0.8, 0.2)
-	draw_rect(Rect2(body.end - Vector2(7.0, 5.0), Vector2(5.0, 5.0)), status_col)
-	# Barra scorte sotto la macchina
+		frame = 1
+	var top_left := pad.get_center() - MACHINE_FRAME_SIZE / 2.0
+	var source := Rect2(Vector2(frame * MACHINE_FRAME_SIZE.x, 0), MACHINE_FRAME_SIZE)
+	draw_texture_rect_region(MACHINE_SHEET, Rect2(top_left, MACHINE_FRAME_SIZE), source)
+
 	var frac := clampf(float(m["stock"]) / float(GameData.MACHINE_CAPACITY), 0.0, 1.0)
-	draw_rect(Rect2(body.position.x, body.end.y + 3.0, mw, 3.0), Color(0, 0, 0, 0.45))
+	var bar := Rect2(top_left + Vector2(5, 33), Vector2(22, 3))
+	draw_rect(bar, Color(0, 0, 0, 0.45))
 	if frac > 0.0:
-		draw_rect(Rect2(body.position.x, body.end.y + 3.0, mw * frac, 3.0), Color(0.45, 0.9, 1.0))
+		var product_color: Color = MapData.PRODUCT_COL.get(m["product_id"], MapData.COL["machine_g"])
+		bar.size.x *= frac
+		draw_rect(bar, product_color)
 
 
 func _draw_citizens() -> void:
 	for c in _citizens:
-		var p: Vector2 = c["pos"]
-		draw_rect(Rect2(p - Vector2(1.0, 1.0), Vector2(3.0, 3.0)), Color(0, 0, 0, 0.3))
-		draw_rect(Rect2(p, Vector2(3.0, 3.0)), c["color"])
+		var center: Vector2 = c["pos"]
+		var frame := int((_walk_clock + float(c["walk_offset"])) * 8.0) % 2
+		var source := Rect2(Vector2(frame * CITIZEN_FRAME_SIZE.x, 0), CITIZEN_FRAME_SIZE)
+		draw_texture_rect_region(CITIZEN_SHEET, Rect2(center - CITIZEN_FRAME_SIZE / 2.0, CITIZEN_FRAME_SIZE), source)
 
 
 func _draw_district_label(d: Dictionary) -> void:
@@ -431,7 +429,13 @@ func _draw_district_label(d: Dictionary) -> void:
 		draw_rect(lot, Color8(150, 40, 30, 120))
 		label = "⚠ " + label
 	var size: Vector2 = font.get_string_size(label, HORIZONTAL_ALIGNMENT_CENTER, -1, 13)
-	var pos := Vector2(lot.get_center().x - size.x / 2.0, lot.position.y + 6.0)
+	var pos := Vector2(lot.get_center().x - size.x / 2.0, lot.position.y + 22.0)
+	if DISTRICT_SIGN_FRAMES.has(d["id"]):
+		var frame: int = DISTRICT_SIGN_FRAMES[d["id"]]
+		var source := Rect2(Vector2(frame * DISTRICT_SIGN_SIZE.x, 0), DISTRICT_SIGN_SIZE)
+		pos.x += (DISTRICT_SIGN_SIZE.x + 4.0) / 2.0
+		var sign_pos := Vector2(pos.x - DISTRICT_SIGN_SIZE.x - 4.0, lot.position.y + 5.0)
+		draw_texture_rect_region(DISTRICT_SIGN_SHEET, Rect2(sign_pos, DISTRICT_SIGN_SIZE), source)
 	# ombra del testo
 	draw_string(font, pos + Vector2(1.0, 1.0), label, HORIZONTAL_ALIGNMENT_CENTER, -1, 13, Color(0, 0, 0, 0.6))
 	draw_string(font, pos, label, HORIZONTAL_ALIGNMENT_CENTER, -1, 13, MapData.COL["text"])
@@ -439,6 +443,6 @@ func _draw_district_label(d: Dictionary) -> void:
 	if loc["unlocked"] and not bool(c["scaduta"]) and String(loc["tipo"]) == "pubblico":
 		var tag := "€%.0f/giorno" % float(c["canone"])
 		var tsize: Vector2 = font.get_string_size(tag, HORIZONTAL_ALIGNMENT_CENTER, -1, 10)
-		var tpos := Vector2(lot.get_center().x - tsize.x / 2.0, lot.position.y + 23.0)
+		var tpos := Vector2(pos.x + (size.x - tsize.x) / 2.0, lot.position.y + 38.0)
 		draw_string(font, tpos + Vector2(1.0, 1.0), tag, HORIZONTAL_ALIGNMENT_CENTER, -1, 10, Color(0, 0, 0, 0.6))
 		draw_string(font, tpos, tag, HORIZONTAL_ALIGNMENT_CENTER, -1, 10, MapData.COL["highlight"])

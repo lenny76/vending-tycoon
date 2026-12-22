@@ -15,6 +15,9 @@ var cash_label: Label
 var day_label: Label
 var rep_label: Label
 var log_label: RichTextLabel
+var guide_label: Label
+var save_notice: Label
+var price_save_timer: Timer
 
 # Pannello di dettaglio
 var panel_backdrop: ColorRect
@@ -26,9 +29,22 @@ var modal_backdrop: ColorRect
 var modal_panel: PanelContainer
 var modal_loc_id := ""
 
+var menu_root: ColorRect
+var menu_resume: Button
+var menu_new_game: Button
+var menu_status: Label
+var restart_confirm: ConfirmationDialog
+var playing := false
+
 
 func _ready() -> void:
 	game = get_node("/root/Game")
+	game.save_failed.connect(_on_save_failed)
+	price_save_timer = Timer.new()
+	price_save_timer.one_shot = true
+	price_save_timer.wait_time = 0.3
+	price_save_timer.timeout.connect(_save_price)
+	add_child(price_save_timer)
 	# Demo per screenshot/test: vince il bando alla Stazione, piazza e rifornisce.
 	if not OS.get_environment("VT_DEMO").is_empty():
 		game.submit_bid("station", game.rival_bid("station"))
@@ -38,6 +54,7 @@ func _ready() -> void:
 	_build_hud()
 	_build_panel()
 	_build_modal()
+	_build_menu()
 	game.changed.connect(_on_changed)
 	_refresh()
 	# Debug per screenshot/test: apre il modal di una locazione.
@@ -56,6 +73,8 @@ func _ready() -> void:
 				mc["scade_al"] = game.day - 3
 				mc["scaduta"] = true
 			_on_district_clicked(vt_modal)
+	if vt_modal.is_empty() and OS.get_environment("VT_DEMO").is_empty():
+		_show_menu()
 
 
 # --- Mondo ------------------------------------------------------------------
@@ -113,6 +132,28 @@ func _build_hud() -> void:
 	next_day.pressed.connect(game.advance_day)
 	top_h.add_child(next_day)
 
+	var menu_button := Button.new()
+	menu_button.text = "Menu"
+	menu_button.pressed.connect(_show_menu)
+	top_h.add_child(menu_button)
+
+	var notices := VBoxContainer.new()
+	root.add_child(notices)
+	notices.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	notices.offset_left = 12.0
+	notices.offset_top = 54.0
+	notices.offset_right = -12.0
+	notices.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	guide_label = _label("", 15)
+	save_notice = _label("", 14)
+	for notice in [guide_label, save_notice]:
+		notice.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		notice.add_theme_color_override("font_outline_color", Color.BLACK)
+		notice.add_theme_constant_override("outline_size", 5)
+		notice.hide()
+		notices.add_child(notice)
+
 	# Registro eventi (in basso)
 	var log_panel := PanelContainer.new()
 	log_panel.anchor_left = 0.0
@@ -135,12 +176,111 @@ func _build_hud() -> void:
 
 	var version: String = ProjectSettings.get_setting("application/config/version")
 	var build_timestamp: String = ProjectSettings.get_setting("application/config/build_timestamp")
+	var build_layer := CanvasLayer.new()
+	build_layer.layer = 5
+	add_child(build_layer)
 	var build_label := _label("v%s · %s" % [version, build_timestamp], 12)
 	build_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	build_label.add_theme_color_override("font_outline_color", Color.BLACK)
 	build_label.add_theme_constant_override("outline_size", 4)
-	root.add_child(build_label)
+	build_layer.add_child(build_label)
 	build_label.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT, Control.PRESET_MODE_MINSIZE, 8)
+
+
+# --- Menu partita -----------------------------------------------------------
+
+func _build_menu() -> void:
+	var layer := CanvasLayer.new()
+	layer.layer = 4
+	add_child(layer)
+
+	menu_root = ColorRect.new()
+	layer.add_child(menu_root)
+	menu_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	menu_root.color = Color(0.06, 0.08, 0.12, 0.88)
+	menu_root.hide()
+
+	var center := CenterContainer.new()
+	menu_root.add_child(center)
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var card := PanelContainer.new()
+	center.add_child(card)
+	var contents := VBoxContainer.new()
+	contents.custom_minimum_size.x = 280
+	contents.add_theme_constant_override("separation", 12)
+	card.add_child(contents)
+
+	var title := _label("Vending Tycoon", 28)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	contents.add_child(title)
+	menu_resume = Button.new()
+	menu_resume.pressed.connect(_resume_game)
+	contents.add_child(menu_resume)
+	menu_new_game = Button.new()
+	menu_new_game.text = "Nuova partita"
+	menu_new_game.pressed.connect(_request_new_game)
+	contents.add_child(menu_new_game)
+	menu_status = _label("", 14)
+	menu_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	contents.add_child(menu_status)
+
+	restart_confirm = ConfirmationDialog.new()
+	restart_confirm.title = "Nuova partita"
+	restart_confirm.dialog_text = "Iniziare una nuova partita sostituirà il salvataggio attuale."
+	restart_confirm.ok_button_text = "Inizia nuova partita"
+	restart_confirm.cancel_button_text = "Annulla"
+	restart_confirm.confirmed.connect(_start_new_game)
+	add_child(restart_confirm)
+
+
+func _show_menu() -> void:
+	_hide_panel()
+	_hide_modal()
+	var saved: bool = game.has_saved_game()
+	menu_resume.text = "Torna alla partita" if playing else "Continua"
+	menu_resume.disabled = not playing and not saved
+	menu_status.text = "Nessun salvataggio disponibile." if menu_resume.disabled else ""
+	menu_root.show()
+	if menu_resume.disabled:
+		menu_new_game.grab_focus()
+	else:
+		menu_resume.grab_focus()
+
+
+func _resume_game() -> void:
+	if not playing:
+		if game.load_saved_game() != OK:
+			menu_status.text = "Impossibile caricare il salvataggio. Puoi provare di nuovo o iniziare una nuova partita."
+			return
+		playing = true
+		save_notice.hide()
+	menu_root.hide()
+
+
+func _request_new_game() -> void:
+	if playing or game.has_saved_game():
+		restart_confirm.popup_centered()
+	else:
+		_start_new_game()
+
+
+func _start_new_game() -> void:
+	if game.start_new_game() != OK:
+		menu_status.text = "Impossibile salvare la nuova partita. Riprova."
+		return
+	playing = true
+	save_notice.hide()
+	menu_root.hide()
+
+
+func _on_save_failed(_error: Error) -> void:
+	save_notice.text = "Salvataggio non riuscito: gli ultimi progressi potrebbero non essere conservati."
+	save_notice.show()
+
+
+func _save_price() -> void:
+	if game.save_game() == OK:
+		save_notice.hide()
 
 
 # --- Pannello di dettaglio --------------------------------------------------
@@ -186,6 +326,9 @@ func _on_machine_clicked(loc_id: String) -> void:
 
 
 func _hide_panel() -> void:
+	if not price_save_timer.is_stopped():
+		price_save_timer.stop()
+		_save_price()
 	selected_loc_id = ""
 	panel_backdrop.visible = false
 	panel.visible = false
@@ -291,8 +434,14 @@ func _build_machine_ui(vbox: VBoxContainer, loc: Dictionary, m: Dictionary) -> v
 	slider.custom_minimum_size = Vector2(200, 0)
 	var price_txt := _label("€%.2f" % float(m["price"]), 13)
 	slider.value_changed.connect(func(v: float) -> void:
-		m["price"] = v
+		game.set_price(lid, v)
 		price_txt.text = "€%.2f" % v
+		price_save_timer.start()
+	)
+	slider.drag_ended.connect(func(value_changed: bool) -> void:
+		if value_changed:
+			price_save_timer.stop()
+			_save_price()
 	)
 	price_row.add_child(slider)
 	price_row.add_child(price_txt)
@@ -587,7 +736,30 @@ func _refresh() -> void:
 		txt += line + "\n"
 	log_label.text = txt
 
+	guide_label.text = _first_day_hint()
+	guide_label.visible = not guide_label.text.is_empty()
 	city_map.queue_redraw()
+
+
+func _first_day_hint() -> String:
+	if game.day > 1:
+		return ""
+	var has_concession := false
+	var has_machine := false
+	for loc in game.locations:
+		if not loc["unlocked"]:
+			continue
+		has_concession = true
+		var machine: Variant = loc["machine"]
+		if machine != null:
+			has_machine = true
+			if int(machine["stock"]) > 0:
+				return "4/4 · Premi «Avanza giorno» per vedere le prime vendite."
+	if has_machine:
+		return "3/4 · Clicca sul distributore e premi «Rifornisci»."
+	if has_concession:
+		return "2/4 · Clicca su un quartiere sbloccato per comprare un distributore (€250)."
+	return "1/4 · Clicca sulla Stazione e vinci il bando per ottenere la prima concessione."
 
 
 # --- Helper -----------------------------------------------------------------

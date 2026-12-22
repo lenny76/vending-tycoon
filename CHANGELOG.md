@@ -4,10 +4,16 @@ Le novità e le correzioni rilevanti per chi gioca vengono raccolte sotto **In s
 
 ## In sviluppo
 
+## 0.2.0 — 2026-12-22
+
 ### Aggiunte
 
+- Menu **Nuova partita / Continua** e salvataggio automatico di concessioni, distributori e progressi.
+- Guida alla prima partita: dalla concessione al primo giorno di vendite.
+- Riepilogo giornaliero con incassi, canoni, variazione della cassa e motivi delle vendite mancate.
 - Versione del gioco con data e ora della build in basso a destra, aggiornata automaticamente per ogni export pubblicato sul web.
 - Mappa cittadina più grande e passanti che camminano soltanto sulle strade.
+- Distributori con tre stati visivi, insegne per i quartieri e passanti animati sulla mappa.
 
 ## 0.1.0 — 2026-12-22
 

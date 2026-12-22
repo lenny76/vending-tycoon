@@ -21,12 +21,14 @@ La build web è automatica: a ogni push su `main`, GitHub Actions esporta il gio
 
 ## 🎮 Gameplay (prototipo)
 
+- Dal menu scegli **Nuova partita** o **Continua**: il gioco salva automaticamente i progressi. Sul web, il salvataggio resta nel browser in cui hai giocato.
+- La prima partita ti guida dalla concessione al primo giorno di vendite.
 - Click su un quartiere bloccato → **bando** (luoghi pubblici: asta del canone giornaliero, requisiti di reputazione) o **accordo diretto** (luoghi privati: patto una tantum)
 - Click su uno slot libero → compra un distributore (€250)
 - Click su un distributore → pannello dettaglio (rifornimento, riparazione, prezzo)
 - **Le concessioni scadono**: hai 7 giorni di grazia per rinnovarle, poi perdi locazione e distributore
 - **Preferenze**: ogni luogo gradisce certi prodotti (+25% domanda) — scegli con cura
-- "Avanza giorno" → incassi, canoni, eventi
+- "Avanza giorno" → incassi, canoni, variazione della cassa e motivi delle vendite mancate
 - Trascina = sposta la mappa · rotellina = zoom
 
 ## 📁 Struttura

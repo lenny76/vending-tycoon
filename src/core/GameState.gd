@@ -11,9 +11,18 @@ extends Node
 # produttivo (incassi e canone); dal giorno successivo la concessione è
 # sospesa per GRACE_DAYS giorni di grazia per il rinnovo, poi si perde
 # la locazione e il distributore.
+#
+# Salvataggio (v0.2.0): dopo start_new_game()/load_saved_game() ogni
+# mutazione che emette "changed" viene salvata automaticamente (autosave).
+# La UI usa anche save_game() in modo esplicito (es. a fine modifica del
+# cursore prezzo, che non emette "changed"). In caso di errore di scrittura
+# viene emesso save_failed(error); il salvataggio precedente resta intatto.
 # ---------------------------------------------------------------------------
 
 signal changed
+signal save_failed(error: Error)
+
+const MAX_LOG_LINES := 60
 
 var cash := 600.0
 var day := 1
@@ -22,9 +31,177 @@ var reputation := 50.0
 var locations: Array = []
 var log_lines: Array[String] = []
 
+# Autosave attivo solo dopo start_new_game()/load_saved_game().
+var _session_active := false
+# Sospende l'autosave durante i "changed" emessi da start/load, per non
+# riscrivere subito il file appena creato/caricato.
+var _autosave_suspended := false
+
 
 func _ready() -> void:
 	_init_locations()
+	changed.connect(_on_game_changed)
+
+
+# Autosave generico: dopo start/load, ogni mutazione (e ogni advance_day)
+# che emette "changed" persiste lo stato.
+func _on_game_changed() -> void:
+	if _autosave_suspended or not _session_active:
+		return
+	_persist()
+
+
+# --- Salvataggio / ripresa ---------------------------------------------------
+
+func has_saved_game() -> bool:
+	return SaveSystem.save_exists()
+
+
+# Avvia esplicitamente una nuova partita: azzera i dati, abilita
+# l'autosave e salva. La scrittura è atomica: se il salvataggio fallisce
+# il file del salvataggio precedente resta intatto (e l'errore viene
+# riportato sia come valore di ritorno sia via save_failed).
+func start_new_game() -> Error:
+	var previous_cash := cash
+	var previous_day := day
+	var previous_reputation := reputation
+	var previous_locations := locations.duplicate()
+	var previous_log := log_lines.duplicate()
+	_reset_state()
+	var err := SaveSystem.write_snapshot(_build_snapshot())
+	if err != OK:
+		cash = previous_cash
+		day = previous_day
+		reputation = previous_reputation
+		locations = previous_locations
+		log_lines.assign(previous_log)
+		save_failed.emit(err)
+		return err
+	_session_active = true
+	_autosave_suspended = true
+	changed.emit()  # la UI si aggiorna allo stato nuovo, senza raddoppiare il salvataggio
+	_autosave_suspended = false
+	return OK
+
+
+# Riprende la partita salvata: valida prima di cambiare stato; solo se la
+# validazione passa applica lo snapshot ed emette "changed". In caso di
+# errore lo stato corrente non viene toccato.
+func load_saved_game() -> Error:
+	var result: Dictionary = SaveSystem.load_snapshot()
+	var err: Error = result["error"]
+	if err != OK:
+		return err
+	var snapshot: Dictionary = result["snapshot"]
+	day = int(snapshot["day"])
+	cash = float(snapshot["cash"])
+	reputation = clampf(float(snapshot["reputation"]), 0.0, 100.0)
+	_apply_snapshot(snapshot)
+	_session_active = true
+	_autosave_suspended = true
+	changed.emit()
+	_autosave_suspended = false
+	return OK
+
+
+# Salvataggio esplicito (usato dalla UI, es. a fine modifica del cursore
+# prezzo). Prima di start/load è un no-op che ritorna OK: non c'è ancora
+# una sessione da persistere.
+func save_game() -> Error:
+	if not _session_active:
+		return OK
+	return _persist()
+
+
+func _persist() -> Error:
+	var err := SaveSystem.write_snapshot(_build_snapshot())
+	if err != OK:
+		save_failed.emit(err)
+	return err
+
+
+func _reset_state() -> void:
+	cash = 600.0
+	day = 1
+	reputation = 50.0
+	log_lines.clear()
+	_init_locations()
+
+
+# Snapshot dello stato mutabile: le definizioni statiche (GameData) NON
+# vengono serializzate, vengono ricostruite in _apply_snapshot.
+func _build_snapshot() -> Dictionary:
+	var locs: Array = []
+	for loc in locations:
+		var machine = null
+		if loc["machine"] != null:
+			var m: Dictionary = loc["machine"]
+			machine = {
+				"product_id": String(m["product_id"]),
+				"stock": int(m["stock"]),
+				"price": float(m["price"]),
+				"condition": float(m["condition"]),
+				"broken": bool(m["broken"]),
+			}
+		var c: Dictionary = loc["concessione"]
+		locs.append({
+			"id": String(loc["id"]),
+			"unlocked": bool(loc["unlocked"]),
+			"machine": machine,
+			"concessione": {
+				"attiva": bool(c["attiva"]),
+				"scaduta": bool(c["scaduta"]),
+				"canone": float(c["canone"]),
+				"scade_al": int(c["scade_al"]),
+				"rinnovi": int(c["rinnovi"]),
+			},
+		})
+	return {
+		"schema_version": SaveSystem.SCHEMA_VERSION,
+		"day": day,
+		"cash": cash,
+		"reputation": reputation,
+		"locations": locs,
+		"log_lines": log_lines.duplicate(),
+	}
+
+
+# Ricostruisce le locazioni dalle definizioni GameData e ci applica sopra
+# lo stato salvato, per ID stabile di locazione. Le locazioni sconosciute
+# nel salvataggio vengono ignorate; quelle mancanti restano allo stato
+# iniziale (compatibilità con content change).
+func _apply_snapshot(snapshot: Dictionary) -> void:
+	_init_locations()
+	var saved: Dictionary = {}
+	for entry in snapshot["locations"]:
+		saved[String(entry["id"])] = entry
+	for loc in locations:
+		var id: String = loc["id"]
+		if not saved.has(id):
+			continue
+		var entry: Dictionary = saved[id]
+		loc["unlocked"] = bool(entry["unlocked"])
+		var c: Dictionary = loc["concessione"]
+		var ec: Dictionary = entry["concessione"]
+		c["attiva"] = bool(ec["attiva"])
+		c["scaduta"] = bool(ec["scaduta"])
+		c["canone"] = float(ec["canone"])
+		c["scade_al"] = int(ec["scade_al"])
+		c["rinnovi"] = int(ec["rinnovi"])
+		if entry["machine"] != null:
+			var em: Dictionary = entry["machine"]
+			loc["machine"] = {
+				"product_id": String(em["product_id"]),
+				"stock": int(em["stock"]),
+				"price": float(em["price"]),
+				"condition": float(em["condition"]),
+				"broken": bool(em["broken"]),
+			}
+	log_lines.clear()
+	for line in snapshot["log_lines"]:
+		log_lines.append(String(line))
+	while log_lines.size() > MAX_LOG_LINES:
+		log_lines.pop_front()
 
 
 func _init_locations() -> void:
@@ -279,6 +456,8 @@ func advance_day() -> void:
 		var scade_al: int = int(c["scade_al"])
 		if bool(c["scaduta"]):
 			# Concessione sospesa: nessun incasso, nessun canone.
+			if loc["machine"] != null:
+				_log("%s: nessuna vendita — concessione sospesa." % loc["name"])
 			if day > scade_al + GameData.GRACE_DAYS:
 				_release_location(loc)
 				_log("❌ Concessione perso: %s. Il distributore è stato rimosso." % loc["name"])
@@ -291,6 +470,8 @@ func advance_day() -> void:
 			# forzato o salvataggio datato): sospendi subito, senza
 			# recuperare incassi o canoni dei giorni precedenti.
 			c["scaduta"] = true
+			if loc["machine"] != null:
+				_log("%s: nessuna vendita — concessione sospesa." % loc["name"])
 			_log("⚠ Concessione scaduta: %s. Rinnova entro il giorno %d." \
 					% [loc["name"], scade_al + GameData.GRACE_DAYS])
 			continue
@@ -308,14 +489,15 @@ func advance_day() -> void:
 					% [loc["name"], scade_al + GameData.GRACE_DAYS])
 	cash += revenue
 	cash -= canone_total
-	_log("— Giorno %d: incassi €%.2f · canoni €%.2f · saldo €%.2f —" \
-			% [day, revenue, canone_total, cash])
+	_log("— Giorno %d: incassi €%.2f · canoni €%.2f · variazione %+.2f € · saldo €%.2f —" \
+			% [day, revenue, canone_total, revenue - canone_total, cash])
 	changed.emit()
 
 
 func _simulate_machine(loc: Dictionary) -> float:
 	var m: Dictionary = loc["machine"]
 	if m["broken"]:
+		_log("%s: nessuna vendita — distributore guasto." % loc["name"])
 		return 0.0
 	var prod := GameData.product_by_id(m["product_id"])
 	if prod.is_empty():
@@ -333,7 +515,8 @@ func _simulate_machine(loc: Dictionary) -> float:
 	var sales := clampi(roundi(interested), 0, int(m["stock"]))
 
 	if sales <= 0:
-		# Macchina vuota o rotta: la reputazione scende leggermente.
+		var reason := "scorte esaurite" if int(m["stock"]) == 0 else "domanda insufficiente"
+		_log("%s: nessuna vendita — %s." % [loc["name"], reason])
 		reputation = clampf(reputation - 0.5, 0.0, 100.0)
 		return 0.0
 
@@ -357,5 +540,5 @@ func _simulate_machine(loc: Dictionary) -> float:
 
 func _log(text: String) -> void:
 	log_lines.append(text)
-	if log_lines.size() > 60:
+	if log_lines.size() > MAX_LOG_LINES:
 		log_lines.pop_front()
