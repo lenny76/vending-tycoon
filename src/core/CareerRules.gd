@@ -8,7 +8,7 @@ const REQUIRED_DAYS := 3
 
 static func objectives(game: Node) -> Dictionary:
 	var machines := 0
-	var margin := 0.0
+	var margin := -float(game.hq_cost_7d())
 	for loc in game.locations:
 		var finances: Dictionary = game.location_finances(loc["id"])
 		margin += float(finances["net"])
@@ -32,6 +32,8 @@ static func can_recover(game: Node) -> bool:
 	var minimum_stock := INF
 	for product in GameData.PRODUCTS:
 		minimum_stock = minf(minimum_stock, float(product["cost"]) * GameData.MACHINE_CAPACITY)
+	# Vendere la sede, se presente, può liberare cassa per tornare operativi.
+	var available := float(game.cash) + float(game.hq_offer(game.hq_site_id).get("resale", 0.0))
 	for loc in game.locations:
 		if loc["unlocked"]:
 			var machine: Variant = loc["machine"]
@@ -47,13 +49,13 @@ static func can_recover(game: Node) -> bool:
 					cost += GameData.REPAIR_COST
 				if int(machine["stock"]) == 0:
 					cost += minimum_stock
-			if game.cash >= cost:
+			if available >= cost:
 				return true
 		var public: bool = loc["tipo"] == "pubblico"
 		if public and game.reputation < float(loc["rep_min"]):
 			continue
 		var entry_cost := snappedf(float(loc["canone_base"]) * GameData.RIVAL_MIN, 0.5) \
 				if public else float(loc["patto"])
-		if game.cash >= entry_cost + GameData.MACHINE_COST + minimum_stock:
+		if available >= entry_cost + GameData.MACHINE_COST + minimum_stock:
 			return true
 	return false

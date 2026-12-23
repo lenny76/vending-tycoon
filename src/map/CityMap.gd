@@ -10,7 +10,8 @@ extends Node2D
 # solo i cosmetici). Al cambio di seme o versione corsie, quartieri, pad e
 # passanti vengono ricostruiti; gli altri "changed" non toccano la mappa.
 # Il click su un quartiere senza concessione valida viene inoltrato a Main
-# (bando / accordo / rinnovo).
+# (bando / accordo / rinnovo). Il click su un lotto sede (layout "hq_sites",
+# solo v2) emette hq_site_clicked e apre il modal sede di Main.
 # I passanti decorativi camminano SOLO sulle strade del layout attivo: corsie
 # assiali ricavate dalle strade (estremi + incroci), senza interpolazioni
 # fuori strada.
@@ -18,12 +19,14 @@ extends Node2D
 # RENDER A DUE LAYER (v0.8.0): il disegno è separato in due nodi figli
 # MapLayer — _static (terreno, fiume, strade, ponti, quartieri, tessuto
 # urbano: cambia solo al rebuild del layout) e _fx (distributori, cittadini,
-# etichette, avvisi, hover, riflessi: cambia a ogni frame). Ridisegnare _fx
-# NON riprocessa la geometria statica; CityMap stessa non ha _draw.
+# etichette, avvisi, lotti sede, hover, riflessi: cambia a ogni frame).
+# Ridisegnare _fx NON riprocessa la geometria statica; CityMap stessa non ha
+# _draw.
 # ---------------------------------------------------------------------------
 
 signal machine_clicked(location_id: String)
 signal district_clicked(location_id: String)
+signal hq_site_clicked(site_id: String)
 
 var game: Node
 var camera: Camera2D
@@ -55,6 +58,15 @@ const URBAN_COLS := [
 const CAR_COLS := [
 	Color8(196, 84, 70), Color8(88, 132, 190), Color8(210, 178, 92), Color8(150, 156, 164),
 ]
+
+# Palette dei lotti sede (solo v2): colore d'accento per lotto (cartelli,
+# capannoni). I nomi dei lotti stanno in MapData.HQ_SITES_V2 /
+# GameData.HQ_SITES (id e nomi combaciano).
+const HQ_COLS := {
+	"hq_centro": Color8(214, 158, 74),
+	"hq_quartiere": Color8(110, 148, 202),
+	"hq_periferia": Color8(148, 172, 116),
+}
 
 # --- Helper puri di adattamento (v0.6.0) -------------------------------------
 # Funzioni STATICHE e PURE (nessuna dipendenza da nodi live): verificabili
@@ -466,8 +478,25 @@ func _district_by_id(id: String) -> Dictionary:
 	return {}
 
 
+# Lotto sede nel layout ATTIVO sotto il punto dato ({} se assente — anche in
+# v1, dove la chiave "hq_sites" non esiste). I lotti sede NON sono quartieri
+# economici: nessun pad, nessuna concessione; il click apre il modal sede di
+# Main (segnale hq_site_clicked).
+func _hq_site_at(w: Vector2) -> Dictionary:
+	for site in _layout.get("hq_sites", []):
+		if _tile_rect(site["rect"]).has_point(w):
+			return site
+	return {}
+
+
 func _handle_click(s: Vector2) -> void:
 	var w := _screen_to_world(s)
+	# I lotti sede hanno la precedenza sui quartieri: sono lotti edificabili a
+	# sé e il click apre il preventivo sede (Main._show_hq_site).
+	var site := _hq_site_at(w)
+	if not site.is_empty():
+		hq_site_clicked.emit(String(site["id"]))
+		return
 	var d := _district_at(w)
 	if d.is_empty():
 		return
@@ -485,6 +514,8 @@ func _handle_click(s: Vector2) -> void:
 func _update_hover(s: Vector2) -> void:
 	var w := _screen_to_world(s)
 	var found := _district_at(w)
+	if found.is_empty():
+		found = _hq_site_at(w)
 	if found != _hover:
 		_hover = found
 		_fx.queue_redraw()
@@ -866,6 +897,9 @@ func _draw_fx_content(c: CanvasItem) -> void:
 	# Avvisi sopra gli overlay dei quartieri, vicino al distributore.
 	for d in _layout.get("districts", []):
 		_draw_machine_alert(c, d)
+	# Lotti sede (solo v2): lo stato posseduto/available vive in game.hq_site_id
+	# e non ricostruisce il layer statico — si disegna qui, a ogni frame.
+	_draw_hq_sites(c)
 	# Hover
 	if not _hover.is_empty():
 		c.draw_rect(_tile_rect(_hover["rect"]), MapData.COL["highlight"], false, 3.0)
@@ -1083,3 +1117,137 @@ func _draw_district_marker(c: CanvasItem, p: Vector2, locked: bool) -> void:
 		c.draw_rect(Rect2(p + Vector2(1, 0), Vector2(9, 12)), ink, false, 1.0)
 		c.draw_rect(Rect2(p + Vector2(5, 2), Vector2(1, 5)), ink)
 		c.draw_rect(Rect2(p + Vector2(5, 9), Vector2(1, 1)), ink)
+
+
+# --- Lotti sede (v2): disponibilità + capannoni -----------------------------
+
+# I lotti sede si disegnano nel layer fx: game.hq_site_id può cambiare a
+# qualsiasi momento e non ricostruisce il layer statico (stesso seme e
+# world_version → _rebuild_layout esce subito). Lettura dello stato null-safe:
+# la mappa può vivere prima del game (test) o con uno stato senza la chiave.
+func _draw_hq_sites(c: CanvasItem) -> void:
+	var owned := String(game.get("hq_site_id"))
+	for site in _layout.get("hq_sites", []):
+		_draw_hq_site(c, site, owned == String(site["id"]))
+
+
+# Singolo lotto sede: disponibile = terreno scuro, bordo giallo tratteggiato
+# e cartello con furgone; posseduto = capannone con porta sulla strada.
+func _draw_hq_site(c: CanvasItem, site: Dictionary, owned: bool) -> void:
+	var lot := _tile_rect(site["rect"])
+	var sid := String(site["id"])
+	var accent: Color = HQ_COLS.get(sid, MapData.COL["highlight"])
+	if owned:
+		_draw_hq_building(c, lot, accent)
+	else:
+		_draw_hq_available(c, lot, accent)
+	_draw_hq_label(c, lot, sid, accent, owned)
+
+
+# Lotto libero: terreno compatto scuro + bordo tratteggiato giallo (stesso
+# linguaggio del pad "piazza qui" dei quartieri) + punteruoli agli angoli +
+# cartello 24×24 con furgone, pronto a costruire.
+func _draw_hq_available(c: CanvasItem, lot: Rect2, accent: Color) -> void:
+	c.draw_rect(lot, Color8(30, 32, 38))
+	c.draw_rect(lot.grow(-3.0), Color8(40, 42, 50))
+	_draw_dashed_border(c, lot.grow(-2.0), MapData.COL["highlight"], 8.0, 6.0, 2.0)
+	# Punteruoli 5×5 agli angoli: marcano il lotto come edificabile.
+	var stake := MapData.COL["highlight"]
+	c.draw_rect(Rect2(lot.position, Vector2(5, 5)), stake)
+	c.draw_rect(Rect2(lot.position + Vector2(lot.size.x - 5, 0), Vector2(5, 5)), stake)
+	c.draw_rect(Rect2(lot.position + Vector2(0, lot.size.y - 5), Vector2(5, 5)), stake)
+	c.draw_rect(Rect2(lot.end - Vector2(5, 5), Vector2(5, 5)), stake)
+	# Cartello con furgone al centro del lotto.
+	var sign_pos := lot.get_center() + Vector2(-12.0, -18.0)
+	c.draw_rect(Rect2(sign_pos, Vector2(24, 24)), Color8(24, 30, 44))
+	c.draw_rect(Rect2(sign_pos, Vector2(24, 24)), accent.darkened(0.25), false, 1.0)
+	_draw_van(c, sign_pos + Vector2(12, 12), accent)
+
+
+# Capannone posseduto: ombra 4px, corpo grigio con nervature verticali ogni
+# 12px e porta garage 24×4 sul lato rivolto alla strada di servizio.
+func _draw_hq_building(c: CanvasItem, lot: Rect2, accent: Color) -> void:
+	var body := lot.grow(-12.0)
+	c.draw_rect(Rect2(body.position + Vector2(4, 4), body.size), Color(0.05, 0.08, 0.12, 0.22))
+	c.draw_rect(body, Color8(96, 100, 110))
+	c.draw_rect(body, Color8(70, 74, 84), false, 1.0)
+	var rx := body.position.x + 8.0
+	while rx < body.end.x - 4.0:
+		c.draw_line(Vector2(rx, body.position.y + 3.0), Vector2(rx, body.end.y - 3.0), Color8(84, 88, 98), 1.0)
+		rx += 12.0
+	# Porta garage sul lato strada (come i dettagli dei quartieri v2).
+	var lot_tiles := Rect2(lot.position / float(MapData.TILE), lot.size / float(MapData.TILE))
+	var pad := _tile_rect(MapData.pad_for_in(_layout, {"rect": lot_tiles}))
+	var face := _road_face(lot, pad)
+	var center := body.get_center()
+	var door := Rect2(center - Vector2(12, 2), Vector2(24, 4))
+	match face:
+		Vector2.LEFT:
+			door = Rect2(body.position.x + 2.0, center.y - 12.0, 4, 24)
+		Vector2.RIGHT:
+			door = Rect2(body.end.x - 6.0, center.y - 12.0, 4, 24)
+		Vector2.UP:
+			door.position.y = body.position.y + 2.0
+		Vector2.DOWN:
+			door.position.y = body.end.y - 6.0
+	c.draw_rect(door, accent.darkened(0.35))
+	c.draw_rect(door, Color8(40, 42, 48), false, 1.0)
+
+
+# Etichetta del lotto: nome sopra il lotto (font adattivo allo zoom come le
+# insegne dei quartieri) + tag "Disponibile" se il lotto non è posseduto.
+func _draw_hq_label(c: CanvasItem, lot: Rect2, sid: String, accent: Color, owned: bool) -> void:
+	var font: Font = ThemeDB.fallback_font
+	var font_size := clampi(ceili(12.0 / camera.zoom.x), 12, 42)
+	var label := str(_hq_site_name(sid))
+	var max_width := lot.size.x - 40.0
+	if font.get_string_size(label, HORIZONTAL_ALIGNMENT_CENTER, -1, font_size).x > max_width:
+		while label.length() > 1 and font.get_string_size(label + "…", HORIZONTAL_ALIGNMENT_CENTER, -1, font_size).x > max_width:
+			label = label.substr(0, label.length() - 1)
+		label += "…"
+	var label_baseline := lot.position.y + 22.0 + maxf(float(font_size - 13), 0.0) * 0.45
+	var label_width := font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
+	var pos := Vector2(lot.get_center().x - label_width / 2.0, label_baseline)
+	c.draw_string(font, pos + Vector2(1.0, 1.0), label, HORIZONTAL_ALIGNMENT_CENTER, -1, font_size, Color(0, 0, 0, 0.6))
+	c.draw_string(font, pos, label, HORIZONTAL_ALIGNMENT_CENTER, -1, font_size, MapData.COL["text"])
+	if not owned:
+		var tag := "Disponibile"
+		var tsize: Vector2 = font.get_string_size(tag, HORIZONTAL_ALIGNMENT_CENTER, -1, 10)
+		var tpos := Vector2(lot.get_center().x, label_baseline + 15.0)
+		c.draw_string(font, tpos + Vector2(1.0, 1.0), tag, HORIZONTAL_ALIGNMENT_CENTER, -1, 10, Color(0, 0, 0, 0.6))
+		c.draw_string(font, tpos, tag, HORIZONTAL_ALIGNMENT_CENTER, -1, 10, MapData.COL["highlight"])
+
+
+# Nome del lotto sede dal catalogo MapData (nessuna dipendenza dall'economia).
+func _hq_site_name(sid: String) -> String:
+	for site in MapData.HQ_SITES_V2:
+		if String(site["id"]) == sid:
+			return String(site["name"])
+	return sid
+
+
+# Bordo tratteggiato 8-bit: segmenti da dash_px con gap di gap_px, spesso
+# thick_px (stile insegna/pad: niente tratti morbidi, solo pixel).
+func _draw_dashed_border(c: CanvasItem, r: Rect2, col: Color, dash_px: float, gap_px: float, thick_px: float) -> void:
+	var x := r.position.x
+	while x < r.end.x:
+		var seg := minf(dash_px, r.end.x - x)
+		c.draw_line(Vector2(x, r.position.y), Vector2(x + seg, r.position.y), col, thick_px)
+		c.draw_line(Vector2(x, r.end.y), Vector2(x + seg, r.end.y), col, thick_px)
+		x += dash_px + gap_px
+	var y := r.position.y
+	while y < r.end.y:
+		var seg := minf(dash_px, r.end.y - y)
+		c.draw_line(Vector2(r.position.x, y), Vector2(r.position.x, y + seg), col, thick_px)
+		c.draw_line(Vector2(r.end.x, y), Vector2(r.end.x, y + seg), col, thick_px)
+		y += dash_px + gap_px
+
+
+# Furgone 8-bit dentro un cartello 24×24 (punto = centro del cartello): corpo
+# bianco 12×8, cabina colorata, finestrino blu, ruote scure.
+func _draw_van(c: CanvasItem, p: Vector2, accent: Color) -> void:
+	c.draw_rect(Rect2(p + Vector2(-8.0, -4.0), Vector2(12.0, 8.0)), Color8(240, 240, 235))
+	c.draw_rect(Rect2(p + Vector2(4.0, -3.0), Vector2(4.0, 7.0)), accent)
+	c.draw_rect(Rect2(p + Vector2(4.0, -2.0), Vector2(3.0, 3.0)), Color8(120, 170, 220))
+	c.draw_rect(Rect2(p + Vector2(-6.0, 4.0), Vector2(3.0, 2.0)), Color8(40, 42, 48))
+	c.draw_rect(Rect2(p + Vector2(3.0, 4.0), Vector2(3.0, 2.0)), Color8(40, 42, 48))

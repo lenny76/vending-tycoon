@@ -382,6 +382,7 @@ func _build_world() -> void:
 	city_map = preload("res://src/map/CityMap.gd").new()
 	city_map.machine_clicked.connect(_on_machine_clicked)
 	city_map.district_clicked.connect(_on_district_clicked)
+	city_map.hq_site_clicked.connect(_on_hq_site_clicked)
 	add_child(city_map)
 	city_activity_layer = CityActivity.new()
 	city_activity_layer.z_index = 1
@@ -1522,10 +1523,74 @@ func _new_modal_contents() -> VBoxContainer:
 	return contents
 
 
+func _on_hq_site_clicked(site_id: String) -> void:
+	_show_hq_site(site_id)
+
+
+func _show_hq_site(site_id: String, confirm_sale := false) -> void:
+	var offer: Dictionary = game.hq_offer(site_id)
+	if offer.is_empty():
+		return
+	var contents := _new_modal_contents()
+	contents.add_child(_label(String(offer["name"]), 22))
+	var status := "La tua sede" if bool(offer["owned"]) else "Lotto edificabile · acquisto e costruzione"
+	contents.add_child(_label(status, 16))
+	var details := _label("Acquisto: €%.2f\nMantenimento: €%.2f al giorno\nPosti predisposti per i furgoni: %d" \
+			% [offer["price"], offer["upkeep"], offer["vehicles"]], 16)
+	details.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	contents.add_child(details)
+
+	var note := "La sede è facoltativa: continui a rifornire a mano. I furgoni non sono ancora disponibili nella carriera."
+	if confirm_sale:
+		note = "Vendendo la sede recuperi €%.2f e non paghi più il mantenimento. I distributori e i contratti restano tuoi." % offer["resale"]
+	elif not bool(offer["owned"]) and not String(game.hq_site_id).is_empty():
+		note = "Possiedi già una sede. Per cambiare lotto devi prima vendere quella attuale."
+	elif not bool(offer["owned"]) and game.cash < float(offer["price"]):
+		note = "Ti mancano €%.2f per acquistare questo lotto." % (float(offer["price"]) - game.cash)
+	var info := _label(note, 14)
+	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	info.modulate = COL_DIM
+	contents.add_child(info)
+
+	var action := Button.new()
+	if bool(offer["owned"]):
+		action.text = "Conferma vendita" if confirm_sale else "Vendi sede…"
+		action.disabled = _career_ended()
+		action.pressed.connect(func() -> void:
+			if not confirm_sale:
+				_show_hq_site(site_id, true)
+			elif game.sell_hq(site_id):
+				_show_hq_site(site_id)
+		)
+	else:
+		action.text = "Acquista sede · €%.2f" % offer["price"]
+		action.disabled = not bool(offer["can_buy"])
+		action.pressed.connect(func() -> void:
+			if game.buy_hq(site_id):
+				_show_hq_site(site_id)
+		)
+	contents.add_child(action)
+	_style_top_cta(action)
+	var close := Button.new()
+	close.text = "Annulla" if confirm_sale else "Chiudi"
+	close.pressed.connect(func() -> void:
+		if confirm_sale:
+			_show_hq_site(site_id)
+		else:
+			_hide_modal()
+	)
+	_style_secondary(close)
+	contents.add_child(close)
+	modal_loc_id = ""
+	modal_panel.show()
+	modal_backdrop.show()
+	_refresh_touch_heights()
+
+
 func _show_network() -> void:
 	var contents := _new_modal_contents()
 	contents.add_child(_label("La tua rete · ultimi 7 giorni", 20))
-	var description := _label("Margine di cassa: incassi meno rifornimenti, canoni e riparazioni. Acquisti, accordi e rinnovi sono esclusi.", 13)
+	var description := _label("Margine: incassi meno scorte, canoni, riparazioni e sede. Acquisti, vendite di immobili, accordi e rinnovi sono esclusi.", 13)
 	description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	contents.add_child(description)
 	var stall: Dictionary = game.stall_indicator()
@@ -1544,6 +1609,14 @@ func _show_network() -> void:
 	rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	rows.add_theme_constant_override("separation", 8)
 	scroll.add_child(rows)
+	var hq: Dictionary = game.hq_offer(String(game.hq_site_id))
+	var upkeep := float(game.hq_cost_7d())
+	if not hq.is_empty() or upkeep > 0.0:
+		var title := String(hq.get("name", "Sede venduta"))
+		var upkeep_label := _label("%s · Mantenimento negli ultimi 7 giorni: €%.2f" % [title, upkeep], 15)
+		upkeep_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		upkeep_label.modulate = COL_DIM
+		rows.add_child(upkeep_label)
 	var has_locations := false
 	for loc in game.locations:
 		if not loc["unlocked"]:

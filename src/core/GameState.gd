@@ -54,6 +54,7 @@ const CareerRules := preload("res://src/core/CareerRules.gd")
 const CityRhythm := preload("res://src/core/CityRhythm.gd")
 # Finestra mobile di location_finances: ultimi N giorni, giorno corrente incluso.
 const FINANCE_WINDOW_DAYS := 7
+const HQ_FINANCE_ID := "@sede"
 
 var cash := 600.0
 var day := 1
@@ -67,6 +68,7 @@ var goal_days := 0
 # => 0. Non influisce sulla simulazione economica (vedi header).
 var seed := 0
 var world_version := GameData.LEGACY_WORLD
+var hq_site_id := ""
 
 var locations: Array = []
 var log_lines: Array[String] = []
@@ -126,6 +128,7 @@ func start_new_game(seed: int = 0) -> Error:
 	var previous_finanze: Dictionary = finanze_storico.duplicate(true)
 	var previous_seed := self.seed
 	var previous_world := world_version
+	var previous_hq := hq_site_id
 	_reset_state()
 	self.seed = _resolve_seed(seed)
 	var err := SaveSystem.write_snapshot(_build_snapshot())
@@ -140,6 +143,7 @@ func start_new_game(seed: int = 0) -> Error:
 		finanze_storico = previous_finanze
 		self.seed = previous_seed
 		world_version = previous_world
+		hq_site_id = previous_hq
 		save_failed.emit(err)
 		return err
 	_session_active = true
@@ -185,6 +189,7 @@ func load_saved_game() -> Error:
 	else:
 		seed = clampi(int(raw_seed), 0, 2147483647)
 	world_version = int(snapshot.get("world_version", GameData.LEGACY_WORLD))
+	hq_site_id = String(snapshot.get("hq_site_id", ""))
 	_apply_snapshot(snapshot)
 	_session_active = true
 	_autosave_suspended = true
@@ -217,6 +222,7 @@ func _reset_state() -> void:
 	goal_days = 0
 	seed = 0  # start_new_game lo riassegna subito dopo (o ne genera uno casuale)
 	world_version = GameData.CURRENT_WORLD
+	hq_site_id = ""
 	log_lines.clear()
 	finanze_storico.clear()
 	_init_locations()
@@ -259,6 +265,7 @@ func _build_snapshot() -> Dictionary:
 		"goal_days": goal_days,
 		"seed": seed,
 		"world_version": world_version,
+		"hq_site_id": hq_site_id,
 		"locations": locs,
 		"finanze": _serialize_finanze(),
 		"log_lines": log_lines.duplicate(),
@@ -572,6 +579,47 @@ func _prune_finanze() -> void:
 
 # --- Azioni del giocatore ---------------------------------------------------
 
+func hq_offer(site_id: String) -> Dictionary:
+	if world_version != GameData.CURRENT_WORLD:
+		return {}
+	var site: Dictionary = GameData.HQ_SITES.get(site_id, {})
+	if site.is_empty():
+		return {}
+	var offer := site.duplicate()
+	offer["owned"] = hq_site_id == site_id
+	offer["can_buy"] = hq_site_id.is_empty() and cash >= float(site["price"]) and career_result in ["active", "sandbox"]
+	offer["resale"] = _round2(float(site["price"]) * GameData.HQ_RESALE_FRACTION)
+	return offer
+
+
+func buy_hq(site_id: String) -> bool:
+	var offer := hq_offer(site_id)
+	if offer.is_empty() or not bool(offer["can_buy"]):
+		return false
+	hq_site_id = site_id
+	cash -= float(offer["price"])
+	_log("Sede acquistata: %s (-€%.2f)." % [offer["name"], offer["price"]])
+	changed.emit()
+	return true
+
+
+func sell_hq(site_id: String) -> bool:
+	if hq_site_id != site_id or career_result not in ["active", "sandbox"]:
+		return false
+	var offer := hq_offer(site_id)
+	if offer.is_empty():
+		return false
+	hq_site_id = ""
+	cash += float(offer["resale"])
+	_log("Sede venduta: %s (+€%.2f)." % [offer["name"], offer["resale"]])
+	changed.emit()
+	return true
+
+
+func hq_cost_7d() -> float:
+	return float(location_finances(HQ_FINANCE_ID)["maintenance"])
+
+
 func buy_machine(location_id: String) -> void:
 	var loc := _location(location_id)
 	if loc.is_empty() or not loc["unlocked"] or loc["machine"] != null:
@@ -722,9 +770,16 @@ func advance_day() -> void:
 					% [loc["name"], scade_al + GameData.GRACE_DAYS])
 	cash += revenue
 	cash -= canone_total
+	var sede := hq_offer(hq_site_id)
+	var hq_cost := float(sede.get("upkeep", 0.0))
+	if hq_cost > 0.0:
+		cash -= hq_cost
+		var hq_record := _finance_record(HQ_FINANCE_ID)
+		hq_record["maintenance"] = hq_cost
 	_prune_finanze()
-	_log("— Giorno %d: incassi €%.2f · canoni €%.2f · variazione %+.2f € · saldo €%.2f —" \
-			% [day, revenue, canone_total, revenue - canone_total, cash])
+	var hq_line := " · sede €%.2f" % hq_cost if hq_cost > 0.0 else ""
+	_log("— Giorno %d: incassi €%.2f · canoni €%.2f%s · variazione %+.2f € · saldo €%.2f —" \
+			% [day, revenue, canone_total, hq_line, revenue - canone_total - hq_cost, cash])
 	if _session_active and career_result == "active":
 		_update_career()
 	changed.emit()

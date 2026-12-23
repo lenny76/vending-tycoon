@@ -27,12 +27,19 @@ extends SceneTree
 #  8. Geometria fissa 128×80 (world 2048×1280 px), indipendente dal seme:
 #     12 quartieri con id/nomi/Colori di DISTRICTS_V2 (i 6 legacy + i 6 di
 #     GameData.EXPANDED_LOCATIONS), fiume, esattamente 2 ponti che lo
-#     attraversano, strade locali mai sul fiume, 12 blocchi urbani interni.
+#     attraversano, strade locali mai sul fiume, 21 blocchi urbani interni.
+#  8b. Quartieri compatti: ogni quartiere è una striscia di 8 tile che tocca un
+#     viale assiale (distanza ≤ 0.001) — lotti servibili, non lastre di pieno
+#     blocco; la città resta leggibile da lontano.
+#  8c. Tre lotti sede cliccabili (hq_sites): id/nomi fissi (combaciano con
+#     GameData.HQ_SITES), rect esatti di HQ_SITES_V2, senza sovrapposizioni
+#     (quartieri, strade, fiume, blocchi, fra loro), adiacenti a una strada.
 #  9. Determinismo v2: stesso layout per semi diversi (geometria fissa).
 # 10. Validità v2 su 50 semi: layout_errors vuoto + controlli diretti
-#     (overlap, adiacenza, pad 3×2 rivolto a un viale, id completi).
+#     (overlap, adiacenza, pad 3×2 rivolto a un viale, id completi, HQ).
 # 11. Validatore v2 negativo: layout manomatti segnalati in italiano.
-# 12. I layout v1 non contengono MAI gli id della città espansa.
+# 12. I layout v1 non contengono MAI gli id della città espansa né la chiave
+#     'hq_sites' (i lotti sede esistono solo dalla versione del mondo 2).
 # ---------------------------------------------------------------------------
 
 var _failures := 0
@@ -224,7 +231,7 @@ func _test_v2_api() -> void:
 
 
 func _test_v2_geometria() -> void:
-	print("-- v2: geometria fissa 128×80, fiume, ponti, 12 quartieri --")
+	print("-- v2: geometria fissa 128×80, fiume, ponti, 12 quartieri compatti --")
 	var layout := MapData.expanded_layout()
 	# Dimensioni griglia/mondo.
 	_check(int(layout["grid_w"]) == 128 and int(layout["grid_h"]) == 80, "griglia 128×80 tile")
@@ -261,6 +268,21 @@ func _test_v2_geometria() -> void:
 	for d in MapData.DISTRICTS:
 		var ref := MapData.district_by_id(String(d["id"]))
 		_check(ref == d, "district_by_id('%s') restituisce la voce legacy" % String(d["id"]))
+	# Quartieri compatti: ogni quartiere è una striscia di 8 tile che tocca un
+	# viale assiale (distanza <= 0.001): niente più lastre di pieno blocco.
+	var roads: Array = layout["roads"]
+	var strip_ok := true
+	var touch_artery := true
+	for d in districts:
+		var lot: Rect2 = d["rect"]
+		if int(lot.size.y) != 8:
+			strip_ok = false
+		var near0 := _rect_dist(lot, roads[0])
+		var near1 := _rect_dist(lot, roads[1])
+		if minf(near0, near1) > 0.001:
+			touch_artery = false
+	_check(strip_ok, "12 quartieri: strisce compatte di 8 tile (non lastre)")
+	_check(touch_artery, "ogni quartiere tocca un viale assiale (distanza <= 0.001)")
 	# Fiume: a tutta larghezza, 8 tile.
 	var river: Rect2 = layout["river"]
 	_check(river == MapData.RIVER_V2 and int(river.size.x) == 128 and int(river.size.y) == 8,
@@ -274,7 +296,6 @@ func _test_v2_geometria() -> void:
 				"ponte largo 2 tile e pieno altezza: %s" % str(bridge))
 		_check(_strict_overlap(bridge, river), "ponte %s attraversa il fiume" % str(bridge))
 	# Strade locali (indici 2..7) mai sul fiume.
-	var roads: Array = layout["roads"]
 	_check(roads.size() == 10, "10 strade (2 viali + 6 locali + 2 ponti)")
 	var locals_on_river := 0
 	for i in range(2, 8):
@@ -284,9 +305,10 @@ func _test_v2_geometria() -> void:
 	# Viali: roads[0]/roads[1] orizzontali a tutta larghezza.
 	_check(int(roads[0].size.x) == 128 and int(roads[0].size.y) == 2, "roads[0]: viale nord a tutta larghezza")
 	_check(int(roads[1].size.x) == 128 and int(roads[1].size.y) == 2, "roads[1]: viale sud a tutta larghezza")
-	# Blocchi urbani interni: 12, senza overlap con quartieri/strade/fiume.
+	# Blocchi urbani interni: 21 (fasce di bordo + tessuto centrale), senza
+	# overlap con quartieri/strade/fiume/lotti sede.
 	var blocks: Array = layout["blocks"]
-	_check(blocks.size() == 12, "12 blocchi urbani (trovati %d)" % blocks.size())
+	_check(blocks.size() == 21, "21 blocchi urbani (trovati %d)" % blocks.size())
 	var blk_ok := true
 	for blk in blocks:
 		var br: Rect2 = blk
@@ -299,6 +321,49 @@ func _test_v2_geometria() -> void:
 		if _strict_overlap(br, river):
 			blk_ok = false
 	_check(blk_ok, "blocchi urbani senza sovrapposizioni")
+	# Lotti sede: tre lotti edificabili, id/nomi fissi e combacianti con
+	# GameData.HQ_SITES (la bilancia economica), rect esatti di HQ_SITES_V2.
+	var hq_sites: Array = layout.get("hq_sites", [])
+	_check(hq_sites.size() == 3, "3 lotti sede (trovati %d)" % hq_sites.size())
+	_check(hq_sites.size() == GameData.HQ_SITES.size(),
+			"lotti sede allineati a GameData.HQ_SITES (%d vs %d)" % [hq_sites.size(), GameData.HQ_SITES.size()])
+	var hq_ids := {}
+	var hq_names_ok := true
+	var hq_rects_ok := true
+	var hq_geom_ok := true
+	var hq_adjacent_ok := true
+	for site in hq_sites:
+		var sid := String(site["id"])
+		if hq_ids.has(sid):
+			hq_geom_ok = false
+		hq_ids[sid] = true
+		if not GameData.HQ_SITES.has(sid) or String(GameData.HQ_SITES[sid]["name"]) != String(site["name"]):
+			hq_names_ok = false
+		var ref := MapData._hq_site_ref(sid)
+		if ref.is_empty() or site["rect"] != ref["rect"]:
+			hq_rects_ok = false
+		var lot: Rect2 = site["rect"]
+		for d in districts:
+			if _strict_overlap(lot, d["rect"]):
+				hq_geom_ok = false
+		for r in roads:
+			if _strict_overlap(lot, r):
+				hq_geom_ok = false
+		if _strict_overlap(lot, river):
+			hq_geom_ok = false
+		for blk in blocks:
+			if _strict_overlap(lot, blk):
+				hq_geom_ok = false
+		var nearest := INF
+		for r in roads:
+			nearest = minf(nearest, _rect_dist(lot, r))
+		if nearest > 2.0:
+			hq_adjacent_ok = false
+	_check(hq_ids.size() == 3, "3 id lotto sede unici (trovati %d)" % hq_ids.size())
+	_check(hq_names_ok, "nomi dei lotti == GameData.HQ_SITES")
+	_check(hq_rects_ok, "rect dei lotti == HQ_SITES_V2")
+	_check(hq_geom_ok, "lotti sede senza sovrapposizioni (quartieri/strade/fiume/blocchi)")
+	_check(hq_adjacent_ok, "ogni lotto sede adiacente a una strada")
 	# Validatore: il layout espanso è valido.
 	_check(MapData.layout_errors(layout).is_empty(),
 			"expanded_layout(): layout_errors vuoto (trovati: %s)" % "; ".join(MapData.layout_errors(layout)))
@@ -372,7 +437,7 @@ func _test_v2_validatore_negativo() -> void:
 	_check(_has_error(l8, "pieno altezza"), "v2: ponte alto 36 tile: errore 'pieno altezza'")
 	# Blocco urbano sovrapposto a un quartiere.
 	var l9 := MapData.expanded_layout()
-	l9["blocks"][0] = Rect2(10, 15, 10, 10)  # interseca 'station' (16,20,14,16)
+	l9["blocks"][0] = Rect2(10, 15, 10, 10)  # interseca 'station' (16,20,14,8) e 'park' (0,20,14,8)
 	_check(_has_error(l9, "blocco urbano"), "v2: blocco su quartiere: errore di sovrapposizione")
 	# Griglia sbagliata.
 	var l10 := MapData.expanded_layout()
@@ -382,18 +447,58 @@ func _test_v2_validatore_negativo() -> void:
 	var l11 := MapData.expanded_layout()
 	l11["districts"][1]["rect"] = l11["districts"][0]["rect"]
 	_check(_has_error(l11, "sovrapposti"), "v2: due quartieri sullo stesso lotto: errore di sovrapposizione")
+	# Chiave hq_sites mancante.
+	var l12 := MapData.expanded_layout()
+	l12.erase("hq_sites")
+	_check(_has_error(l12, "manca la chiave 'hq_sites'"), "v2: senza hq_sites: errore 'manca la chiave hq_sites'")
+	# Numero sbagliato di lotti sede.
+	var l13 := MapData.expanded_layout()
+	l13["hq_sites"] = [l13["hq_sites"][0], l13["hq_sites"][1]]
+	_check(_has_error(l13, "attesi 3, trovati 2"), "v2: 2 lotti sede: errore sul numero")
+	# Id sconosciuto.
+	var l14 := MapData.expanded_layout()
+	l14["hq_sites"][0]["id"] = "hq_zoo"
+	_check(_has_error(l14, "id sconosciuto"), "v2: id lotto sede sconosciuto: errore 'id sconosciuto'")
+	# Id duplicato.
+	var l15 := MapData.expanded_layout()
+	l15["hq_sites"][1]["id"] = String(l15["hq_sites"][0]["id"])
+	_check(_has_error(l15, "id duplicato"), "v2: id lotto sede duplicato: errore 'id duplicato'")
+	# Nome non fisso.
+	var l16 := MapData.expanded_layout()
+	l16["hq_sites"][0]["name"] = "Zoo"
+	_check(_has_error(l16, "nome non fisso"), "v2: nome del lotto sede modificato: errore 'nome non fisso'")
+	# Sovrapposizione con un quartiere (si sposta sopra la striscia nord).
+	var l17 := MapData.expanded_layout()
+	l17["hq_sites"][0]["rect"] = l17["districts"][2]["rect"]
+	_check(_has_error(l17, "sovrapposto al quartiere"), "v2: lotto sede su quartiere: errore di sovrapposizione")
+	# Sovrapposizione con una strada.
+	var l18 := MapData.expanded_layout()
+	l18["hq_sites"][0]["rect"] = Rect2(58, 28, 26, 8)  # tocca la strada locale x=58..60
+	_check(_has_error(l18, "sovrapposto alla strada"), "v2: lotto sede su strada: errore di sovrapposizione")
+	# Lotto non adiacente a nessuna strada (in mezzo alle fasce centrali).
+	var l19 := MapData.expanded_layout()
+	l19["hq_sites"][0]["rect"] = Rect2(40, 28, 12, 8)
+	_check(_has_error(l19, "non adiacente a una strada"), "v2: lotto sede isolato: errore 'non adiacente'")
+	# Due lotti sede sovrapposti fra loro.
+	var l20 := MapData.expanded_layout()
+	l20["hq_sites"][1]["rect"] = l20["hq_sites"][0]["rect"]
+	_check(_has_error(l20, "sovrapposti"), "v2: due lotti sede sovrapposti: errore di sovrapposizione")
 
 
 func _test_v1_nuovi_id_assenti() -> void:
-	print("-- v1: gli id della città espansa non compaiono nei layout legacy --")
+	print("-- v1: id espansi e lotti sede assenti nei layout legacy --")
 	var new_ids := ["supermarket", "stadium", "university", "factory", "mall", "bus_terminal"]
 	var leaked := 0
+	var hq_leaked := 0
 	for s in _semi_di_test():
 		var layout := MapData.layout_for_seed(s)
 		for d in layout["districts"]:
 			if new_ids.has(String(d["id"])):
 				leaked += 1
+		if layout.has("hq_sites"):
+			hq_leaked += 1
 	_check(leaked == 0, "50 semi v1: nessuno dei 6 nuovi id nei layout legacy (%d troppi)" % leaked)
+	_check(hq_leaked == 0, "50 semi v1: nessuna chiave 'hq_sites' nei layout legacy (%d troppi)" % hq_leaked)
 	# E il validatore v1 non li accetta.
 	var bad := MapData.legacy_layout()
 	bad["districts"].append(_mk_district("stadium", Rect2(1, 1, 8, 8)))
@@ -422,6 +527,8 @@ func _semi_di_test() -> Array:
 
 # Firma canonica di un layout (stringa): confronta layout per uguaglianza e
 # varietà. JSON.stringify non gestisce i Rect2, quindi la costruzione è a mano.
+# Include anche blocchi e lotti sede (v2): due layout v2 con geometria diversa
+# non devono risultare "uguali" per la firma.
 func _signature(layout: Dictionary) -> String:
 	var parts: PackedStringArray = []
 	for r in layout["roads"]:
@@ -431,6 +538,13 @@ func _signature(layout: Dictionary) -> String:
 		parts.append("D%s:%.0f,%.0f,%.0f,%.0f#%s" % [String(d["id"]),
 				rect.position.x, rect.position.y, rect.size.x, rect.size.y,
 				String(d["color"].to_html())])
+	for blk in layout.get("blocks", []):
+		var br: Rect2 = blk
+		parts.append("B%.0f,%.0f,%.0f,%.0f" % [br.position.x, br.position.y, br.size.x, br.size.y])
+	for s in layout.get("hq_sites", []):
+		var sr: Rect2 = s["rect"]
+		parts.append("H%s:%.0f,%.0f,%.0f,%.0f" % [String(s["id"]),
+				sr.position.x, sr.position.y, sr.size.x, sr.size.y])
 	return "|".join(parts)
 
 
@@ -604,4 +718,43 @@ func _direct_invariant_violations_v2(layout: Dictionary) -> Array:
 			out.append("ponte non pieno altezza: %s" % str(bridge))
 		if not _strict_overlap(bridge, river):
 			out.append("ponte che non attraversa il fiume: %s" % str(bridge))
+	# Lotti sede: esattamente 3, id unici del catalogo, rect pari a
+	# HQ_SITES_V2, dentro la griglia, senza overlap (quartieri/strade/fiume/
+	# blocchi, fra loro) e adiacenti a una strada.
+	var hq_sites: Array = layout.get("hq_sites", [])
+	if hq_sites.size() != 3:
+		out.append("attesi 3 lotti sede, trovati %d" % hq_sites.size())
+	var hq_ids := {}
+	for i in range(hq_sites.size()):
+		var sid := String(hq_sites[i].get("id", ""))
+		if MapData._hq_site_ref(sid).is_empty():
+			out.append("hq_sites: id inatteso '%s'" % sid)
+		if hq_ids.has(sid):
+			out.append("hq_sites: id duplicato '%s'" % sid)
+		hq_ids[sid] = true
+		var lot: Rect2 = hq_sites[i]["rect"]
+		if lot.position.x < 0 or lot.position.y < 0 \
+				or lot.end.x > MapData.GRID_W2 or lot.end.y > MapData.GRID_H2:
+			out.append("hq_sites '%s' fuori dalla griglia" % sid)
+		for d in districts:
+			if _strict_overlap(lot, d["rect"]):
+				out.append("hq_sites '%s' sovrapposto al quartiere '%s'" % [sid, String(d["id"])])
+		for r in roads:
+			if _strict_overlap(lot, r):
+				out.append("hq_sites '%s' sovrapposto alla strada" % sid)
+		if _strict_overlap(lot, river):
+			out.append("hq_sites '%s' sovrapposto al fiume" % sid)
+		for blk in blocks:
+			if _strict_overlap(lot, blk):
+				out.append("hq_sites '%s' sovrapposto a un blocco urbano" % sid)
+		var nearest := INF
+		for r in roads:
+			nearest = minf(nearest, _rect_dist(lot, r))
+		if nearest > 2.0:
+			out.append("hq_sites '%s' non adiacente a una strada (%.1f)" % [sid, nearest])
+	for i in range(hq_sites.size()):
+		for j in range(i + 1, hq_sites.size()):
+			if _strict_overlap(hq_sites[i]["rect"], hq_sites[j]["rect"]):
+				out.append("hq_sites '%s' e '%s' sovrapposti" \
+						% [String(hq_sites[i]["id"]), String(hq_sites[j]["id"])])
 	return out

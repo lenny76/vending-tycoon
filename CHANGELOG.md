@@ -2,6 +2,11 @@
 
 Le novità e le correzioni rilevanti per chi gioca vengono raccolte sotto **In sviluppo** fino al prossimo rilascio. Al rilascio, le voci passano in una sezione con numero di versione e data.
 
+## 0.8.1 - 2026-12-23
+
+- **Isolati e lotti più piccoli:** le strutture occupano lotti compatti, separati da edifici decorativi e aree non edificate.
+- **Prima sede acquistabile:** tre lotti con prezzi, mantenimento e spazi diversi. La sede è facoltativa e non abilita ancora i rifornimenti automatici; il costo fisso è visibile nella vista Rete.
+
 ## 0.8.0 - 2026-12-23
 
 - **Città 128×80:** 12 strutture servibili, quartieri riconoscibili, un fiume e due ponti. Edifici e strade sono separati dai livelli animati.

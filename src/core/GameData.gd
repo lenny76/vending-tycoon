@@ -45,6 +45,14 @@ const EXPANDED_LOCATIONS := [
 const LEGACY_WORLD := 1
 const CURRENT_WORLD := 2
 const WEEKDAYS := ["Lun", "Mar", "Mer", "Gio", "Ven", "Sab", "Dom"]
+const HQ_RESALE_FRACTION := 0.70
+
+# I lotti fisici stanno in MapData; qui si bilanciano acquisto e costi fissi.
+const HQ_SITES := {
+	"hq_centro": {"name": "Garage centrale", "price": 330.0, "upkeep": 11.0, "vehicles": 1},
+	"hq_quartiere": {"name": "Deposito di quartiere", "price": 400.0, "upkeep": 8.0, "vehicles": 2},
+	"hq_periferia": {"name": "Capannone periferico", "price": 480.0, "upkeep": 6.0, "vehicles": 3},
+}
 
 static func weekday(on_day: int) -> String:
 	return WEEKDAYS[posmod(on_day - 1, WEEKDAYS.size())]
