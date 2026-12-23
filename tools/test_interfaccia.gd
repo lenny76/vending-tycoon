@@ -26,6 +26,11 @@ extends SceneTree
 #     resta min(assi)×0.92; clamp modal/pannello/menu), clamp applicato con
 #     size fittizie e adattamento live al resize del viewport (best effort:
 #     il DisplayServer headless applica il cambio di size del Window).
+#  7. Navigazione mappa (v0.8.1): API camera pubblica (zoom_step,
+#     reset_camera_view, center_camera_on clampato, camera_world_view pura e
+#     non clipata) e gesti touch nativi: pan a un dito, pinch ancorato al
+#     punto medio, tap → click, nessun ghost click dopo drag/pinch, eventi
+#     mouse emulati dal motore ignorati (il desktop resta invariato).
 #
 # Usa un percorso di salvataggio ISOLATO (univoco per run) e lo ripulisce a
 # fine test: non tocca i dati del giocatore.
@@ -468,12 +473,12 @@ func _run() -> void:
 	# card del menu si clampino davvero (non solo gli helper puri).
 	app._layout_responsive(Vector2(400, 800))
 	if not is_equal_approx(app.modal_panel.offset_right - app.modal_panel.offset_left, 384.0) \
-			or not is_equal_approx(app.modal_panel.offset_bottom - app.modal_panel.offset_top, 490.0):
-		_finish("Con viewport 400×800 il modal deve essere 384×490 (vp−16 in larghezza).")
+			or not is_equal_approx(app.modal_panel.offset_bottom - app.modal_panel.offset_top, 720.0):
+		_finish("Con viewport 400×800 il modal mobile deve essere 384×720 (90% in altezza).")
 		return
 	if not is_equal_approx(app.panel.offset_right - app.panel.offset_left, 384.0) \
-			or not is_equal_approx(app.panel.offset_bottom - app.panel.offset_top, 600.0):
-		_finish("Con viewport 400×800 il pannello distributore deve essere 384×600.")
+			or not is_equal_approx(app.panel.offset_bottom - app.panel.offset_top, 720.0):
+		_finish("Con viewport 400×800 il pannello distributore mobile deve essere 384×720.")
 		return
 	if not is_equal_approx(app.menu_contents.custom_minimum_size.x, 280.0):
 		_finish("Con viewport 400×800 la card del menu resta 280 (400−32 > 280).")
@@ -519,6 +524,263 @@ func _run() -> void:
 		print("Nota: il resize headless non ha avuto effetto — verifica coperta dagli helper puri.")
 	root.size = Vector2i(1100, 720)
 	await process_frame
+
+	# --- Navigazione mappa: API camera pubblica + gesti touch nativi ----------
+	# (v0.8.1) I consumer della vista usano le quattro API pubbliche: Main le
+	# collega ai pulsanti «−» / «+» / reset, la Minimap legge camera_world_view
+	# ogni frame (deve essere pura) e ci porta center_camera_on (clampato).
+	# Il touch nativo fa pan a un dito e pinch ancorato al punto medio
+	# (puntamento), tap → click, nessun ghost click dopo drag/pinch. Gli eventi
+	# mouse EMULATI dal motore (device = DEVICE_ID_EMULATION) sono scartati:
+	# su mobile coprirebbero i gesti; il desktop (device MOUSE) resta invariato.
+	# La GUI che consuma i tocchi va disattivata control per control: il
+	# consumo GUI segue il `visible` PROPRIO di ogni Control, non quello degli
+	# antenati (un menu_root full-screen visibile mangerebbe i tocchi anche
+	# con app.hide()). A fine partita il menu è visibile: lo nascondo io, il
+	# resto (HUD, pannelli, modal) è già nascosto dal percorso del test.
+	app.hide()
+	app.menu_root.hide()
+	var click_log := {"n": 0}
+	var _on_map_click := func(_id):
+		click_log["n"] += 1
+	map.machine_clicked.connect(_on_map_click)
+	map.district_clicked.connect(_on_map_click)
+	map.hq_site_clicked.connect(_on_map_click)
+	var vp_size: Vector2 = vp.get_visible_rect().size
+	var world_w: float = map._layout_world_w()
+	var world_h: float = map._layout_world_h()
+	var zmin := CityMapScript.effective_zoom_min(vp_size)
+	var zmax := CityMapScript.ZOOM_MAX
+
+	# reset_camera_view: fit iniziale e centro del mondo attivo.
+	map.reset_camera_view()
+	if not is_equal_approx(map.camera.zoom.x, CityMapScript.fit_zoom(vp_size)):
+		_finish("reset_camera_view deve riportare lo zoom al fit (atteso %.4f, trovato %.4f)." % [CityMapScript.fit_zoom(vp_size), map.camera.zoom.x])
+		return
+	if map.camera.position.distance_to(Vector2(world_w / 2.0, world_h / 2.0)) > 0.5:
+		_finish("reset_camera_view deve ricentrare la camera sul centro del mondo.")
+		return
+
+	# zoom_step: step ×1.12 con clamp [effective_zoom_min, ZOOM_MAX]; avanti e
+	# indietro si annullano a vicenda e tornano al fit (zmin == z_fit).
+	var z_fit: float = map.camera.zoom.x
+	map.zoom_step(1)
+	var z1: float = map.camera.zoom.x
+	if not is_equal_approx(z1, clampf(z_fit * 1.12, zmin, zmax)):
+		_finish("zoom_step(+1) deve moltiplicare lo zoom per 1.12 (atteso %.4f, trovato %.4f)." % [clampf(z_fit * 1.12, zmin, zmax), z1])
+		return
+	map.zoom_step(1)
+	if not is_equal_approx(map.camera.zoom.x, clampf(z1 * 1.12, zmin, zmax)):
+		_finish("Il secondo zoom_step(+1) deve applicare un altro step ×1.12.")
+		return
+	map.zoom_step(-1)
+	map.zoom_step(-1)
+	if not is_equal_approx(map.camera.zoom.x, z_fit):
+		_finish("Due zoom_step(-1) devono riportare la camera al fit (zmin == z_fit).")
+		return
+
+	# camera_world_view: lettura PURA (la minimap la chiama ogni frame) e NON
+	# clipata ai bordi mappa: la minimap è quella che ritaglia.
+	map.reset_camera_view()
+	var view_a: Rect2 = map.camera_world_view()
+	var cam_ref: Vector2 = map.camera.position
+	var view_b: Rect2 = map.camera_world_view()
+	if view_a != view_b or map.camera.position != cam_ref:
+		_finish("camera_world_view deve essere una lettura pura, senza effetti collaterali.")
+		return
+	var view_exp_size: Vector2 = vp_size / map.camera.zoom.x
+	var view_exp_pos: Vector2 = map.camera.position - view_exp_size / 2.0
+	if view_a.position.distance_to(view_exp_pos) > 0.01 or view_a.size.distance_to(view_exp_size) > 0.01:
+		_finish("camera_world_view deve valere la vista centrata sulla camera (atteso pos %s size %s)." % [str(view_exp_pos), str(view_exp_size)])
+		return
+	if not CityMapScript.is_portrait(vp_size):
+		# A zoom di fit in landscape la vista eccede i bordi mappa: un rect
+		# clipato (intersezione con la mappa) sarebbe più piccolo.
+		if view_a.size.x <= world_w or view_a.size.y <= world_h:
+			_finish("camera_world_view non deve essere clipata ai bordi mappa.")
+			return
+
+	# center_camera_on: centra sul punto del mondo, clampato ai bordi mappa.
+	map.zoom_step(1)
+	map.zoom_step(1)
+	var z2: float = map.camera.zoom.x
+	var hx: float = vp_size.x / (2.0 * z2)
+	var hy: float = vp_size.y / (2.0 * z2)
+	var atteso_cx: float = world_w / 2.0 if hx * 2.0 >= world_w else clampf(0.0, hx, world_w - hx)
+	var atteso_cy: float = world_h / 2.0 if hy * 2.0 >= world_h else clampf(0.0, hy, world_h - hy)
+	map.center_camera_on(Vector2(0.0, 0.0))
+	if map.camera.position.distance_to(Vector2(atteso_cx, atteso_cy)) > 0.5:
+		_finish("center_camera_on deve clampare il punto ai bordi mappa (atteso %s, trovato %s)." % [str(Vector2(atteso_cx, atteso_cy)), str(map.camera.position)])
+		return
+	map.center_camera_on(Vector2(world_w / 2.0, world_h / 2.0))
+	if map.camera.position.distance_to(Vector2(world_w / 2.0, world_h / 2.0)) > 0.5:
+		_finish("center_camera_on deve centrare la vista sul punto del mondo.")
+		return
+
+	# Tap → click sulla mappa: la Stazione (sbloccata, con distributore dal
+	# percorso precedente del test) apre il pannello del distributore.
+	map.reset_camera_view()
+	map.zoom_step(1)
+	map.zoom_step(1)
+	var tap_point := _map_point_to_screen(map, _station_world_center(map), vp_size)
+	if not Rect2(Vector2.ZERO, vp_size).has_point(tap_point):
+		_finish("Fixture: la Stazione non è a schermo dopo il clamp di center_camera_on.")
+		return
+	if map._screen_to_world(tap_point).distance_to(_station_world_center(map)) > 0.5:
+		_finish("Le coordinate screen/world della Stazione non tornano (round-trip).")
+		return
+	_push_touch(true, tap_point, 0)
+	_push_touch(false, tap_point, 0)
+	if int(click_log["n"]) != 1:
+		_finish("Un tap sulla mappa deve produrre un click (segnali ricevuti: %d)." % int(click_log["n"]))
+		return
+	if not (app.panel.visible or app.modal_panel.visible):
+		_finish("Il tap sulla mappa non ha aperto la UI del quartiere.")
+		return
+	app._hide_panel()
+	app._hide_modal()
+
+	# Pan a un dito: la camera segue il dito (stessa soglia del mouse) e al
+	# rilascio del drag NON c'è ghost click.
+	map.reset_camera_view()
+	map.zoom_step(1)
+	map.zoom_step(1)
+	var zp: float = map.camera.zoom.x
+	var cam0: Vector2 = map.camera.position
+	var n0 := int(click_log["n"])
+	var p0 := vp_size / 2.0
+	var p1 := p0 + Vector2(-50.0, 0.0)
+	_push_touch(true, p0, 0)
+	_push_drag(p0 + Vector2(-20.0, 0.0), 0)
+	_push_drag(p1, 0)
+	_push_touch(false, p1, 0)
+	var hxp: float = vp_size.x / (2.0 * zp)
+	var hyp: float = vp_size.y / (2.0 * zp)
+	var atteso_pan := Vector2(
+		world_w / 2.0 if hxp * 2.0 >= world_w else clampf(cam0.x + 50.0 / zp, hxp, world_w - hxp),
+		world_h / 2.0 if hyp * 2.0 >= world_h else clampf(cam0.y, hyp, world_h - hyp))
+	if map.camera.position.distance_to(atteso_pan) > 0.5:
+		_finish("Il pan a un dito deve spostare la camera di −drag/zoom (atteso %s, trovato %s)." % [str(atteso_pan), str(map.camera.position)])
+		return
+	if int(click_log["n"]) != n0:
+		_finish("Un drag a un dito non deve produrre click (ghost click al rilascio).")
+		return
+
+	# Pinch a due dita: zoom per (distanza nuova / distanza vecchia) = ×1.5,
+	# nessun click. Il puntamento (ancoraggio) è verificato sotto su _zoom_at.
+	map.reset_camera_view()
+	map.zoom_step(1)
+	map.zoom_step(1)
+	var zg: float = map.camera.zoom.x
+	var ng := int(click_log["n"])
+	var mid := vp_size / 2.0
+	var fa := mid + Vector2(-100.0, 0.0)
+	var fb := mid + Vector2(100.0, 0.0)
+	_push_touch(true, fa, 0)
+	_push_touch(true, fb, 1)
+	_push_drag(fa + Vector2(-50.0, 0.0), 0)
+	_push_drag(fb + Vector2(50.0, 0.0), 1)
+	var atteso_zg := clampf(zg * 1.5, zmin, zmax)
+	if not is_equal_approx(map.camera.zoom.x, atteso_zg):
+		_finish("Il pinch deve zoomare di (distanza nuova/distanza vecchia) = ×1.5 (atteso %.4f, trovato %.4f)." % [atteso_zg, map.camera.zoom.x])
+		return
+	if int(click_log["n"]) != ng:
+		_finish("Un pinch non deve produrre click.")
+		return
+	# Da pinch a un dito: il dito residuo continua il pan, senza click.
+	var cam_g: Vector2 = map.camera.position
+	_push_touch(false, fb + Vector2(50.0, 0.0), 1)
+	_push_drag(fa + Vector2(-90.0, 0.0), 0)
+	_push_touch(false, fa + Vector2(-90.0, 0.0), 0)
+	if int(click_log["n"]) != ng:
+		_finish("Il rilascio dopo pinch→pan non deve produrre click.")
+		return
+	if map.camera.position == cam_g:
+		_finish("Dopo il pinch, il dito residuo deve poter fare pan.")
+		return
+
+	# Puntamento (ancoraggio) dello zoom: il punto del mondo sotto la ancora
+	# resta fisso. Verificato su _zoom_at (il pinch lo usa per il punto medio).
+	map.reset_camera_view()
+	map.zoom_step(1)
+	var anchor := Vector2(300.0, 200.0)
+	var world_before: Vector2 = map._screen_to_world(anchor)
+	map._zoom_at(anchor, 1.5)
+	var world_after: Vector2 = map._screen_to_world(anchor)
+	if world_before.distance_to(world_after) > 0.01:
+		_finish("Lo zoom deve essere ancorato: il punto del mondo sotto la ancora si deve mantenere (prima %s, dopo %s)." % [str(world_before), str(world_after)])
+		return
+
+	# Eventi mouse EMULATI dal motore (primo dito su mobile): ignorati del
+	# tutto — il gesto touch nativo li copre già (niente pan/click doppi).
+	map.reset_camera_view()
+	map.zoom_step(1)
+	var cam_e: Vector2 = map.camera.position
+	var ne := int(click_log["n"])
+	var emu_point := _map_point_to_screen(map, _station_world_center(map), vp_size)
+	var ev_em := InputEventMouseButton.new()
+	ev_em.button_index = MOUSE_BUTTON_LEFT
+	ev_em.position = emu_point
+	ev_em.pressed = true
+	ev_em.device = InputEvent.DEVICE_ID_EMULATION
+	root.push_input(ev_em, true)
+	var ev_emm := InputEventMouseMotion.new()
+	ev_emm.position = emu_point + Vector2(-40.0, 0.0)
+	ev_emm.device = InputEvent.DEVICE_ID_EMULATION
+	root.push_input(ev_emm, true)
+	var ev_em2 := InputEventMouseButton.new()
+	ev_em2.button_index = MOUSE_BUTTON_LEFT
+	ev_em2.position = emu_point + Vector2(-80.0, 0.0)
+	ev_em2.pressed = false
+	ev_em2.device = InputEvent.DEVICE_ID_EMULATION
+	root.push_input(ev_em2, true)
+	if map.camera.position != cam_e:
+		_finish("Gli eventi mouse emulati non devono pansare la camera (sono la copia del gesto touch).")
+		return
+	if int(click_log["n"]) != ne:
+		_finish("Gli eventi mouse emulati non devono produrre click (ghost click).")
+		return
+
+	# Mouse desktop invariato: click → segnale, drag → pan, rotellina → zoom.
+	map.reset_camera_view()
+	map.zoom_step(1)
+	map.zoom_step(1)
+	var zm: float = map.camera.zoom.x
+	var mouse_point := _map_point_to_screen(map, _station_world_center(map), vp_size)
+	var nm := int(click_log["n"])
+	_push_mouse(true, mouse_point)
+	_push_mouse(false, mouse_point)
+	if int(click_log["n"]) != nm + 1:
+		_finish("Il click del mouse sulla mappa deve produrre il segnale del quartiere (percorso desktop invariato).")
+		return
+	app._hide_panel()
+	var cam_m: Vector2 = map.camera.position
+	var pm := vp_size / 2.0
+	_push_mouse(true, pm)
+	_push_mouse_motion(pm + Vector2(-30.0, 0.0))
+	_push_mouse_motion(pm + Vector2(-70.0, 0.0))
+	_push_mouse(false, pm + Vector2(-70.0, 0.0))
+	var hzm: float = vp_size.x / (2.0 * zm)
+	var atteso_m := Vector2(
+		world_w / 2.0 if hzm * 2.0 >= world_w else clampf(cam_m.x + 70.0 / zm, hzm, world_w - hzm),
+		cam_m.y)
+	if map.camera.position.distance_to(atteso_m) > 0.5:
+		_finish("Il drag del mouse deve pansare la camera (atteso %s, trovato %s)." % [str(atteso_m), str(map.camera.position)])
+		return
+	if int(click_log["n"]) != nm + 1:
+		_finish("Un drag del mouse non deve produrre click.")
+		return
+	var zw: float = map.camera.zoom.x
+	_push_wheel_up(pm)
+	if not is_equal_approx(map.camera.zoom.x, clampf(zw * 1.12, zmin, zmax)):
+		_finish("La rotellina deve zoomare ×1.12 (percorso mouse invariato).")
+		return
+
+	map.machine_clicked.disconnect(_on_map_click)
+	map.district_clicked.disconnect(_on_map_click)
+	map.hq_site_clicked.disconnect(_on_map_click)
+	app.show()
+	map.reset_camera_view()
 	_finish("")
 
 
@@ -577,13 +839,67 @@ func _click(point: Vector2) -> void:
 		root.push_input(event, true)
 
 
+# Eventi sintetici per la navigazione mappa: touch nativo (device di default,
+# MAI EMULATION) e mouse desktop (device MOUSE esplicito). push_input in
+# ordine di motore: la GUI (se nascosta) non consuma, arriva a _unhandled_input.
+func _push_touch(pressed: bool, pos: Vector2, index: int) -> void:
+	var ev := InputEventScreenTouch.new()
+	ev.position = pos
+	ev.index = index
+	ev.pressed = pressed
+	root.push_input(ev, true)
+
+
+func _push_drag(pos: Vector2, index: int, relative := Vector2.ZERO) -> void:
+	var ev := InputEventScreenDrag.new()
+	ev.position = pos
+	ev.relative = relative
+	ev.index = index
+	root.push_input(ev, true)
+
+
+func _push_mouse(pressed: bool, pos: Vector2) -> void:
+	var ev := InputEventMouseButton.new()
+	ev.button_index = MOUSE_BUTTON_LEFT
+	ev.position = pos
+	ev.pressed = pressed
+	ev.device = InputEvent.DEVICE_ID_MOUSE
+	root.push_input(ev, true)
+
+
+func _push_mouse_motion(pos: Vector2) -> void:
+	var ev := InputEventMouseMotion.new()
+	ev.position = pos
+	ev.device = InputEvent.DEVICE_ID_MOUSE
+	root.push_input(ev, true)
+
+
+func _push_wheel_up(pos: Vector2) -> void:
+	var ev := InputEventMouseButton.new()
+	ev.button_index = MOUSE_BUTTON_WHEEL_UP
+	ev.position = pos
+	ev.pressed = true
+	ev.device = InputEvent.DEVICE_ID_MOUSE
+	root.push_input(ev, true)
+
+
+# Punto del MONDO (px) → punto screen della camera corrente.
+func _map_point_to_screen(map, world_point: Vector2, vp_size: Vector2) -> Vector2:
+	return (world_point - map.camera.position) * map.camera.zoom.x + vp_size / 2.0
+
+
+# Centro del lotto della Stazione nel layout ATTIVO (px mondo).
+func _station_world_center(map) -> Vector2:
+	return map._tile_rect(map._district_by_id("station")["rect"]).get_center()
+
+
 func _finish(failure: String) -> void:
 	for suffix: String in ["", ".bak", ".tmp"]:
 		var path := save_path + suffix
 		if FileAccess.file_exists(path):
 			DirAccess.remove_absolute(path)
 	if failure.is_empty():
-		print("OK: menu, asta a offerta libera (perdita minima + vittoria first-price, stima di domanda), rete, pannello distributore v0.4.1 (sezioni, scorte, acquisto a riempimento, spiegazioni, cambio prodotto con conferma), obiettivi, finale e layout responsivo v0.6.0 (helper puri, clamp pannelli, resize live) verificati tramite clic GUI.")
+		print("OK: menu, asta a offerta libera (perdita minima + vittoria first-price, stima di domanda), rete, pannello distributore v0.4.1 (sezioni, scorte, acquisto a riempimento, spiegazioni, cambio prodotto con conferma), obiettivi, finale, layout responsivo v0.6.0 (helper puri, clamp pannelli, resize live) e navigazione mappa v0.8.1 (API camera pubblica + pinch/pan/tap touch nativi, niente ghost click, emulazioni ignorate) verificati tramite eventi GUI.")
 		quit()
 	else:
 		push_error(failure)

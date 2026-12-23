@@ -65,7 +65,7 @@ tools/test_*.gd          test headless per interfaccia, concessioni, salvataggio
 
 ## 🗺️ Roadmap
 
-**Stato attuale: v0.8.4.** La città ha edifici compatti visti dall’alto. Dalla sede puoi comporre squadre, acquistare distributori da tenere in magazzino e consultare il consuntivo delle consegne. Ogni coppia furgone–operatore può coprire fino a 4 fermate e 80 unità al giorno. Prima di firmare un nuovo contratto puoi stimarne l'impatto; se la capacità non basta, assegna una priorità ai distributori. Il laboratorio stradale rimane una prova separata. I salvataggi della città 64×40 conservano il layout originale.
+**Stato attuale: v0.8.5.** Usa la minimappa per spostare l’inquadratura e i pulsanti +/−, la rotellina o il gesto a due dita per zoomare. In verticale le schede occupano quasi tutta l’altezza disponibile. Dalla sede puoi comporre squadre, acquistare distributori da tenere in magazzino e consultare il consuntivo delle consegne. Il laboratorio stradale rimane una prova separata. I salvataggi della città 64×40 conservano il layout originale.
 
 **Obiettivo v1.0:** una partita completa su Windows e web, in cui il giocatore parte con una sola macchina, costruisce una rete redditizia e raggiunge un traguardo chiaro. Durata di riferimento: 45–90 minuti, da confermare con i playtest.
 

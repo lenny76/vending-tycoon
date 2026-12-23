@@ -2,6 +2,10 @@
 
 Le novità e le correzioni rilevanti per chi gioca vengono raccolte sotto **In sviluppo** fino al prossimo rilascio. Al rilascio, le voci passano in una sezione con numero di versione e data.
 
+## 0.8.5 - 2026-12-23
+
+- **Navigazione e UI mobile:** pizzica o usa +/− per ingrandire; la minimappa mostra la vista e permette di spostarla. Testi più grandi, schede scorrevoli a quasi tutta altezza e pulsanti mappa adatti al tocco.
+
 ## 0.8.4 - 2026-12-23
 
 - **Grafica della città:** edifici compatti visti dall’alto, sulla griglia, con tetti riconoscibili, piazze alberate e insegne più leggibili.

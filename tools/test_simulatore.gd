@@ -139,6 +139,34 @@ func _run() -> void:
 		var installed: Variant = game._location(id)["machine"]
 		_check(installed != null and int(installed["stock"]) == GameData.MACHINE_CAPACITY, \
 				"%s: contratto, installazione e rifornimento" % definition["name"])
+	await process_frame
+	app.map_zoom_reset.pressed.emit()
+	var fit: float = map.camera.zoom.x
+	var fit_view: Rect2 = map.camera_world_view()
+	for step in range(8):
+		app.map_zoom_in.pressed.emit()
+		if map.camera_world_view().size.x < 2048.0 and map.camera_world_view().size.y < 1280.0:
+			break
+	var zoom_view: Rect2 = map.camera_world_view()
+	_check(map.camera.zoom.x > fit and zoom_view.size.y < fit_view.size.y, "pulsante + restringe il riquadro di vista")
+	var mini: Rect2 = app.minimap_view._map_rect()
+	_check(app.minimap_panel.visible and mini.has_area(), "minimappa visibile durante la partita")
+	app.minimap_view._navigate(mini.position + mini.size * 0.95)
+	var camera_center: Vector2 = map.camera.position
+	_check(camera_center.x > 1024.0 and camera_center.y > 640.0,
+			"la minimappa permette di spostarsi su entrambi gli assi (centro %s, vista %s)" % [camera_center, zoom_view.size])
+	app.map_zoom_out.pressed.emit()
+	_check(map.camera_world_view().size.x > zoom_view.size.x, "pulsante − mostra più mappa")
+	app.map_zoom_reset.pressed.emit()
+	_check(map.camera.position.is_equal_approx(Vector2(1024, 640)), "Centra ripristina la vista iniziale")
+	app._layout_responsive(Vector2(390, 844))
+	_check(app.guide_label.get_theme_font_size("font_size") >= 18 \
+			and app.log_label.get_theme_font_size("normal_font_size") >= 15, "testi HUD più grandi in verticale")
+	_check(app.map_zoom_in.custom_minimum_size.y >= 44.0, "zoom con bersaglio touch da 44 px")
+	var modal_height := app.modal_panel.offset_bottom - app.modal_panel.offset_top
+	var detail_height := app.panel.offset_bottom - app.panel.offset_top
+	_check(is_equal_approx(modal_height, 759.0) and is_equal_approx(detail_height, modal_height),
+			"schede mobile a quasi tutta altezza, senza uscire dallo schermo")
 	_clean()
 	SaveSystem.save_path = original
 	app.queue_free()

@@ -16,6 +16,14 @@ extends Node2D
 # assiali ricavate dalle strade (estremi + incroci), senza interpolazioni
 # fuori strada.
 #
+# INPUT TOUCH (mobile): pinch a due dita (zoom ancorato al punto medio + pan
+# del punto medio), pan a un dito, tap = click sulla mappa. Gli eventi mouse
+# EMULATI dal motore (device = DEVICE_ID_EMULATION) sono ignorati: il touch
+# nativo è l'unica fonte per i gesti (niente pan/click doppi, niente ghost
+# click dopo un drag); il mouse reale (desktop) resta invariato. API pubblica
+# per i consumer della vista — zoom_step, reset_camera_view,
+# center_camera_on, camera_world_view (pulsanti zoom e minimap di Main).
+#
 # RENDER A DUE LAYER (v0.8.0): il disegno è separato in due nodi figli
 # MapLayer — _static (terreno, fiume, strade, ponti, quartieri, tessuto
 # urbano: cambia solo al rebuild del layout) e _fx (distributori, cittadini,
@@ -166,6 +174,14 @@ var _moved := false
 var _drag_screen := Vector2.ZERO
 var _cam_start := Vector2.ZERO
 
+# Touch nativo (mobile): dito (index) → posizione screen in px viewport. Il
+# tracking delle dita abilita il pinch a due dita e il pan a un dito; la
+# vista "ancora" del pinch (punto medio + distanza) vive in _pinch_mid /
+# _pinch_dist e viene riancorata a ogni movimento.
+var _fingers: Dictionary = {}
+var _pinch_mid := Vector2.ZERO
+var _pinch_dist := 0.0
+
 
 func _ready() -> void:
 	game = get_node("/root/Game")
@@ -192,8 +208,13 @@ func _ready() -> void:
 # Al cambio di size del viewport (resize finestra, rotazione dispositivo,
 # cambio di classe portrait↔landscape) il fit viene ricalcolato da zero:
 # zoom e centratura seguono la nuova size, e _clamp_camera resta coerente
-# (pan verticale abilitato quando la mappa è più alta della vista).
+# (pan verticale abilitato quando la mappa è più alta della vista). Il gesto
+# touch/screen in corso è annullato: le posizioni delle dita (screen-space)
+# non valgono più sulla nuova size.
 func _on_viewport_size_changed() -> void:
+	_fingers.clear()
+	_dragging = false
+	_pinch_dist = 0.0
 	_fit_camera()
 
 
@@ -496,6 +517,45 @@ func _layout_world_h() -> float:
 	return float(_layout.get("world_h", MapData.WORLD_H))
 
 
+# --- API camera pubblica (pulsanti zoom e minimap di Main) --------------------
+# Quattro metodi per i consumer della vista: Main li collega ai pulsanti
+# «−» / «+» / reset della mappa, la Minimap legge la vista corrente ogni
+# frame e ci porta il punto del mondo cliccato/toccato. Pura vista: nessuna
+# modifica alla simulazione, nessun accesso a GameState.
+
+# Zoom a step rispetto al CENTRO del viewport: direction > 0 avanti (×1.12),
+# altrimenti indietro (÷1.12). Stessi limiti del rotellina (effective_zoom_min
+# in portrait è il COVER: non si zooma OUT sotto il full-screen).
+func zoom_step(direction: int) -> void:
+	var vp := get_viewport().get_visible_rect().size
+	_zoom_at(vp / 2.0, 1.12 if direction > 0 else 1.0 / 1.12)
+
+
+# Rifà il fit iniziale e ricentra la mappa (pulsante «reset vista»): portrait
+# COVER, landscape fit con margine, centratura sul centro del mondo attivo.
+func reset_camera_view() -> void:
+	_fit_camera()
+
+
+# Centra la vista su un punto del MONDO in px (la minimap ci porta il punto
+# cliccato/toccato, rapportato alle dimensioni del mondo attivo). Il punto
+# viene limitato dai bordi mappa da _clamp_camera: la vista non si perde
+# mai fuori dalla città.
+func center_camera_on(world_point: Vector2) -> void:
+	camera.position = world_point
+	_clamp_camera()
+
+
+# Rettangolo del MONDO visibile in questo momento (px mondo), centrato sulla
+# camera. NON è clipato ai bordi mappa: è la minimap a ritagliarlo per la
+# sua viewport. Lettura pura, nessun effetto collaterale (la minimap lo
+# chiama a ogni frame).
+func camera_world_view() -> Rect2:
+	var vp := get_viewport().get_visible_rect().size
+	var view_size := vp / camera.zoom
+	return Rect2(camera.position - view_size / 2.0, view_size)
+
+
 # --- Coordinate ------------------------------------------------------------
 
 func _tile_rect(r: Rect2) -> Rect2:
@@ -519,7 +579,21 @@ func _location_of(id: String) -> Dictionary:
 # --- Input -----------------------------------------------------------------
 
 func _unhandled_input(event: InputEvent) -> void:
-	if event is InputEventMouseButton:
+	# Su mobile il motore emula il mouse dal primo dito (device = EMULATION,
+	# vedi core/input/input.cpp): quegli eventi sono GIÀ coperti dai gesti
+	# touch nativi qui sotto — gestirli anche noi significherebbe pan/click
+	# doppi e "ghost click" dopo un drag o un pinch. Il mouse reale (desktop)
+	# porta device MOUSE, quindi il percorso mouse desktop resta invariato.
+	if event.device == InputEvent.DEVICE_ID_EMULATION:
+		return
+	if event is InputEventScreenTouch:
+		if event.pressed:
+			_touch_press(event.position, event.index)
+		else:
+			_touch_release(event.position, event.index)
+	elif event is InputEventScreenDrag:
+		_touch_drag(event.position, event.index)
+	elif event is InputEventMouseButton:
 		match event.button_index:
 			MOUSE_BUTTON_LEFT:
 				if event.pressed:
@@ -551,6 +625,87 @@ func _unhandled_input(event: InputEvent) -> void:
 				camera.position = _cam_start - ds / camera.zoom.x
 				_clamp_camera()
 		_update_hover(event.position)
+
+
+# --- Gesti touch nativi (mobile) ----------------------------------------------
+# Una sola fonte di verità per il touch: gli eventi mouse emulati dal motore
+# sono già stati scartati in cima a _unhandled_input. Semantica:
+#  - un dito premuto → pan (stessa soglia DRAG_THRESHOLD del mouse);
+#  - due dita → pinch: zoom ancorato al punto medio (puntamento) + pan del
+#    punto medio; il primo dito che si solleva lascia il pan al dito residuo;
+#  - tap (press + release senza oltrepassare la soglia) → click sulla mappa
+#    (_handle_click: quartieri, lotti sede, distributori);
+#  - drag/pinch → nessun click (niente ghost click al rilascio).
+
+func _touch_press(pos: Vector2, index: int) -> void:
+	_fingers[index] = pos
+	if _fingers.size() == 1:
+		# Primo dito: parte il pan (stessa semantica del tasto sinistro).
+		_dragging = true
+		_moved = false
+		_drag_screen = pos
+		_cam_start = camera.position
+	else:
+		# Secondo dito (o più): il pan singolo è annullato, parte il pinch.
+		_dragging = false
+		_refresh_pinch_anchor()
+
+
+func _touch_release(pos: Vector2, index: int) -> void:
+	_fingers.erase(index)
+	var n := _fingers.size()
+	if n == 0:
+		# Ultimo dito sollevato: click solo se il gesto è stato un tap
+		# (press e release sulla mappa stessa, sotto soglia).
+		if _dragging and not _moved:
+			_handle_click(pos)
+		_dragging = false
+	elif n == 1:
+		# Da pinch a un dito: il dito residuo continua il pan, ma il gesto
+		# non produce click (era un pinch).
+		_dragging = true
+		_moved = true
+		_drag_screen = _fingers.values()[0]
+		_cam_start = camera.position
+	else:
+		# Ancora due o più dita: riancora il pinch alle dita rimaste.
+		_refresh_pinch_anchor()
+
+
+func _touch_drag(pos: Vector2, index: int) -> void:
+	_fingers[index] = pos
+	if _fingers.size() >= 2:
+		# Pinch: zoom ancorato al punto medio + traslazione del punto medio.
+		_dragging = false
+		var old_dist := _pinch_dist
+		var old_mid := _pinch_mid
+		_refresh_pinch_anchor()
+		if old_dist > 1.0:
+			_zoom_at(_pinch_mid, _pinch_dist / old_dist)
+		var mid_move := _pinch_mid - old_mid
+		if mid_move.length() > 0.5:
+			camera.position -= mid_move / camera.zoom.x
+			_clamp_camera()
+	elif _dragging:
+		# Pan a un dito: identico al drag del mouse (soglia + ancoraggio).
+		var ds: Vector2 = pos - _drag_screen
+		if ds.length() > DRAG_THRESHOLD:
+			_moved = true
+		if _moved:
+			camera.position = _cam_start - ds / camera.zoom.x
+			_clamp_camera()
+
+
+# Riancora il pinch alle prime due dita pressate (ordine di pressione): il
+# punto medio e la distanza fra esse diventano la nuova ancora del gesto.
+func _refresh_pinch_anchor() -> void:
+	var pts: Array = _fingers.values()
+	if pts.size() < 2:
+		return
+	var a: Vector2 = pts[0]
+	var b: Vector2 = pts[1]
+	_pinch_mid = (a + b) / 2.0
+	_pinch_dist = a.distance_to(b)
 
 
 func _zoom_at(s: Vector2, factor: float) -> void:

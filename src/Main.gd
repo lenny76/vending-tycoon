@@ -12,6 +12,7 @@ const CareerRules := preload("res://src/core/CareerRules.gd")
 const DeliveryLab := preload("res://src/DeliveryLab.gd")
 const CityRhythm := preload("res://src/core/CityRhythm.gd")
 const CityActivity := preload("res://src/CityActivity.gd")
+const Minimap := preload("res://src/map/Minimap.gd")
 
 # Accenti del pannello (stessa palette 8-bit della mappa).
 const COL_WARN := Color8(255, 142, 128)     # errori / blocchi (guasti)
@@ -68,6 +69,11 @@ static var settings_path := SETTINGS_PATH_DEFAULT
 var game: Node
 
 var city_map: Node2D
+var minimap_panel: PanelContainer
+var minimap_view: Minimap
+var map_zoom_in: Button
+var map_zoom_out: Button
+var map_zoom_reset: Button
 
 # HUD
 var cash_label: Label
@@ -187,6 +193,11 @@ static func responsive_detail_panel_size(vp_size: Vector2) -> Vector2:
 	return Vector2(minf(420.0, vp_size.x - 16.0), minf(600.0, vp_size.y - 16.0))
 
 
+# Su mobile una scheda prende il posto di un popup desktop più piccolo.
+static func mobile_sheet_size(vp_size: Vector2) -> Vector2:
+	return Vector2(maxf(1.0, vp_size.x - 16.0), maxf(1.0, floorf(vp_size.y * 0.90)))
+
+
 # Larghezza della card del menu: 280 di base, clampata al viewport con 32 px
 # di margine complessivo (16 per lato).
 static func responsive_menu_width(vp_size: Vector2) -> float:
@@ -201,6 +212,7 @@ static func responsive_menu_width(vp_size: Vector2) -> float:
 # sia quando il layout viene applicato (resize) sia dopo ogni rebuild, così
 # i controlli costruiti DOPO una rotazione ricevono comunque la misura.
 const TOUCH_MIN_HEIGHT := 44.0
+const MOBILE_TEXT_SIZE := 18
 # BaseButton copre Button; LineEdit/OptionButton/CheckBox/HSlider sono a loro
 # volta target touch (il seed input, il selettore prodotto, gli slider).
 const TOUCH_CLASSES := ["BaseButton", "LineEdit", "OptionButton", "CheckBox", "HSlider"]
@@ -217,6 +229,28 @@ func _apply_touch_heights(portrait: bool) -> void:
 		for cls in TOUCH_CLASSES:
 			for c in root.find_children("*", cls, true, false):
 				c.custom_minimum_size.y = h
+		for node in root.find_children("*", "Label", true, false):
+			var label := node as Label
+			_scale_mobile_text(label, portrait, MOBILE_TEXT_SIZE)
+			if label.get_parent() is VBoxContainer:
+				if not label.has_meta("desktop_wrap"):
+					label.set_meta("desktop_wrap", label.autowrap_mode)
+				label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if portrait else int(label.get_meta("desktop_wrap"))
+		for node in root.find_children("*", "Button", true, false):
+			_scale_mobile_text(node as Button, portrait, 17)
+
+
+func _scale_mobile_text(control: Control, portrait: bool, minimum: int) -> void:
+	if not control.has_meta("desktop_has_font"):
+		control.set_meta("desktop_has_font", control.has_theme_font_size_override("font_size"))
+		control.set_meta("desktop_font", control.get_theme_font_size("font_size"))
+	var original := int(control.get_meta("desktop_font"))
+	if portrait:
+		control.add_theme_font_size_override("font_size", maxi(minimum, original))
+	elif bool(control.get_meta("desktop_has_font")):
+		control.add_theme_font_size_override("font_size", original)
+	else:
+		control.remove_theme_font_size_override("font_size")
 
 
 # Come sopra ma con la size REALE del viewport: si usa dopo i rebuild di
@@ -561,6 +595,7 @@ func _build_hud() -> void:
 	log_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	log_label.add_theme_font_size_override("normal_font_size", 13)
 	log_panel.add_child(log_label)
+	_build_minimap(root)
 
 	var version: String = ProjectSettings.get_setting("application/config/version")
 	var build_timestamp: String = ProjectSettings.get_setting("application/config/build_timestamp")
@@ -574,6 +609,47 @@ func _build_hud() -> void:
 	build_layer.add_child(build_label)
 	build_label.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT, Control.PRESET_MODE_MINSIZE, 8)
 	self.build_label = build_label
+
+
+func _build_minimap(hud: Control) -> void:
+	minimap_panel = PanelContainer.new()
+	minimap_panel.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
+	minimap_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	var frame := StyleBoxFlat.new()
+	frame.bg_color = Color8(20, 33, 39, 242)
+	frame.border_color = Color8(98, 130, 130)
+	frame.set_border_width_all(1)
+	for side in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
+		frame.set_content_margin(side, 5)
+	minimap_panel.add_theme_stylebox_override("panel", frame)
+	hud.add_child(minimap_panel)
+
+	var contents := VBoxContainer.new()
+	contents.add_theme_constant_override("separation", 3)
+	minimap_panel.add_child(contents)
+	minimap_view = Minimap.new()
+	minimap_view.city = city_map
+	minimap_view.custom_minimum_size = Vector2(145, 84)
+	contents.add_child(minimap_view)
+
+	var controls := HBoxContainer.new()
+	controls.add_theme_constant_override("separation", 4)
+	contents.add_child(controls)
+	map_zoom_out = _map_control("−", "Riduci lo zoom", controls, func() -> void: city_map.zoom_step(-1))
+	map_zoom_reset = _map_control("Centra", "Ripristina l’inquadratura iniziale", controls,
+			func() -> void: city_map.reset_camera_view())
+	map_zoom_in = _map_control("+", "Ingrandisci la mappa", controls, func() -> void: city_map.zoom_step(1))
+
+
+func _map_control(title: String, description: String, parent: Control, action: Callable) -> Button:
+	var button := Button.new()
+	button.text = title
+	button.tooltip_text = description
+	button.custom_minimum_size = Vector2(44, 44)
+	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	button.pressed.connect(action)
+	parent.add_child(button)
+	return button
 
 
 # --- Menu partita -----------------------------------------------------------
@@ -734,9 +810,10 @@ func _apply_responsive_layout() -> void:
 # risultato): i test la chiamano anche con size fittizie (vedi
 # tools/test_interfaccia.gd) per verificare il clamp senza resize reale.
 func _layout_responsive(vp_size: Vector2) -> void:
+	var portrait := is_portrait_vp(vp_size)
 	# Modal locazione: centrato (anchor 0.5), size clampata al viewport
 	# (500×490 di base, 16 px di margine complessivo). Il contenuto autowrappa.
-	var ms := responsive_panel_size(vp_size)
+	var ms := mobile_sheet_size(vp_size) if portrait else responsive_panel_size(vp_size)
 	modal_panel.offset_left = -ms.x / 2.0
 	modal_panel.offset_top = -ms.y / 2.0
 	modal_panel.offset_right = ms.x / 2.0
@@ -744,7 +821,7 @@ func _layout_responsive(vp_size: Vector2) -> void:
 
 	# Pannello distributore: stessa logica (420×600 di base); lo
 	# ScrollContainer interno gestisce il contenuto più alto del pannello.
-	var ds := responsive_detail_panel_size(vp_size)
+	var ds := mobile_sheet_size(vp_size) if portrait else responsive_detail_panel_size(vp_size)
 	panel.offset_left = -ds.x / 2.0
 	panel.offset_top = -ds.y / 2.0
 	panel.offset_right = ds.x / 2.0
@@ -760,7 +837,6 @@ func _layout_responsive(vp_size: Vector2) -> void:
 	menu_center.custom_minimum_size.y = vp_size.y
 
 	# --- HUD -------------------------------------------------------------------
-	var portrait := is_portrait_vp(vp_size)
 	# Barra top: in portrait la label del seme sparisce (il seme è già nel
 	# menu) e font/spaziature si riducono; la banda passa poi a DUE righe
 	# (status + azioni) così niente viene tagliato e tutto resta raggiungibile
@@ -774,15 +850,30 @@ func _layout_responsive(vp_size: Vector2) -> void:
 	cash_label.add_theme_font_size_override("font_size", stat_size)
 	day_label.add_theme_font_size_override("font_size", stat_size)
 	rep_label.add_theme_font_size_override("font_size", stat_size)
+	btn_objectives.text = "Obiett." if portrait and vp_size.x < 360.0 else "Obiettivi"
+	for button in [next_day, auto_day, btn_network, btn_objectives, btn_menu]:
+		for state in ["normal", "hover", "pressed", "disabled"]:
+			if button.has_theme_stylebox_override(state):
+				var box: StyleBox = button.get_theme_stylebox(state)
+				box.set_content_margin(SIDE_LEFT, 8.0 if portrait else 14.0)
+				box.set_content_margin(SIDE_RIGHT, 8.0 if portrait else 14.0)
 	# Due righe in portrait / riga singola in landscape: i font sono già
 	# impostati, i minimi delle righe sono quelli giusti per la banda.
 	_apply_top_bar_layout(portrait)
+	city_clock_label.add_theme_font_size_override("font_size", 15 if portrait else 13)
+	guide_label.add_theme_font_size_override("font_size", 18 if portrait else 15)
+	save_notice.add_theme_font_size_override("font_size", 17 if portrait else 14)
 
 	# Registro eventi: in portrait meno righe e font più piccolo (la mappa
 	# resta visibile); in landscape invariato (font 13, altezza 70).
-	log_label.add_theme_font_size_override("normal_font_size", 11 if portrait else 13)
-	log_panel.offset_top = -70.0 if portrait else -98.0
+	log_label.add_theme_font_size_override("normal_font_size", 15 if portrait else 13)
+	log_panel.offset_top = -94.0 if portrait else -98.0
 	log_panel.offset_bottom = -24.0 if portrait else -28.0
+	minimap_panel.offset_right = -8.0
+	minimap_panel.offset_left = -170.0 if portrait else -192.0
+	minimap_panel.offset_bottom = log_panel.offset_top - 8.0
+	minimap_panel.offset_top = minimap_panel.offset_bottom - (146.0 if portrait else 162.0)
+	minimap_view.custom_minimum_size.y = 82.0 if portrait else 100.0
 
 	# Build label (versione · build): in portrait si alza sopra il log
 	# compatto per non sovrapporsi; in landscape resta l'angolo in basso a
@@ -964,7 +1055,15 @@ func _rebuild_panel() -> void:
 	# contenuto cresce (avvisi in più), senza mai tagliare le azioni.
 	var scroll := ScrollContainer.new()
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	panel.add_child(scroll)
+	var portrait := is_portrait_vp(get_viewport_rect().size)
+	if portrait:
+		var sheet := VBoxContainer.new()
+		panel.add_child(sheet)
+		_add_mobile_sheet_close(sheet, _hide_panel)
+		scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		sheet.add_child(scroll)
+	else:
+		panel.add_child(scroll)
 
 	var vbox := VBoxContainer.new()
 	vbox.add_theme_constant_override("separation", 5)
@@ -995,10 +1094,11 @@ func _rebuild_panel() -> void:
 	var sp := Control.new()
 	sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header.add_child(sp)
-	var close := Button.new()
-	close.text = "✕"
-	close.pressed.connect(_hide_panel)
-	header.add_child(close)
+	if not portrait:
+		var close := Button.new()
+		close.text = "✕"
+		close.pressed.connect(_hide_panel)
+		header.add_child(close)
 	vbox.add_child(header)
 
 	# Info locazione + concessione
@@ -1534,14 +1634,37 @@ func _on_district_clicked(loc_id: String) -> void:
 	_refresh_touch_heights()
 
 
-func _new_modal_contents() -> VBoxContainer:
+func _new_modal_contents(dismissible := true) -> VBoxContainer:
 	for child in modal_panel.get_children():
 		modal_panel.remove_child(child)
 		child.queue_free()
 	var contents := VBoxContainer.new()
 	contents.add_theme_constant_override("separation", 10)
-	modal_panel.add_child(contents)
+	if is_portrait_vp(get_viewport_rect().size):
+		var sheet := VBoxContainer.new()
+		sheet.add_theme_constant_override("separation", 8)
+		modal_panel.add_child(sheet)
+		if dismissible:
+			_add_mobile_sheet_close(sheet, _hide_modal)
+		var scroll := ScrollContainer.new()
+		scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		contents.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		sheet.add_child(scroll)
+		scroll.add_child(contents)
+	else:
+		modal_panel.add_child(contents)
 	return contents
+
+
+func _add_mobile_sheet_close(sheet: VBoxContainer, action: Callable) -> void:
+	var close := Button.new()
+	close.text = "✕"
+	close.tooltip_text = "Chiudi scheda"
+	close.custom_minimum_size = Vector2(44, 44)
+	close.size_flags_horizontal = Control.SIZE_SHRINK_END
+	close.pressed.connect(action)
+	sheet.add_child(close)
 
 
 func _on_hq_site_clicked(site_id: String) -> void:
@@ -1896,7 +2019,7 @@ func _show_objectives() -> void:
 
 func _show_career_end() -> void:
 	_hide_panel()
-	var contents := _new_modal_contents()
+	var contents := _new_modal_contents(false)
 	var won: bool = game.career_result == "won"
 	contents.add_child(_label("Impresa riuscita!" if won else "Impresa chiusa", 24))
 	var reason := "Hai mantenuto tutti gli obiettivi: ora puoi continuare in gestione libera." if won \
@@ -2376,6 +2499,7 @@ func _tick_auto_day(delta: float) -> void:
 func _sync_city_clock(force: bool = false) -> void:
 	var enabled := playing and not menu_root.visible
 	city_clock_band.visible = enabled
+	minimap_panel.visible = enabled
 	city_activity_layer.show_activity(enabled)
 	if not enabled:
 		return
