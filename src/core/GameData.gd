@@ -31,6 +31,24 @@ const LOCATIONS := [
 	{"id": "gym",      "name": "Palestra", "traffic": 55,  "tipo": "privato",  "patto": 210.0, "durata": 45, "rep_min": 0,  "preferiti": ["water", "energy"]},
 ]
 
+# La città v2 aggiunge sei contratti. "ritmo" contiene i moltiplicatori
+# del transito nei feriali, il sabato e la domenica, nell'ordine.
+const EXPANDED_LOCATIONS := [
+	{"id": "supermarket", "name": "Supermercato", "traffic": 92, "tipo": "privato", "patto": 330.0, "durata": 45, "rep_min": 0, "preferiti": ["water", "snack"], "ritmo": [1.0, 1.35, 1.15]},
+	{"id": "stadium", "name": "Stadio", "traffic": 73, "tipo": "pubblico", "canone": 10.0, "durata": 30, "rep_min": 58, "preferiti": ["soda", "water"], "ritmo": [0.65, 1.85, 1.35]},
+	{"id": "university", "name": "Università", "traffic": 114, "tipo": "pubblico", "canone": 13.0, "durata": 30, "rep_min": 56, "preferiti": ["coffee", "sandwich"], "ritmo": [1.10, 0.60, 0.35]},
+	{"id": "factory", "name": "Fabbrica", "traffic": 78, "tipo": "privato", "patto": 270.0, "durata": 45, "rep_min": 0, "preferiti": ["coffee", "energy"], "ritmo": [1.10, 0.65, 0.40]},
+	{"id": "mall", "name": "Centro commerciale", "traffic": 125, "tipo": "privato", "patto": 510.0, "durata": 45, "rep_min": 0, "preferiti": ["soda", "snack"], "ritmo": [0.90, 1.40, 1.25]},
+	{"id": "bus_terminal", "name": "Autostazione", "traffic": 88, "tipo": "pubblico", "canone": 9.0, "durata": 30, "rep_min": 52, "preferiti": ["coffee", "water"], "ritmo": [1.10, 0.85, 0.75]},
+]
+
+const LEGACY_WORLD := 1
+const CURRENT_WORLD := 2
+const WEEKDAYS := ["Lun", "Mar", "Mer", "Gio", "Ven", "Sab", "Dom"]
+
+static func weekday(on_day: int) -> String:
+	return WEEKDAYS[posmod(on_day - 1, WEEKDAYS.size())]
+
 const MACHINE_COST := 250.0
 const MACHINE_CAPACITY := 40
 const REPAIR_COST := 40.0

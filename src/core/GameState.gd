@@ -51,6 +51,7 @@ signal save_failed(error: Error)
 
 const MAX_LOG_LINES := 60
 const CareerRules := preload("res://src/core/CareerRules.gd")
+const CityRhythm := preload("res://src/core/CityRhythm.gd")
 # Finestra mobile di location_finances: ultimi N giorni, giorno corrente incluso.
 const FINANCE_WINDOW_DAYS := 7
 
@@ -65,6 +66,7 @@ var goal_days := 0
 # legacy, come i salvataggi v0.4.x. Campo OPZIONALE nello snapshot: assente
 # => 0. Non influisce sulla simulazione economica (vedi header).
 var seed := 0
+var world_version := GameData.LEGACY_WORLD
 
 var locations: Array = []
 var log_lines: Array[String] = []
@@ -123,6 +125,7 @@ func start_new_game(seed: int = 0) -> Error:
 	var previous_log := log_lines.duplicate()
 	var previous_finanze: Dictionary = finanze_storico.duplicate(true)
 	var previous_seed := self.seed
+	var previous_world := world_version
 	_reset_state()
 	self.seed = _resolve_seed(seed)
 	var err := SaveSystem.write_snapshot(_build_snapshot())
@@ -136,6 +139,7 @@ func start_new_game(seed: int = 0) -> Error:
 		log_lines.assign(previous_log)
 		finanze_storico = previous_finanze
 		self.seed = previous_seed
+		world_version = previous_world
 		save_failed.emit(err)
 		return err
 	_session_active = true
@@ -180,6 +184,7 @@ func load_saved_game() -> Error:
 		seed = 0
 	else:
 		seed = clampi(int(raw_seed), 0, 2147483647)
+	world_version = int(snapshot.get("world_version", GameData.LEGACY_WORLD))
 	_apply_snapshot(snapshot)
 	_session_active = true
 	_autosave_suspended = true
@@ -211,6 +216,7 @@ func _reset_state() -> void:
 	career_result = "active"
 	goal_days = 0
 	seed = 0  # start_new_game lo riassegna subito dopo (o ne genera uno casuale)
+	world_version = GameData.CURRENT_WORLD
 	log_lines.clear()
 	finanze_storico.clear()
 	_init_locations()
@@ -252,6 +258,7 @@ func _build_snapshot() -> Dictionary:
 		"career_result": career_result,
 		"goal_days": goal_days,
 		"seed": seed,
+		"world_version": world_version,
 		"locations": locs,
 		"finanze": _serialize_finanze(),
 		"log_lines": log_lines.duplicate(),
@@ -345,11 +352,15 @@ func _apply_finanze(fin: Variant) -> void:
 
 func _init_locations() -> void:
 	locations.clear()
-	for loc in GameData.LOCATIONS:
+	var definitions := GameData.LOCATIONS
+	if world_version == GameData.CURRENT_WORLD:
+		definitions = GameData.LOCATIONS + GameData.EXPANDED_LOCATIONS
+	for loc in definitions:
 		locations.append({
 			"id": loc["id"],
 			"name": loc["name"],
 			"traffic": int(loc["traffic"]),
+			"ritmo": loc.get("ritmo", []),
 			"tipo": String(loc["tipo"]),
 			"canone_base": float(loc.get("canone", 0.0)),
 			"patto": float(loc.get("patto", 0.0)),
@@ -754,7 +765,7 @@ func _simulate_machine(loc: Dictionary) -> float:
 	var cond_factor := 0.3 + 0.7 * (float(m["condition"]) / 100.0)
 	var pref: Array = loc["preferiti"]
 	var pref_mult := GameData.PREFERRED_BONUS if pref.has(String(m["product_id"])) else 1.0
-	var interested := float(loc["traffic"]) * float(prod["appeal"]) * price_factor \
+	var interested := float(_traffic_for(loc, day)) * float(prod["appeal"]) * price_factor \
 			* rep_factor * cond_factor * GameData.CONVERSION * pref_mult
 	var sales := clampi(roundi(interested), 0, int(m["stock"]))
 
@@ -800,7 +811,7 @@ func _breakdown_roll(loc_id: String) -> bool:
 # (prezzo/listino = 1 => la curva di domanda è neutra, price_factor = 1.0).
 # È il potenziale di apertura: niente usura, niente aggiustamenti di prezzo,
 # nessuna mutazione di stato e nessun RNG (deterministica: dipende solo dal
-# stato corrente — traffico, reputazione, preferiti). La vendita è limitata
+# stato corrente — calendario, reputazione, preferiti). La vendita è limitata
 # dalla capacità della macchina. Locazione o prodotto sconosciuti => zeri.
 
 func forecast_for_product(loc_id: String, product_id: String) -> Dictionary:
@@ -818,7 +829,7 @@ func forecast_for_product(loc_id: String, product_id: String) -> Dictionary:
 	var cond_factor := 1.0                      # macchina nuova
 	var pref: Array = loc["preferiti"]
 	var pref_mult := GameData.PREFERRED_BONUS if pref.has(product_id) else 1.0
-	var interested := float(loc["traffic"]) * float(prod["appeal"]) * price_factor \
+	var interested := float(_traffic_for(loc, day + 1)) * float(prod["appeal"]) * price_factor \
 			* rep_factor * cond_factor * GameData.CONVERSION * pref_mult
 	var sales := clampi(roundi(interested), 0, GameData.MACHINE_CAPACITY)
 	return {
@@ -826,6 +837,31 @@ func forecast_for_product(loc_id: String, product_id: String) -> Dictionary:
 		"sales": sales,
 		"revenue": float(sales) * price,
 	}
+
+
+# Il giorno 1 è lunedì. Le previsioni e le vendite effettive condividono
+# la stessa fonte; le vecchie locazioni mantengono il proprio equilibrio.
+func traffic_for_day(loc_id: String, on_day: int) -> int:
+	var loc := _location(loc_id)
+	return 0 if loc.is_empty() else _traffic_for(loc, on_day)
+
+
+func city_activity(on_day: int, phase: int) -> Dictionary:
+	var traffic := {}
+	var index := clampi(phase, 0, CityRhythm.PHASES.size() - 1)
+	for loc in locations:
+		var id := String(loc["id"])
+		traffic[id] = CityRhythm.split(id, _traffic_for(loc, on_day))[index]
+	return traffic
+
+
+func _traffic_for(loc: Dictionary, on_day: int) -> int:
+	var rhythm: Array = loc.get("ritmo", [])
+	if rhythm.is_empty():
+		return int(loc["traffic"])
+	var weekday := posmod(on_day - 1, 7)
+	var profile := maxi(0, weekday - 4)
+	return roundi(float(loc["traffic"]) * float(rhythm[profile]))
 
 
 # --- Indicatore di stallo (v0.3.0, proposta sola-lettura) ----------------------

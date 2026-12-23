@@ -22,16 +22,30 @@ La build web è automatica: a ogni push su `main`, GitHub Actions esporta il gio
 ## 🎮 Gameplay (prototipo)
 
 - Dal menu scegli **Nuova partita** o **Continua**: il gioco salva automaticamente i progressi. Sul web, il salvataggio resta nel browser in cui hai giocato.
+- **Prova il giro di consegne** apre un laboratorio separato dalla carriera: un furgone, tre distributori e una mattina da gestire. Prova **Avvia** con pausa e velocità 3×, oppure **Fine mattina** per vedere lo stesso giro risolto subito. Puoi cambiare la precedenza per le tappe non ancora partite.
+- Le nuove partite si svolgono nella città **128×80**, con due ponti e 12 strutture servibili. Le nuove locazioni hanno ritmi settimanali diversi: lo Stadio ha più passaggio nel fine settimana, Università e Fabbrica nei feriali.
 - La prima partita ti guida dalla concessione al primo giorno di vendite.
 - Click su un quartiere bloccato → **bando** (luoghi pubblici: asta a offerta libera — stabilisci tu il canone giornaliero e lo paghi se vinci — con requisiti di reputazione) o **accordo diretto** (luoghi privati: patto una tantum)
 - Click su uno slot libero → compra un distributore (€250)
 - Click su un distributore → scegli il **Prodotto** e premi **Compra scorte** per acquistare e caricare le unità mancanti. Lo stesso pannello permette di riparare la macchina e modificare il prezzo di vendita.
 - **Le concessioni scadono**: hai 7 giorni di grazia per rinnovarle, poi perdi locazione e distributore
 - **Preferenze**: ogni luogo gradisce certi prodotti (+25% domanda) — scegli con cura
-- "Avanza giorno" → incassi, canoni, variazione della cassa e motivi delle vendite mancate
+- **Avanza giorno** → incassi, canoni, variazione della cassa e motivi delle vendite mancate. **Auto** fa scorrere una giornata ogni 20 secondi: l'orologio attraversa quattro fasce e sulla mappa cambiano il traffico visivo e le zone più frequentate. Le vendite e i canoni si contabilizzano alla fine del giorno. I pannelli sospendono l'orologio; **Pausa**, il menu o il cambio di finestra fermano l'avanzamento. La partita non avanza a gioco chiuso.
 - **Rete** → margini di cassa degli ultimi sette giorni e avvisi su scorte, guasti e rinnovi.
 - **Obiettivi** → vinci mantenendo per tre giorni consecutivi almeno tre distributori operativi, €80 di margine negli ultimi sette giorni e reputazione 55. Dopo la vittoria puoi continuare in gestione libera.
 - Trascina = sposta la mappa · rotellina = zoom · su mobile verticale la mappa va a schermo intero
+
+## Simulatore di consegne senza finestra
+
+In PowerShell, dalla cartella del gioco:
+
+```powershell
+.\godot\Godot.exe --headless --path . --script tools/simula_consegne.gd -- --scenario tools/scenari/giro_con_supermercato.json --baseline demo --output rapporto.json
+```
+
+Senza `--scenario` si usa lo stesso giro dimostrativo del laboratorio. `--baseline demo` (o il percorso di un secondo scenario) confronta costi, tempo di rientro e vendite perse sui clienti comuni. `--output` scrive JSON puro; se omesso il rapporto è stampato dopo l'intestazione di Godot.
+
+Lo scenario indica il nodo sede (`depot`), il carico iniziale del furgone, gli orari in minuti dalla mezzanotte, la rete bidirezionale (`[nodoA, nodoB, minuti, km]`) e i clienti: nodo, scorte iniziali, prezzo e domanda a ogni quarto d'ora, con un picco facoltativo. Tempi e chilometri sono separati: puoi provare un ponte più lento senza cambiare la distanza. Il giro privilegia le vendite recuperabili per minuto di viaggio e scarico, compatibilmente con carico e rientro. Il saldo è quello del singolo giro, senza canoni o stipendi. Il laboratorio non altera i salvataggi.
 
 ## 📁 Struttura
 
@@ -50,7 +64,7 @@ tools/test_*.gd          test headless per interfaccia, concessioni, salvataggio
 
 ## 🗺️ Roadmap
 
-**Stato attuale: v0.7.0.** La città ha sei quartieri su una mappa 64×40 generata dal seme di partita: ogni nuova partita offre un'urbana diversa (strade e lotti variano, i luoghi restano gli stessi), con suoni e volumi regolabili. I bandi pubblici sono aste a offerta libera (offri tu il canone e lo paghi se vinci), i pannelli mostrano la stima di domanda dei prodotti preferiti e il seme si può scegliere dal menu. Su mobile verticale l'interfaccia è leggibile a dimensione reale, la top bar si dispone su due righe (nessuna azione fuori schermo) e la mappa va a schermo intero (zoom + pan). L'audit grafico della v0.7.0 ha centrato menu e pannelli, reso i modal opachi, alzato il contrasto dei testi secondari e dato ai distributori in mappa l'identità del prodotto. Si può partire dalla Stazione o dalla Palestra e giocare fino al finale, con progressi e risultati salvati automaticamente. I test precedono la pubblicazione web.
+**Stato attuale: v0.8.0.** Una nuova partita usa la città 128×80 con 12 strutture, due ponti e isolati che variano con il seme. Si può giocare un giorno alla volta oppure lasciare scorrere l’orologio in modalità Auto. Il laboratorio prova i giri automatici prima del loro ingresso nella carriera. I salvataggi della città 64×40 conservano il layout originale. I test precedono la pubblicazione web.
 
 **Obiettivo v1.0:** una partita completa su Windows e web, in cui il giocatore parte con una sola macchina, costruisce una rete redditizia e raggiunge un traguardo chiaro. Durata di riferimento: 45–90 minuti, da confermare con i playtest.
 
@@ -63,6 +77,8 @@ tools/test_*.gd          test headless per interfaccia, concessioni, salvataggio
 | **v0.5.0 · Varietà e audio** | Aggiungere layout alternativi selezionati da un seed salvato, suoni di monete, erogazione e guasti e controlli di volume. Rifinire gli sprite dove lo stato non si legge a colpo d'occhio. | Lo stesso seed viene ripristinato dopo il caricamento, i layout offrono opportunità diverse e ogni layout ha almeno una partenza sostenibile. |
 | **v0.6.0 · Loop vero** | Asta a offerta libera nei bandi con range indicativo e pagamento first-price; stima di domanda per i prodotti preferiti; seme selezionabile dal menu; mappa a schermo intero su mobile verticale; reputazione più raggiungibile. | Il giocatore sceglie l'offerta capendo il rischio e la stima domanda aiuta a scegliere la location; su smartphone in portrait la mappa riempie lo schermo. |
 | **v0.7.0 · Leggibilità e mobile** | Audit grafico sistematico: interfaccia portrait a dimensione reale (scala 1:1), mappa verticale a schermo intero con pan, menu e modal centrati e opachi, testi secondari WCAG AA, target touch ≥44 px in verticale, identità prodotto sui distributori e texture dei quartieri calmata. | Su smartphone in portrait l'interfaccia è leggibile e la mappa riempie lo schermo; su desktop menu e pannelli sono centrati e opachi. |
-| **v0.9.0 → v1.0 · Beta e rilascio** | Playtest con persone nuove; rifinire bilanciamento, leggibilità e comportamento su finestre piccole; verificare upgrade dei salvataggi e build finali. | Nuovi giocatori completano una partita senza assistenza; le build Windows e web non hanno difetti noti che bloccano la partita o fanno perdere i progressi. |
+| **v0.8 · Città espansa** | Mappa 128×80, 12 strutture, transito per giorno della settimana e avanzamento automatico opzionale. | La nuova mappa è navigabile e ogni struttura è servibile; i salvataggi della città 64×40 conservano il layout. |
+| **v0.9 · Prima sede** | Lotti candidati, costi fissi, copertura in minuti di strada e primo giro automatico. | Prima di affittare si possono confrontare le sedi; ogni consegna saltata ha un motivo leggibile. |
+| **v1.0 · Flotta e rilascio** | Autisti, più mezzi, contabilità completa, finale e playtest su Windows e web. | Sono sostenibili sia una rete centrale compatta sia una rete con deposito periferico. |
 
 **Aperture:** si parte con €600 e reputazione 50. La Stazione offre più passaggio ma richiede il canone giornaliero; la Palestra costa €210 una tantum, più macchina e scorte. La vista Rete distingue gli incassi dal margine dopo scorte, canoni e riparazioni.

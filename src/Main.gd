@@ -9,6 +9,9 @@ const PRODUCT_ICON_ORDER := ["water", "soda", "coffee", "snack", "energy", "sand
 const MACHINE_SHEET := preload("res://assets/prototipi/distributore_tre_stati.png")
 const MACHINE_FRAME_SIZE := Vector2(32, 32)
 const CareerRules := preload("res://src/core/CareerRules.gd")
+const DeliveryLab := preload("res://src/DeliveryLab.gd")
+const CityRhythm := preload("res://src/core/CityRhythm.gd")
+const CityActivity := preload("res://src/CityActivity.gd")
 
 # Accenti del pannello (stessa palette 8-bit della mappa).
 const COL_WARN := Color8(255, 142, 128)     # errori / blocchi (guasti)
@@ -77,6 +80,18 @@ var guide_band: PanelContainer
 var save_notice: Label
 var price_save_timer: Timer
 var next_day: Button
+var auto_day: Button
+var auto_progress: ProgressBar
+var city_clock_label: Label
+var city_clock_band: PanelContainer
+var city_activity_layer: CityActivity
+var _city_clock_minute := -1
+var _city_phase := -1
+var _city_activity_day := -1
+var _city_hotspots := ""
+const AUTO_DAY_SECONDS := 20.0
+var _auto_running := false
+var _auto_elapsed := 0.0
 
 # Pannello di dettaglio
 var panel_backdrop: ColorRect
@@ -100,6 +115,8 @@ var showing_career_end := false
 var menu_root: ColorRect
 var menu_resume: Button
 var menu_new_game: Button
+var menu_lab: Button
+var _delivery_lab: Control
 var menu_status: Label
 # Seme di partita (v0.6.0): campo opzionale del menu per una nuova partita
 # con layout riproducibile; vuoto o non numerico => seme casuale (il core
@@ -224,7 +241,7 @@ const TOP_ROWS_SEP := 4        # separazione tra le due righe della banda
 const TOP_NOTICES_GAP := 2.0   # la VBox notices parte 2 px sotto la banda
 
 func _apply_top_bar_layout(portrait: bool) -> void:
-	var action_btns: Array[Button] = [next_day, btn_network, btn_objectives, btn_menu]
+	var action_btns: Array[Button] = [next_day, auto_day, btn_network, btn_objectives, btn_menu]
 	if portrait:
 		if hud_top_actions == null:
 			hud_top_actions = HBoxContainer.new()
@@ -301,9 +318,13 @@ func _ready() -> void:
 	_applica_volumi()
 	# Demo per screenshot/test: vince il bando alla Stazione, piazza e rifornisce.
 	if not OS.get_environment("VT_DEMO").is_empty():
+		# Nessuna sessione di salvataggio: il demo non sovrascrive i progressi.
+		game._reset_state()
+		game.seed = 12345
 		game.submit_bid("station", game.rival_bid("station"))
 		game.buy_machine("station")
 		game.restock("station")
+		playing = true
 	_build_world()
 	_build_hud()
 	_build_panel()
@@ -317,6 +338,7 @@ func _ready() -> void:
 	_apply_responsive_layout()
 	game.changed.connect(_on_changed)
 	_refresh()
+	_sync_city_clock(true)
 	# Debug per screenshot/test: apre il modal di una locazione.
 	# VT_MODAL=<id> apre il modal; VT_SCADUTA=<id> forza prima la scadenza.
 	var vt_modal: String = OS.get_environment("VT_MODAL")
@@ -335,6 +357,8 @@ func _ready() -> void:
 			_on_district_clicked(vt_modal)
 	if vt_modal.is_empty() and OS.get_environment("VT_DEMO").is_empty():
 		_show_menu()
+		if OS.get_environment("VT_LAB") == "1":
+			_open_delivery_lab()
 	# Smoke test portrait (v0.6.0): con VT_SMOKE_PORTRAIT=1 la finestra viene
 	# portata in verticale (430×930; stretch disattivato: viewport = finestra)
 	# e il gioco si chiude da solo dopo ~5 s: verifica best-effort che
@@ -345,6 +369,13 @@ func _ready() -> void:
 		smoke_timer.timeout.connect(get_tree().quit)
 
 
+func _exit_tree() -> void:
+	# In landscape il contenitore portrait è staccato, ma conservato per la
+	# prossima rotazione. Se chiudiamo ora non è figlio di Main.
+	if is_instance_valid(hud_top_v) and hud_top_v.get_parent() == null:
+		hud_top_v.free()
+
+
 # --- Mondo ------------------------------------------------------------------
 
 func _build_world() -> void:
@@ -352,6 +383,10 @@ func _build_world() -> void:
 	city_map.machine_clicked.connect(_on_machine_clicked)
 	city_map.district_clicked.connect(_on_district_clicked)
 	add_child(city_map)
+	city_activity_layer = CityActivity.new()
+	city_activity_layer.z_index = 1
+	city_activity_layer.show_activity(false)
+	city_map.add_child(city_activity_layer)
 
 
 # --- HUD --------------------------------------------------------------------
@@ -418,6 +453,11 @@ func _build_hud() -> void:
 	# dopo confronta per triggerare i suoni di guasto/incassi (vedi _on_next_day).
 	next_day.pressed.connect(_on_next_day)
 	top_h.add_child(next_day)
+	auto_day = Button.new()
+	auto_day.custom_minimum_size.x = 50
+	_style_secondary(auto_day)
+	auto_day.pressed.connect(_toggle_auto_day)
+	top_h.add_child(auto_day)
 
 	# Secondari top-right (v0.7.0, audit P2-6): outline tenue e sfondo
 	# trasparente per la gerarchia — il CTA del turno resta l'unico accento.
@@ -448,6 +488,27 @@ func _build_hud() -> void:
 	hud_notices.offset_top = 54.0
 	hud_notices.offset_right = -12.0
 	hud_notices.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	auto_progress = ProgressBar.new()
+	auto_progress.max_value = AUTO_DAY_SECONDS
+	auto_progress.step = 0.0
+	auto_progress.show_percentage = false
+	auto_progress.custom_minimum_size.y = 4.0
+	auto_progress.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	auto_progress.hide()
+	hud_notices.add_child(auto_progress)
+	city_clock_label = _label("", 13)
+	city_clock_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	city_clock_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	city_clock_band = PanelContainer.new()
+	city_clock_band.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var clock_bg := StyleBoxFlat.new()
+	clock_bg.bg_color = Color8(21, 28, 38)
+	clock_bg.content_margin_left = 7.0
+	clock_bg.content_margin_right = 7.0
+	city_clock_band.add_theme_stylebox_override("panel", clock_bg)
+	city_clock_band.hide()
+	hud_notices.add_child(city_clock_band)
+	city_clock_band.add_child(city_clock_label)
 	guide_label = _label("", 15)
 	save_notice = _label("", 14)
 	for notice in [guide_label, save_notice]:
@@ -579,6 +640,10 @@ func _build_menu() -> void:
 	seed_dice.pressed.connect(_on_seed_dice_pressed)
 	seed_row.add_child(seed_dice)
 	contents.add_child(seed_row)
+	menu_lab = Button.new()
+	menu_lab.text = "Prova il giro di consegne"
+	menu_lab.pressed.connect(_open_delivery_lab)
+	contents.add_child(menu_lab)
 	menu_status = _label("", 14)
 	menu_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	contents.add_child(menu_status)
@@ -625,6 +690,25 @@ func _build_menu() -> void:
 	restart_confirm.cancel_button_text = "Annulla"
 	restart_confirm.confirmed.connect(_start_new_game)
 	add_child(restart_confirm)
+
+
+func _open_delivery_lab() -> void:
+	if is_instance_valid(_delivery_lab):
+		return
+	menu_scroll.hide()
+	_delivery_lab = DeliveryLab.new()
+	_delivery_lab.closed.connect(_close_delivery_lab)
+	menu_root.add_child(_delivery_lab)
+
+
+func _close_delivery_lab() -> void:
+	if not is_instance_valid(_delivery_lab):
+		return
+	_delivery_lab.hide()
+	_delivery_lab.queue_free()
+	_delivery_lab = null
+	menu_scroll.show()
+	menu_lab.grab_focus()
 
 
 # --- Layout responsivo (v0.6.0) ----------------------------------------------
@@ -674,7 +758,9 @@ func _layout_responsive(vp_size: Vector2) -> void:
 	# (status + azioni) così niente viene tagliato e tutto resta raggiungibile
 	# col dito (vedi _apply_top_bar_layout). In landscape il look attuale
 	# resta invariato (riga singola, font 20, separazione 18).
-	seed_label.visible = not portrait
+	seed_label.visible = not portrait and vp_size.x >= 870.0
+	next_day.text = "Avanza ▶" if vp_size.x < 400.0 else "Avanza giorno  ▶"
+	next_day.tooltip_text = "Avanza di un giorno"
 	hud_top_h.add_theme_constant_override("separation", 10 if portrait else 18)
 	var stat_size := 16 if portrait else 20
 	cash_label.add_theme_font_size_override("font_size", stat_size)
@@ -703,6 +789,7 @@ func _layout_responsive(vp_size: Vector2) -> void:
 
 
 func _show_menu() -> void:
+	_set_auto_day(false)
 	_hide_panel()
 	_hide_modal()
 	var saved: bool = game.has_saved_game()
@@ -710,6 +797,7 @@ func _show_menu() -> void:
 	menu_resume.disabled = not playing and not saved
 	menu_status.text = "Nessun salvataggio disponibile." if menu_resume.disabled else ""
 	menu_root.show()
+	_sync_city_clock(true)
 	if menu_resume.disabled:
 		menu_new_game.grab_focus()
 	else:
@@ -724,6 +812,8 @@ func _resume_game() -> void:
 		playing = true
 		save_notice.hide()
 	menu_root.hide()
+	_refresh_clock_buttons()
+	_sync_city_clock(true)
 	if _career_ended() and not showing_career_end:
 		_show_career_end()
 
@@ -757,9 +847,12 @@ func _start_new_game() -> void:
 	playing = true
 	save_notice.hide()
 	menu_root.hide()
+	_auto_elapsed = 0.0
+	_set_auto_day(false)
 
 
 func _on_save_failed(_error: Error) -> void:
+	_set_auto_day(false)
 	save_notice.text = "Salvataggio non riuscito: gli ultimi progressi potrebbero non essere conservati."
 	save_notice.show()
 
@@ -902,7 +995,7 @@ func _rebuild_panel() -> void:
 
 	# Info locazione + concessione
 	var c: Dictionary = loc["concessione"]
-	var info_text := "Transito: %d/giorno" % int(loc["traffic"])
+	var info_text := _next_traffic_label(loc)
 	if loc["unlocked"]:
 		var left: int = int(c["scade_al"]) - int(game.day)
 		if bool(c["scaduta"]):
@@ -1517,7 +1610,10 @@ func _hide_modal() -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if not event.is_action_pressed("ui_cancel"):
 		return
-	if panel.visible:
+	if is_instance_valid(_delivery_lab):
+		_close_delivery_lab()
+		get_viewport().set_input_as_handled()
+	elif panel.visible:
 		_hide_panel()
 		get_viewport().set_input_as_handled()
 	elif modal_backdrop.visible and not showing_career_end:
@@ -1607,7 +1703,7 @@ func _build_bando_ui(vbox: VBoxContainer, loc: Dictionary) -> void:
 
 	vbox.add_child(_label("🏛 Bando pubblico — %s" % loc["name"], 20))
 
-	var info1 := _label("Transito: %d/giorno   ·   Durata: %d giorni" % [int(loc["traffic"]), durata], 13)
+	var info1 := _label("%s   ·   Durata: %d giorni" % [_next_traffic_label(loc), durata], 13)
 	info1.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	info1.modulate = Color(1, 1, 1, 0.7)
 	vbox.add_child(info1)
@@ -1698,8 +1794,8 @@ func _build_accordo_ui(vbox: VBoxContainer, loc: Dictionary) -> void:
 
 	vbox.add_child(_label("🤝 Accordo diretto — %s" % loc["name"], 20))
 
-	var info1 := _label("Transito: %d/giorno   ·   Durata: %d giorni   ·   Nessun canone giornaliero" \
-			% [int(loc["traffic"]), durata], 13)
+	var info1 := _label("%s   ·   Durata: %d giorni   ·   Nessun canone giornaliero" \
+			% [_next_traffic_label(loc), durata], 13)
 	info1.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	info1.modulate = Color(1, 1, 1, 0.7)
 	vbox.add_child(info1)
@@ -1814,8 +1910,15 @@ func _preferred_names(loc: Dictionary) -> String:
 # prezzo di listino. forecast_for_product è una proposta di sola lettura
 # (nessun salvataggio né rebuild del core): sicura da chiamare durante la
 # costruzione della UI, sia nel bando che nell'accordo.
+func _next_traffic_label(loc: Dictionary) -> String:
+	var forecast_day := int(game.day) + 1
+	if loc["ritmo"].is_empty():
+		return "Transito: %d/giorno" % int(loc["traffic"])
+	return "Transito %s: %d" % [GameData.weekday(forecast_day), game.traffic_for_day(loc["id"], forecast_day)]
+
+
 func _add_demand_forecast(vbox: VBoxContainer, loc: Dictionary) -> void:
-	_section(vbox, "Stima di domanda (macchina nuova, al listino)")
+	_section(vbox, "Stima per il prossimo turno (macchina nuova, al listino)")
 	var lid: String = loc["id"]
 	for pid in loc["preferiti"]:
 		var prod := GameData.product_by_id(String(pid))
@@ -1833,6 +1936,7 @@ func _add_demand_forecast(vbox: VBoxContainer, loc: Dictionary) -> void:
 
 func _on_changed() -> void:
 	_refresh()
+	_sync_city_clock(true)
 	if _career_ended() and not showing_career_end:
 		_show_career_end()
 	elif panel.visible and selected_loc_id != "":
@@ -1841,11 +1945,15 @@ func _on_changed() -> void:
 
 func _refresh() -> void:
 	cash_label.text = "💶 €%.2f" % game.cash
-	day_label.text = "📅 Giorno %d" % game.day
+	day_label.text = "📅 Giorno %d · %s" % [game.day, GameData.weekday(game.day)]
 	rep_label.text = "⭐ %d/100" % int(game.reputation)
 	# Seme 0 = layout predefinito/legacy (salvataggi v0.4.x senza seme).
 	seed_label.text = "Seme: predefinito" if int(game.seed) == 0 else "Seme: %d" % int(game.seed)
 	next_day.disabled = _career_ended()
+	if _career_ended():
+		_set_auto_day(false)
+	else:
+		_refresh_clock_buttons()
 
 	var txt := ""
 	for line in game.log_lines:
@@ -1872,7 +1980,7 @@ func _first_day_hint() -> String:
 		if machine != null:
 			has_machine = true
 			if int(machine["stock"]) > 0:
-				return "4/4 · Premi «Avanza giorno» per vedere le prime vendite."
+				return "4/4 · Premi «Avanza giorno» per le prime vendite, oppure «Auto» per far scorrere la città."
 	if has_machine:
 		return "3/4 · Clicca sul distributore, scegli il prodotto e premi «Compra scorte» per riempirlo."
 	if has_concession:
@@ -1940,15 +2048,89 @@ func _volume_db(v: float) -> float:
 #            stesso giorno — canoni, rifornimenti, riparazioni — scrivono
 #            record con revenue 0, che qui non contano).
 func _on_next_day() -> void:
+	_auto_elapsed = 0.0
+	auto_progress.value = 0.0
+	auto_progress.visible = _auto_running
 	var giorno_prima := int(game.day)
 	var guasti_prima := _flag_guasti()
 	game.advance_day()
+	_sync_city_clock(true)
 	if int(game.day) == giorno_prima:
 		return  # partita conclusa: la simulazione non è avvenuta, nessun suono
 	if _qualcuno_e_rotto(guasti_prima):
 		_play_suono("guasto")
 	if _incassi_del_giorno() > 0.0:
 		_play_suono("monete")
+
+
+# L'orologio è una modalità di gioco, non parte del salvataggio: niente
+# avanzamento offline o recupero di turni quando si torna alla finestra.
+func _toggle_auto_day() -> void:
+	if playing and not _career_ended():
+		_set_auto_day(not _auto_running)
+
+
+func _set_auto_day(enabled: bool) -> void:
+	_auto_running = enabled
+	auto_progress.value = _auto_elapsed
+	auto_progress.visible = enabled or _auto_elapsed > 0.0
+	_refresh_clock_buttons()
+	_sync_city_clock(true)
+
+
+func _refresh_clock_buttons() -> void:
+	auto_day.disabled = not playing or _career_ended()
+	auto_day.text = "Pausa" if _auto_running else "Auto"
+	auto_day.tooltip_text = "Metti in pausa" if _auto_running else \
+			"Avanza automaticamente: un giorno ogni %d secondi. I pannelli sospendono il conto alla rovescia." % int(AUTO_DAY_SECONDS)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and _auto_running:
+		_set_auto_day(false)
+
+
+func _tick_auto_day(delta: float) -> void:
+	if not _auto_running or not playing:
+		return
+	if menu_root.visible or modal_backdrop.visible or panel_backdrop.visible \
+			or restart_confirm.visible or product_confirm.visible:
+		return
+	_auto_elapsed += delta
+	if _auto_elapsed >= AUTO_DAY_SECONDS:
+		_on_next_day()
+	else:
+		auto_progress.value = _auto_elapsed
+		_sync_city_clock()
+
+
+func _sync_city_clock(force: bool = false) -> void:
+	var enabled := playing and not menu_root.visible
+	city_clock_band.visible = enabled
+	city_activity_layer.show_activity(enabled)
+	if not enabled:
+		return
+	var minute := CityRhythm.minute_at(_auto_elapsed / AUTO_DAY_SECONDS)
+	var phase := CityRhythm.phase_at(minute)
+	var forecast_day := int(game.day) + 1
+	if force or forecast_day != _city_activity_day or phase != _city_phase:
+		var traffic: Dictionary = game.city_activity(forecast_day, phase)
+		var active: Array = game.locations.duplicate()
+		active.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+			return int(traffic.get(a["id"], 0)) > int(traffic.get(b["id"], 0)))
+		var hot := PackedStringArray()
+		for i in range(mini(2, active.size())):
+			hot.append(String(active[i]["name"]))
+		_city_hotspots = " e ".join(hot)
+		_city_phase = phase
+		_city_activity_day = forecast_day
+		city_activity_layer.setup(city_map._layout, traffic)
+	if force or minute != _city_clock_minute:
+		_city_clock_minute = minute
+		@warning_ignore("integer_division")
+		city_clock_label.text = "%02d:%02d · %s · %s%s" % [
+			minute / 60, minute % 60, CityRhythm.PHASES[phase], _city_hotspots, "" if _auto_running else " · In pausa",
+		]
 
 
 # Flag `broken` dei distributori, allineato all'ordine di game.locations.
@@ -2069,7 +2251,9 @@ func _label(text: String, size: int = 16) -> Label:
 var _shot_frames := 0
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
+	_tick_auto_day(delta)
+	city_activity_layer.animate(delta)
 	if OS.get_environment("VT_SHOT").is_empty():
 		return
 	_shot_frames += 1

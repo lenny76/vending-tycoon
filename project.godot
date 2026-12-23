@@ -5,8 +5,8 @@ config_version=5
 [application]
 
 config/name="Vending Tycoon"
-config/version="0.7.0"
-config/build_timestamp="23/12/2026 07:45 UTC"
+config/version="0.8.0"
+config/build_timestamp="23/12/2026 12:58 UTC"
 run/main_scene="res://src/Main.tscn"
 config/features=PackedStringArray("4.8", "GL Compatibility")
 

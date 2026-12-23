@@ -1,0 +1,150 @@
+extends SceneTree
+
+const MAIN := preload("res://src/Main.tscn")
+const Rhythm := preload("res://src/core/CityRhythm.gd")
+var _path := "user://test_simulatore_%d.json" % OS.get_process_id()
+
+var failed := 0
+
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+
+func _run() -> void:
+	var original := SaveSystem.save_path
+	SaveSystem.save_path = _path
+	_clean()
+	var app: MainApp = MAIN.instantiate()
+	root.add_child(app)
+	# Il test audio separato esercita la riproduzione; qui evitiamo playback
+	# pendenti alla chiusura del driver headless.
+	app._suoni_players.clear()
+	var game = root.get_node("Game")
+
+	# Crea un salvataggio realmente privo del nuovo campo e con seme non zero.
+	var legacy: Dictionary = game._build_snapshot()
+	legacy.erase("world_version")
+	legacy["seed"] = 12345
+	_check(SaveSystem.write_snapshot(legacy) == OK, "scrittura salvataggio storico")
+	_check(game.load_saved_game() == OK and game.world_version == 1 and game.seed == 12345 \
+			and game.locations.size() == 6, "ripresa città storica, stesso seme e sei locazioni")
+	_check(app.city_map._district_by_id("stadium").is_empty(), "la città storica non mostra le strutture nuove")
+	app.seed_input.text = "12345"
+	app._start_new_game()
+	_check(app.playing and game.world_version == 2 and game.locations.size() == 12, "nuova partita: dodici strutture")
+	var map = app.city_map
+	_check(map._layout["grid_w"] == 128 and map._layout["grid_h"] == 80 \
+			and map.camera.position == Vector2(1024, 640), "la camera si centra sulla nuova griglia")
+	var viewport_center := root.get_visible_rect().size / 2.0
+	map._zoom_at(viewport_center, 1.8)
+	for location in game.locations:
+		var id := String(location["id"])
+		var district: Dictionary = map._district_by_id(id)
+		_check(not district.is_empty(), "%s presente sulla mappa" % location["name"])
+		if district.is_empty():
+			continue
+		var lot: Rect2 = district["rect"]
+		var world := lot.get_center() * float(MapData.TILE)
+		map.camera.position = world
+		map._clamp_camera()
+		map._handle_click(viewport_center + (world - map.camera.position) * map.camera.zoom.x)
+		_check(app.modal_loc_id == id, "%s selezionabile dopo pan e zoom" % location["name"])
+		app._hide_modal()
+	_check(game._location("stadium")["tipo"] == "pubblico" \
+			and game._location("factory")["tipo"] == "privato", "nuove strutture con contratti diversi")
+	_check(game.traffic_for_day("stadium", 6) > game.traffic_for_day("stadium", 5) \
+			and game.traffic_for_day("university", 6) < game.traffic_for_day("university", 5), "profili feriali e festivi distinti")
+	_check(game.traffic_for_day("stadium", 6) == game.traffic_for_day("stadium", 13), "calendario ciclico")
+	var total := 0
+	for phase in range(Rhythm.PHASES.size()):
+		total += int(game.city_activity(6, phase)["stadium"])
+	_check(total == game.traffic_for_day("stadium", 6), "le fasce orarie ripartiscono il passaggio senza alterare la domanda giornaliera")
+	_check(game.city_activity(6, 0)["station"] > game.city_activity(6, 3)["station"] \
+			and game.city_activity(6, 3)["gym"] > game.city_activity(6, 0)["gym"], "Stazione al mattino e Palestra la sera")
+	_check(SaveSystem.load_snapshot()["snapshot"].get("world_version") == 2, "versione città persistita")
+	legacy["world_version"] = 999
+	_check(SaveSystem.validate_snapshot(legacy) == ERR_FILE_CORRUPT, "versione ignota rifiutata")
+
+	# Una locazione nuova firmata e realmente vendente; il turno automatico
+	# deve produrre le stesse vendite stimate con macchina nuova a listino.
+	game.day = 5
+	game.sign_agreement("factory")
+	game.buy_machine("factory")
+	game.set_product("factory", "coffee")
+	game.restock("factory")
+	var before: Dictionary = game._build_snapshot()
+	var forecast: Dictionary = game.forecast_for_product("factory", "coffee")
+	_check(forecast["sales"] > 0, "previsione utile per la Fabbrica")
+	var interval := MainApp.AUTO_DAY_SECONDS
+	app._tick_auto_day(interval)
+	_check(game.day == 5, "la partita non avanza senza consenso")
+	app.auto_day.pressed.emit()
+	app._on_district_clicked("stadium")
+	app._tick_auto_day(interval)
+	_check(game.day == 5, "il bando sospende l'orologio")
+	app._hide_modal()
+	app._tick_auto_day(interval / 2.0)
+	_check(game.day == 5, "nessun giorno prima della soglia")
+	_check(app._city_phase == 2 and app.city_clock_label.text.begins_with("15:00"), \
+			"la città cambia fascia prima della contabilità")
+	var city_phase: int = app._city_phase
+	app.auto_day.pressed.emit()
+	app._tick_auto_day(interval)
+	_check(app._city_phase == city_phase and app.city_clock_label.text.ends_with("In pausa"), "pausa: l'orologio mantiene la fascia")
+	app.auto_day.pressed.emit()
+	app._tick_auto_day(interval / 2.0)
+	var after_auto: Dictionary = game._build_snapshot()
+	var machine: Dictionary = game._location("factory")["machine"]
+	_check(game.day == 6 and int(machine["stock"]) == GameData.MACHINE_CAPACITY - int(forecast["sales"]), \
+			"turno automatico: vendite effettive coerenti con il sabato previsto")
+	_check(SaveSystem.load_snapshot()["snapshot"]["day"] == 6, "turno automatico salvato")
+	app.auto_day.pressed.emit()
+	app._tick_auto_day(interval * 2.0)
+	_check(game.day == 6, "il pulsante Pausa ferma i turni")
+	_check(SaveSystem.write_snapshot(before) == OK and game.load_saved_game() == OK, "ripristino prima del turno")
+	app.next_day.pressed.emit()
+	_check(game._build_snapshot() == after_auto, "turno manuale e automatico identici")
+	app.auto_day.pressed.emit()
+	app._show_menu()
+	app._resume_game()
+	app._tick_auto_day(interval)
+	_check(game.day == 6 and not app._auto_running, "ritorno dal menu senza avanzamento automatico")
+	app.auto_day.pressed.emit()
+	app.notification(Node.NOTIFICATION_APPLICATION_FOCUS_OUT)
+	app._tick_auto_day(interval)
+	_check(game.day == 6 and not app._auto_running, "perdita del focus: niente avanzamento")
+
+	game.cash = 10000.0
+	game.reputation = 80.0
+	for definition in GameData.EXPANDED_LOCATIONS:
+		var id := String(definition["id"])
+		if not game._location(id)["unlocked"]:
+			if definition["tipo"] == "pubblico":
+				game.submit_bid(id, game.rival_bid(id))
+			else:
+				game.sign_agreement(id)
+			game.buy_machine(id)
+		game.restock(id)
+		var installed: Variant = game._location(id)["machine"]
+		_check(installed != null and int(installed["stock"]) == GameData.MACHINE_CAPACITY, \
+				"%s: contratto, installazione e rifornimento" % definition["name"])
+	_clean()
+	SaveSystem.save_path = original
+	app.queue_free()
+	await process_frame
+	quit(1 if failed else 0)
+
+
+func _check(condition: bool, message: String) -> void:
+	if condition:
+		print("OK: ", message)
+	else:
+		failed += 1
+		push_error(message)
+
+
+func _clean() -> void:
+	for ext in ["", ".bak", ".tmp"]:
+		if FileAccess.file_exists(_path + ext):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(_path + ext))

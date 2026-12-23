@@ -2,7 +2,15 @@
 
 Le novità e le correzioni rilevanti per chi gioca vengono raccolte sotto **In sviluppo** fino al prossimo rilascio. Al rilascio, le voci passano in una sezione con numero di versione e data.
 
-## 0.7.0 — 2026-12-23
+## 0.8.0 - 2026-12-23
+
+- **Città 128×80:** 12 strutture servibili, quartieri riconoscibili, un fiume e due ponti. Edifici e strade sono separati dai livelli animati.
+- **Giornata in modalità Auto:** quattro fasce orarie, traffico visivo e zone di maggiore passaggio; puoi mettere in pausa e riprendere dalla stessa ora. Le vendite e i canoni si contabilizzano ancora a fine giornata.
+- **Nuove opportunità commerciali:** Supermercato, Stadio, Università, Fabbrica, Centro commerciale e Autostazione offrono profili di domanda feriali e festivi diversi.
+- **Laboratorio consegne:** un furgone sceglie in automatico il giro, con priorità facoltativa, anteprima, movimento a schermo e riepilogo. È separato dalla carriera; non modifica il salvataggio.
+- **Simulatore headless:** puoi eseguire e confrontare scenari da JSON senza aprire una finestra.
+
+## 0.7.0 - 2026-12-23
 
 ### Correzioni
 

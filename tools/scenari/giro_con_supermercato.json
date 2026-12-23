@@ -1,0 +1,17 @@
+{
+  "start": 480,
+  "end": 600,
+  "depot": "garage",
+  "load": 60,
+  "roads": [
+    ["garage", "ovest", 6, 2.7], ["ovest", "est", 7, 3.15],
+    ["est", "stazione", 9, 4.05], ["ovest", "palestra", 13, 5.85],
+    ["est", "uffici", 12, 5.4], ["est", "supermercato", 18, 8.1]
+  ],
+  "clients": [
+    {"id": "station", "node": "stazione", "name": "Stazione", "stock": 8, "price": 2, "demand": 6, "peak": {"from": 510, "to": 540, "demand": 14}},
+    {"id": "gym", "node": "palestra", "name": "Palestra", "stock": 12, "price": 1.5, "demand": 5},
+    {"id": "office", "node": "uffici", "name": "Uffici", "stock": 15, "price": 2.2, "demand": 4},
+    {"id": "market", "node": "supermercato", "name": "Supermercato", "stock": 8, "price": 1.8, "demand": 8}
+  ]
+}

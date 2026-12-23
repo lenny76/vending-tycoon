@@ -141,6 +141,10 @@ static func validate_snapshot(data: Variant) -> Error:
 		var s: Variant = dict["seed"]
 		if not _is_int(s) or int(s) < 0 or int(s) > 2147483647:
 			return ERR_FILE_CORRUPT
+	# Assente nei salvataggi precedenti: mantieni geometria e locazioni v1.
+	var world: Variant = dict.get("world_version", GameData.LEGACY_WORLD)
+	if not _is_int(world) or int(world) not in [GameData.LEGACY_WORLD, GameData.CURRENT_WORLD]:
+		return ERR_FILE_CORRUPT
 	var result: Variant = dict.get("career_result", "active")
 	var goal_days: Variant = dict.get("goal_days", 0)
 	if typeof(result) != TYPE_STRING or result not in ["active", "won", "lost", "sandbox"]:

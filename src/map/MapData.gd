@@ -3,32 +3,49 @@ extends RefCounted
 
 # ---------------------------------------------------------------------------
 # Mappa della città — layout predefinito/legacy + generazione deterministica
-# dei layout alternativi dal seme di partita (v0.5.0).
+# dei layout alternativi dal seme di partita (v0.5.0) + città espansa 128×80
+# (v0.8.0, world_version 2).
 # Tutte le coordinate sono in TILE (unità mondo); CityMap le moltiplica per TILE.
 #
-# Contratto del layout (chiavi del Dictionary restituito da layout_for_seed):
+# Contratto del layout (chiavi del Dictionary restituito da layout_for_seed /
+# generate_layout):
 #   "roads":     Array di Rect2 in tile — la rete stradale. L'ordine conta per
 #                pad_for_in(): la prima strada vince i pareggi di distanza.
-#                roads[0] è sempre la via principale: orizzontale, a tutta
-#                larghezza; seguono le avenues verticali, ordinate ovest→est.
+#                v1: roads[0] è la via principale orizzontale a tutta larghezza,
+#                seguono le avenues verticali a piena altezza, ovest→est.
+#                v2: roads[0]/roads[1] sono i viali assiali nord/sud; seguono
+#                le strade locali (sponde) e i due ponti a piena altezza.
 #   "districts": Array di {id: String, name: String, rect: Rect2, color: Color}
-#                — i sei quartieri, uno per locazione di GameData.LOCATIONS.
-#                Gli id restano station/office/hospital/park/school/gym
-#                (GameData.LOCATIONS e DISTRICT_SIGN_FRAMES dipendono da essi);
-#                nomi e colori sono fissi (costanti DISTRICTS); varia la
-#                geometria: posizione della via principale, numero e posizione
-#                delle avenues verticali (1–3), dimensioni/-margini dei lotti.
+#                — v1: i sei quartieri di GameData.LOCATIONS, id fissi
+#                station/office/hospital/park/school/gym (DISTRICT_SIGN_FRAMES
+#                e DISTRICTS dipendono da essi); v2: i dodici di DISTRICTS_V2
+#                (i sei legacy più supermarket/stadium/university/factory/mall/
+#                bus_terminal, allineati a GameData.EXPANDED_LOCATIONS).
+#                Nomi e colori sono fissi (costanti DISTRICTS / DISTRICTS_V2).
+#   "grid_w"/"grid_h"/"world_w"/"world_h": dimensioni della griglia (tile) e
+#                del mondo (px). v1: 64×40 / 1024×640; v2: 128×80 / 2048×1280.
+#   "world_version": 1 (legacy) oppure 2 (città espansa).
+#   Solo v2: "river" (Rect2 fiume), "bridges" (Array di 2 Rect2), "blocks"
+#                (Array di Rect2 — blocchi urbani interni decorativi).
 #
-# Invarianti garantite per OGNI seme (verificate da validate_layout):
-#   - griglia 64×40 immutata; tutte le figure dentro la griglia, coordinate
-#     intere, strade allineate agli assi e larghe 2 tile;
-#   - quartieri: rettangoli non sovrapposti tra loro né alle strade;
-#   - ogni quartiere adiacente a una strada (distanza ≤ 2 tile) e pad_for_in
-#     deriva un pad 3×2 valido (dentro il lotto, rivolto alla strada).
+# Invarianti garantite per OGNI layout (verificate da layout_errors/
+# validate_layout, version-aware):
+#   - griglia immutata (64×40 in v1, 128×80 in v2); tutte le figure dentro la
+#     griglia, coordinate intere, strade allineate agli assi e larghe 2 tile;
+#   - quartieri: rettangoli non sovrapposti tra loro, alle strade, (v2) al
+#     fiume e ai blocchi urbani;
+#   - ogni quartiere adiacente a una strada (distanza ≤ ADJACENT_MAX) e
+#     pad_for_in deriva un pad 3×2 valido (dentro il lotto, rivolto alla strada).
 #
-# Scoping: l'economia (GameData.LOCATIONS: traffico, canoni, preferiti) resta
-# FISSA e indipendente dal layout — i salvataggi referenziano id locazione e
-# le definizioni non sono serializzate. La varietà è SPAZIALE.
+# Determinismo: layout_for_seed(seed) e layout_for_seed(seed, 1) sono il
+# generatore storico v0.5.0 invariato (seme 0 = costanti legacy); la città
+# espansa v2 ha geometria FISSA (indipendente dal seme): il seme varia solo i
+# cosmetici disegnati da CityMap (luci finestre, tessuto urbano, passanti).
+#
+# Scoping: l'economia (GameData.LOCATIONS / EXPANDED_LOCATIONS: traffico,
+# canoni, preferiti) resta FISSA e indipendente dal layout — i salvataggi
+# referenziano id locazione e le definizioni non sono serializzate. La varietà
+# è SPAZIALE.
 # ---------------------------------------------------------------------------
 
 const TILE := 16                    # lato di una tile in unità mondo
@@ -87,6 +104,64 @@ const PRODUCT_COL := {
 	"sandwich": Color8(240, 202, 142),
 }
 
+# --- Città espansa (v0.8.0, world_version = 2) --------------------------------
+# Griglia FISSA 128×80 tile (il seme non varia la geometria v2: solo i dettagli
+# cosmetici — luci delle finestre, tessuto urbano — che CityMap genera dal
+# seme di partita). Piano urbano: fiume orizzontale attraversato da due ponti,
+# due viali assiali (nord/sud) e sei strade locali verticali; dodici quartieri
+# servibili — i sei legacy (stessi id/nomi/colori di DISTRICTS) più i sei di
+# GameData.EXPANDED_LOCATIONS (nomi IDENTICI a quelli dell'economia).
+# Ordine delle strade: i due viali per primi — pad_for_in risolve i pareggi
+# di distanza prendendo la prima strada, e così i pad dei distributori si
+# affacciano sempre su un viale.
+const GRID_W2 := 128                 # mappa v2 in tile — larghezza
+const GRID_H2 := 80                  # mappa v2 in tile — altezza
+const WORLD_W2 := TILE * GRID_W2     # 2048
+const WORLD_H2 := TILE * GRID_H2     # 1280
+
+const RIVER_V2 := Rect2(0, 36, GRID_W2, 8)        # fiume: righe 36..43
+const BRIDGE_W_V2 := Rect2(30, 0, 2, GRID_H2)     # ponte ovest
+const BRIDGE_E_V2 := Rect2(86, 0, 2, GRID_H2)     # ponte est
+const ARTERY_N_V2 := Rect2(0, 18, GRID_W2, 2)     # viale nord
+const ARTERY_S_V2 := Rect2(0, 60, GRID_W2, 2)     # viale sud
+
+const ROADS_V2 := [
+	ARTERY_N_V2,                                     # 0: viale nord
+	ARTERY_S_V2,                                     # 1: viale sud
+	Rect2(14, 0, 2, 36), Rect2(58, 0, 2, 36), Rect2(106, 0, 2, 36),   # locali nord
+	Rect2(14, 44, 2, 36), Rect2(58, 44, 2, 36), Rect2(106, 44, 2, 36), # locali sud
+	BRIDGE_W_V2,                                     # 8: ponte ovest
+	BRIDGE_E_V2,                                     # 9: ponte est
+]
+
+# Blocchi urbani interni (decorativi, nessun quartiere): le fasce tra i bordi
+# mappa e i viali, ripartite dalle strade locali e dai ponti. CityMap li riempie
+# di tessuto urbano deterministico (edifici, alberi, piazze).
+const BLOCKS_V2 := [
+	Rect2(0, 0, 14, 18), Rect2(16, 0, 14, 18), Rect2(32, 0, 26, 18),
+	Rect2(60, 0, 26, 18), Rect2(88, 0, 18, 18), Rect2(108, 0, 20, 18),
+	Rect2(0, 62, 14, 18), Rect2(16, 62, 14, 18), Rect2(32, 62, 26, 18),
+	Rect2(60, 62, 26, 18), Rect2(88, 62, 18, 18), Rect2(108, 62, 20, 18),
+]
+
+# I dodici quartieri della città espansa: i sei legacy PER PRIM (id/nome/
+# colore identici a DISTRICTS, geometria v2) seguíti dai sei nuovi, allineati
+# a GameData.EXPANDED_LOCATIONS (id e nomi combaciano con l'economia).
+const DISTRICTS_V2 := [
+	{"id": "station",      "name": "Stazione",           "rect": Rect2(16, 20, 14, 16),  "color": Color8(92, 122, 162)},
+	{"id": "office",       "name": "Ufficio",            "rect": Rect2(32, 20, 26, 16),  "color": Color8(152, 132, 102)},
+	{"id": "hospital",     "name": "Ospedale",           "rect": Rect2(60, 20, 26, 16),  "color": Color8(150, 190, 212)},
+	{"id": "park",         "name": "Parco",              "rect": Rect2(0, 20, 14, 16),   "color": Color8(72, 152, 82)},
+	{"id": "school",       "name": "Scuola",             "rect": Rect2(88, 20, 18, 16),  "color": Color8(202, 122, 72)},
+	{"id": "gym",          "name": "Palestra",           "rect": Rect2(108, 20, 20, 16), "color": Color8(162, 112, 182)},
+	{"id": "supermarket",  "name": "Supermercato",       "rect": Rect2(0, 44, 14, 16),   "color": Color8(228, 180, 72)},
+	{"id": "stadium",      "name": "Stadio",             "rect": Rect2(16, 44, 14, 16),  "color": Color8(84, 190, 140)},
+	{"id": "university",   "name": "Università",         "rect": Rect2(32, 44, 26, 16),  "color": Color8(92, 92, 168)},
+	{"id": "factory",      "name": "Fabbrica",           "rect": Rect2(60, 44, 26, 16),  "color": Color8(150, 152, 160)},
+	{"id": "mall",         "name": "Centro commerciale", "rect": Rect2(88, 44, 18, 16),  "color": Color8(88, 180, 190)},
+	{"id": "bus_terminal", "name": "Autostazione",       "rect": Rect2(108, 44, 20, 16), "color": Color8(210, 110, 90)},
+]
+
 # --- Parametri della generazione deterministica (v0.5.0) ---------------------
 # Spazio di variazione per seme (vedi layout_for_seed):
 const MAIN_Y_MIN := 15              # via principale: riga più alta consentita
@@ -103,7 +178,13 @@ const ADJACENT_MAX := 2.0           # distanza massima quartiere→strada (adiac
 
 
 static func district_by_id(id: String) -> Dictionary:
+	# Catalogo esteso (v0.8.0): prima i sei quartieri legacy (DISTRICTS), poi
+	# i sei della città espansa (DISTRICTS_V2). Gli id legacy rispondono con
+	# le voci DISTRICTS (nomi/colori fissi storici): i percorsi v1 non cambiano.
 	for d in DISTRICTS:
+		if d["id"] == id:
+			return d
+	for d in DISTRICTS_V2:
 		if d["id"] == id:
 			return d
 	return {}
@@ -119,7 +200,14 @@ static func district_by_id(id: String) -> Dictionary:
 # posizione diversa, via principale a y diverso, lotti dei quartieri con
 # margini e dimensioni variati, assegnazione dei quartieri ai blocchi
 # mescolata. Nomi, colori e id dei quartieri restano fissi.
-static func layout_for_seed(s: int) -> Dictionary:
+#
+# world_version (v0.8.0, OPZIONALE — default 1 per i chiamanti esistenti):
+#  - 1 => generatore storico 64×40 (corpo invariato);
+#  - 2 => città espansa 128×80 a geometria fissa (vedi expanded_layout): il
+#         seme non ne varia la geometria, solo i cosmetici gestiti da CityMap.
+static func layout_for_seed(s: int, world_version: int = 1) -> Dictionary:
+	if int(world_version) == 2:
+		return expanded_layout()
 	if s == 0:
 		return legacy_layout()
 	var rng := RandomNumberGenerator.new()
@@ -207,7 +295,10 @@ static func layout_for_seed(s: int) -> Dictionary:
 			else:
 				districts.append(_district_entry(ids[used], block, roads, rng))
 				used += 1
-	return {"roads": roads, "districts": districts}
+	return {"roads": roads, "districts": districts,
+			"grid_w": GRID_W, "grid_h": GRID_H,
+			"world_w": WORLD_W, "world_h": WORLD_H,
+			"world_version": 1}
 
 
 # Layout predefinito/legacy: esattamente le costanti ROADS/DISTRICTS
@@ -221,7 +312,46 @@ static func legacy_layout() -> Dictionary:
 			"rect": d["rect"],
 			"color": d["color"],
 		})
-	return {"roads": ROADS.duplicate(), "districts": districts}
+	return {"roads": ROADS.duplicate(), "districts": districts,
+			"grid_w": GRID_W, "grid_h": GRID_H,
+			"world_w": WORLD_W, "world_h": WORLD_H,
+			"world_version": 1}
+
+
+# --- API unificata (v0.8.0) ----------------------------------------------------
+
+# Generatore di layout per (seme, versione del mondo): l'unico punto d'ingresso
+# raccomandato per codice nuovo. world_version 1 => generatore storico 64×40;
+# 2 => città espansa 128×80 (geometria fissa, il seme non la tocca).
+static func generate_layout(seed: int, world_version: int = 1) -> Dictionary:
+	return layout_for_seed(seed, world_version)
+
+
+# Città espansa (world_version 2): piano urbano FISSO 128×80 — fiume, due
+# ponti, viali assiali, sei strade locali, dodici quartieri e blocchi urbani
+# interni. Deterministico e indipendente dal seme (la geometria è un piano
+# progettato una volta; il seme varia solo i cosmetici in CityMap).
+static func expanded_layout() -> Dictionary:
+	var districts: Array = []
+	for d in DISTRICTS_V2:
+		districts.append({
+			"id": String(d["id"]),
+			"name": String(d["name"]),
+			"rect": d["rect"],
+			"color": d["color"],
+		})
+	return {
+		"roads": ROADS_V2.duplicate(),
+		"districts": districts,
+		"river": RIVER_V2,
+		"bridges": [BRIDGE_W_V2, BRIDGE_E_V2],
+		"blocks": BLOCKS_V2.duplicate(),
+		"grid_w": GRID_W2,
+		"grid_h": GRID_H2,
+		"world_w": WORLD_W2,
+		"world_h": WORLD_H2,
+		"world_version": 2,
+	}
 
 
 # Colonne libere tra le strade verticali: [x_iniziale, larghezza]. La via
@@ -360,7 +490,10 @@ static func validate_layout(layout: Dictionary) -> bool:
 
 
 # Validazione completa di un layout: ritorna la lista (vuota se valida) degli
-# errori trovati, in italiano. Copre gli invarianti del generatore:
+# errori trovati, in italiano. Il validatore è VERSIONE-AWARE (v0.8.0): legge
+# "world_version" dal layout (default 1) e applica le regole della griglia
+# corrispondente (64×40 storico oppure 128×80 con fiume/ponti/viali).
+# Copre gli invarianti del generatore v1:
 #   - chiavi "roads"/"districts" presenti e con il tipo giusto;
 #   - strade: Rect2 a coordinate intere, dentro la griglia, allineate agli
 #     assi, larghezza 2 tile (lunghezza >= 4); roads[0] orizzontale a tutta
@@ -373,6 +506,8 @@ static func validate_layout(layout: Dictionary) -> bool:
 #   - pad_for_in valido: pad 3×2 dentro il lotto, dentro la griglia e senza
 #     sovrapposizioni con strade o altri quartieri.
 static func layout_errors(layout: Dictionary) -> Array:
+	if typeof(layout) == TYPE_DICTIONARY and int(layout.get("world_version", 1)) == 2:
+		return _layout_errors_v2(layout)
 	var errors: Array = []
 	if typeof(layout) != TYPE_DICTIONARY:
 		errors.append("layout: non è un Dictionary")
@@ -519,6 +654,233 @@ static func _is_known_district(id: String) -> bool:
 		if String(d["id"]) == id:
 			return true
 	return false
+
+
+# Riferimento quartiere nel catalogo espansa (DISTRICTS_V2), vuoto se assente.
+static func _district_v2_ref(id: String) -> Dictionary:
+	for d in DISTRICTS_V2:
+		if String(d["id"]) == id:
+			return d
+	return {}
+
+
+# Validazione del layout della città espansa (world_version 2). Regole:
+#   - griglia fissa 128×80 (chiavi grid_w/grid_h/world_w/world_h coerenti);
+#   - roads[0]/roads[1]: i due viali assiali, orizzontali a tutta larghezza;
+#   - le altre strade: verticali larghe 2 tile, piene altezza (i due ponti)
+#     oppure alte quanto una sponda (36 tile) e attaccate a un bordo mappa o
+#     a una sponda del fiume (le strade locali non attraversano MAI il fiume);
+#   - fiume: Rect2 a tutta larghezza, almeno 4 tile;
+#   - ponti: esattamente due, verticali, pieni altezza, che intersecano il fiume;
+#   - quartieri: esattamente i dodici di DISTRICTS_V2 (id unici, nomi/colori
+#     fissi come l'economia), lotti interi dentro la griglia, lato >= 4, senza
+#     sovrapposizioni (fra loro, con strade, fiume e blocchi urbani), ciascuno
+#     adiacente a una strada e con pad 3×2 valido (dentro il lotto, dentro la
+#     griglia, senza sovrapposizioni);
+#   - blocchi urbani interni: Rect2 interi dentro la griglia, senza
+#     sovrapposizioni (fra loro, con strade, fiume e quartieri).
+static func _layout_errors_v2(layout: Dictionary) -> Array:
+	var errors: Array = []
+	if int(layout.get("grid_w", 0)) != GRID_W2 or int(layout.get("grid_h", 0)) != GRID_H2:
+		errors.append("layout: griglia attesa %dx%d" % [GRID_W2, GRID_H2])
+	if int(layout.get("world_w", 0)) != WORLD_W2 or int(layout.get("world_h", 0)) != WORLD_H2:
+		errors.append("layout: mondo attesa %dx%d px" % [WORLD_W2, WORLD_H2])
+	var roads_v: Variant = layout.get("roads", null)
+	var districts_v: Variant = layout.get("districts", null)
+	if typeof(roads_v) != TYPE_ARRAY:
+		errors.append("layout: manca la chiave 'roads' (Array)")
+		return errors
+	if typeof(districts_v) != TYPE_ARRAY:
+		errors.append("layout: manca la chiave 'districts' (Array)")
+		return errors
+	var roads: Array = roads_v
+	var districts: Array = districts_v
+
+	# --- Fiume ---
+	var river: Rect2 = Rect2()
+	var river_ok := false
+	if typeof(layout.get("river", null)) != TYPE_RECT2:
+		errors.append("layout: manca la chiave 'river' (Rect2)")
+	else:
+		river_ok = true
+		river = layout["river"]
+		if not _is_tile_int(river.position) or not _is_tile_int(river.size):
+			errors.append("fiume: coordinate non intere")
+		if river.position.x != 0.0 or int(river.size.x) != GRID_W2:
+			errors.append("fiume: deve essere a tutta larghezza")
+		if river.position.y < 0 or river.end.y > GRID_H2 or int(river.size.y) < 4:
+			errors.append("fiume: fuori dalla griglia o troppo sottile")
+
+	# --- Strade ---
+	if roads.size() != ROADS_V2.size():
+		errors.append("strade: attese %d, trovate %d" % [ROADS_V2.size(), roads.size()])
+	for i in range(roads.size()):
+		var rv: Variant = roads[i]
+		if typeof(rv) != TYPE_RECT2:
+			errors.append("strada %d: non è un Rect2" % i)
+			continue
+		var road: Rect2 = rv
+		if not _is_tile_int(road.position) or not _is_tile_int(road.size):
+			errors.append("strada %d: coordinate non intere" % i)
+			continue
+		if road.position.x < 0 or road.position.y < 0 or road.end.x > GRID_W2 or road.end.y > GRID_H2:
+			errors.append("strada %d: fuori dalla griglia %dx%d" % [i, GRID_W2, GRID_H2])
+			continue
+		if i < 2:
+			# Viali assiali: orizzontali, a tutta larghezza.
+			if int(road.size.y) != 2 or int(road.size.x) != GRID_W2 or road.position.x != 0.0:
+				errors.append("strada %d: il viale assiale deve essere orizzontale e a tutta larghezza" % i)
+			continue
+		# Altre: verticali larghe 2 tile, piene altezza (ponte) o alte quanto
+		# una sponda (dal bordo mappa alla sponda del fiume), attaccate a bordo
+		# mappa o sponda — mai sopra il fiume.
+		if int(road.size.x) != 2:
+			errors.append("strada %d: le strade verticali devono essere larghe 2 tile" % i)
+			continue
+		var full := int(road.size.y) == GRID_H2
+		var bank := (is_equal_approx(road.position.y, 0.0)
+				and int(road.size.y) == int(RIVER_V2.position.y)) \
+				or (is_equal_approx(road.position.y, RIVER_V2.end.y)
+				and int(road.size.y) == int(GRID_H2 - RIVER_V2.end.y))
+		if not full and not bank:
+			errors.append("strada %d: strada locale attesa piena altezza o su una sponda" % i)
+
+	# --- Ponti ---
+	var bridges_v: Variant = layout.get("bridges", null)
+	if typeof(bridges_v) != TYPE_ARRAY or (bridges_v as Array).size() != 2:
+		errors.append("layout: 'bridges' deve essere un Array di 2 ponti")
+	else:
+		for b in bridges_v:
+			if typeof(b) != TYPE_RECT2:
+				errors.append("ponte: non è un Rect2")
+				continue
+			var bridge: Rect2 = b
+			if int(bridge.size.x) != 2 or int(bridge.size.y) != GRID_H2:
+				errors.append("ponte: atteso verticale largo 2 tile e pieno altezza")
+			elif river_ok and not _rects_overlap(bridge, river):
+				errors.append("ponte: non attraversa il fiume")
+
+	# --- Quartieri: numero, id unici, nomi/colori fissi del catalogo espanso ---
+	if districts.size() != DISTRICTS_V2.size():
+		errors.append("quartieri: attesi %d, trovati %d" % [DISTRICTS_V2.size(), districts.size()])
+	var seen: Dictionary = {}
+	for i in range(districts.size()):
+		var dv: Variant = districts[i]
+		if typeof(dv) != TYPE_DICTIONARY:
+			errors.append("quartiere %d: non è un Dictionary" % i)
+			continue
+		var d: Dictionary = dv
+		var id := String(d.get("id", ""))
+		var ref := _district_v2_ref(id)
+		if ref.is_empty():
+			errors.append("quartiere %d: id sconosciuto per la città espansa '%s'" % [i, id])
+			continue
+		if seen.has(id):
+			errors.append("quartiere %d: id duplicato '%s'" % [i, id])
+			continue
+		seen[id] = true
+		if String(d.get("name", "")) != String(ref["name"]):
+			errors.append("quartiere '%s': nome non fisso ('%s')" % [id, String(d.get("name", ""))])
+		var col: Variant = d.get("color", null)
+		if typeof(col) != TYPE_COLOR or col != ref["color"]:
+			errors.append("quartiere '%s': colore non fisso" % id)
+		var rectv: Variant = d.get("rect", null)
+		if typeof(rectv) != TYPE_RECT2:
+			errors.append("quartiere '%s': manca il rect (Rect2)" % id)
+			continue
+		var rect: Rect2 = rectv
+		if not _is_tile_int(rect.position) or not _is_tile_int(rect.size):
+			errors.append("quartiere '%s': coordinate non intere" % id)
+			continue
+		if rect.position.x < 0 or rect.position.y < 0 or rect.end.x > GRID_W2 or rect.end.y > GRID_H2:
+			errors.append("quartiere '%s': fuori dalla griglia %dx%d" % [id, GRID_W2, GRID_H2])
+			continue
+		if rect.size.x < 4 or rect.size.y < 4:
+			errors.append("quartiere '%s': lotto troppo piccolo (%s)" % [id, str(rect.size)])
+			continue
+		# Nessuna sovrapposizione con strade, fiume e blocchi urbani.
+		for j in range(roads.size()):
+			if typeof(roads[j]) == TYPE_RECT2 and _rects_overlap(rect, roads[j]):
+				errors.append("quartiere '%s': sovrapposto alla strada %d" % [id, j])
+		if typeof(layout.get("river", null)) == TYPE_RECT2 and _rects_overlap(rect, river):
+			errors.append("quartiere '%s': sovrapposto al fiume" % id)
+		var blocks_v: Variant = layout.get("blocks", null)
+		if typeof(blocks_v) == TYPE_ARRAY:
+			for blk in blocks_v:
+				if typeof(blk) == TYPE_RECT2 and _rects_overlap(rect, blk):
+					errors.append("quartiere '%s': sovrapposto a un blocco urbano" % id)
+		# Adiacenza a una strada.
+		var nearest := INF
+		for j in range(roads.size()):
+			if typeof(roads[j]) == TYPE_RECT2:
+				nearest = minf(nearest, _rect_distance(rect, roads[j]))
+		if nearest > ADJACENT_MAX:
+			errors.append("quartiere '%s': non adiacente a una strada (distanza %.1f)" % [id, nearest])
+		# Pad valido: 3×2 dentro il lotto, dentro la griglia, senza sovrapposizioni.
+		var pad := pad_for_in(layout, d)
+		if pad.size.x != 3.0 or pad.size.y != 2.0:
+			errors.append("quartiere '%s': pad non 3×2" % id)
+		elif pad.position.x < rect.position.x - 0.001 or pad.position.y < rect.position.y - 0.001 \
+				or pad.end.x > rect.end.x + 0.001 or pad.end.y > rect.end.y + 0.001:
+			errors.append("quartiere '%s': pad fuori dal lotto" % id)
+		elif pad.position.x < 0 or pad.position.y < 0 or pad.end.x > GRID_W2 or pad.end.y > GRID_H2:
+			errors.append("quartiere '%s': pad fuori dalla griglia" % id)
+		for j in range(roads.size()):
+			if typeof(roads[j]) == TYPE_RECT2 and _rects_overlap(pad, roads[j]):
+				errors.append("quartiere '%s': pad sovrapposto alla strada %d" % [id, j])
+
+	# --- Sovrapposizioni quartiere-quartiere e pad contro altri quartieri ---
+	for i in range(districts.size()):
+		var di: Variant = districts[i]
+		if typeof(di) != TYPE_DICTIONARY or typeof(di.get("rect", null)) != TYPE_RECT2:
+			continue
+		for j in range(i + 1, districts.size()):
+			var dj: Variant = districts[j]
+			if typeof(dj) != TYPE_DICTIONARY or typeof(dj.get("rect", null)) != TYPE_RECT2:
+				continue
+			if _rects_overlap(di["rect"], dj["rect"]):
+				errors.append("quartieri '%s' e '%s': sovrapposti" % [String(di["id"]), String(dj["id"])])
+		var pad := pad_for_in(layout, di)
+		for j in range(districts.size()):
+			if i == j:
+				continue
+			var dj: Variant = districts[j]
+			if typeof(dj) != TYPE_DICTIONARY or typeof(dj.get("rect", null)) != TYPE_RECT2:
+				continue
+			if _rects_overlap(pad, dj["rect"]):
+				errors.append("quartiere '%s': pad sovrapposto al quartiere '%s'" % [String(di["id"]), String(dj["id"])])
+
+	# --- Blocchi urbani interni ---
+	if typeof(layout.get("blocks", null)) != TYPE_ARRAY:
+		errors.append("layout: manca la chiave 'blocks' (Array)")
+	else:
+		var blocks: Array = layout.get("blocks", [])
+		for i in range(blocks.size()):
+			var bv: Variant = blocks[i]
+			if typeof(bv) != TYPE_RECT2:
+				errors.append("blocco %d: non è un Rect2" % i)
+				continue
+			var blk: Rect2 = bv
+			if not _is_tile_int(blk.position) or not _is_tile_int(blk.size):
+				errors.append("blocco %d: coordinate non intere" % i)
+				continue
+			if blk.position.x < 0 or blk.position.y < 0 or blk.end.x > GRID_W2 or blk.end.y > GRID_H2:
+				errors.append("blocco %d: fuori dalla griglia %dx%d" % [i, GRID_W2, GRID_H2])
+				continue
+			for j in range(roads.size()):
+				if typeof(roads[j]) == TYPE_RECT2 and _rects_overlap(blk, roads[j]):
+					errors.append("blocco %d: sovrapposto alla strada %d" % [i, j])
+			if typeof(layout.get("river", null)) == TYPE_RECT2 and _rects_overlap(blk, river):
+				errors.append("blocco %d: sovrapposto al fiume" % i)
+			for k in range(i + 1, blocks.size()):
+				var bv2: Variant = blocks[k]
+				if typeof(bv2) == TYPE_RECT2 and _rects_overlap(blk, bv2):
+					errors.append("blocchi %d e %d: sovrapposti" % [i, k])
+			for d in districts:
+				if typeof(d) == TYPE_DICTIONARY and typeof(d.get("rect", null)) == TYPE_RECT2 \
+						and _rects_overlap(blk, d["rect"]):
+					errors.append("blocco %d: sovrapposto al quartiere '%s'" % [i, String(d["id"])])
+	return errors
 
 
 # Coordinate/dimensioni "interi" (i float con parte frazionaria zero vanno bene:
