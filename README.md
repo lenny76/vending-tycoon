@@ -24,7 +24,7 @@ La build web è automatica: a ogni push su `main`, GitHub Actions esporta il gio
 - Dal menu scegli **Nuova partita** o **Continua**: il gioco salva automaticamente i progressi. Sul web, il salvataggio resta nel browser in cui hai giocato.
 - **Prova il giro di consegne** apre un laboratorio separato dalla carriera: un furgone, tre distributori e una mattina da gestire. Prova **Avvia** con pausa e velocità 3×, oppure **Fine mattina** per vedere lo stesso giro risolto subito. Puoi cambiare la precedenza per le tappe non ancora partite.
 - Le nuove partite si svolgono nella città **128×80**, con due ponti e 12 strutture servibili. Le nuove locazioni hanno ritmi settimanali diversi: lo Stadio ha più passaggio nel fine settimana, Università e Fabbrica nei feriali.
-- I **lotti edificabili** hanno un contorno tratteggiato. Clicca su uno per confrontare prezzo, mantenimento e posti veicolo. Puoi acquistare una sede alla volta e rivenderla; con la sede i furgoni partono automaticamente dalla sede e riforniscono i distributori lungo le strade reali della città.
+- I **lotti edificabili** hanno un contorno tratteggiato. Clicca su uno per confrontare prezzo, mantenimento e posti per furgoni e operatori. Puoi acquistare una sede alla volta e rivenderla. Solo le coppie furgone–operatore riforniscono automaticamente i distributori.
 - La prima partita ti guida dalla concessione al primo giorno di vendite.
 - Click su un quartiere bloccato → **bando** (luoghi pubblici: asta a offerta libera — stabilisci tu il canone giornaliero e lo paghi se vinci — con requisiti di reputazione) o **accordo diretto** (luoghi privati: patto una tantum)
 - Click su uno slot libero → compra un distributore (€250)
@@ -65,7 +65,7 @@ tools/test_*.gd          test headless per interfaccia, concessioni, salvataggio
 
 ## 🗺️ Roadmap
 
-**Stato attuale: v0.8.2.** Una nuova partita usa la città 128×80 con 12 strutture, due ponti ed edifici più compatti. Acquistando una sede si attiva un giro automatico di rifornimento; il laboratorio permette di provarlo senza modificare la partita. Si può giocare un giorno alla volta oppure lasciare scorrere l’orologio in modalità Auto. I salvataggi della città 64×40 conservano il layout originale. I test precedono la pubblicazione web.
+**Stato attuale: v0.8.3.** Dalla sede puoi comporre le squadre acquistando furgoni e assumendo operatori. Ogni coppia può coprire fino a 4 fermate e 80 unità al giorno. La previsione mostra clienti coperti, domanda residua e costi; prima di firmare un nuovo contratto puoi stimarne l'impatto. Il laboratorio stradale rimane una prova separata. I salvataggi della città 64×40 conservano il layout originale.
 
 **Obiettivo v1.0:** una partita completa su Windows e web, in cui il giocatore parte con una sola macchina, costruisce una rete redditizia e raggiunge un traguardo chiaro. Durata di riferimento: 45–90 minuti, da confermare con i playtest.
 

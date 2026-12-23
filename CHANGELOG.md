@@ -2,6 +2,10 @@
 
 Le novità e le correzioni rilevanti per chi gioca vengono raccolte sotto **In sviluppo** fino al prossimo rilascio. Al rilascio, le voci passano in una sezione con numero di versione e data.
 
+## 0.8.3 - 2026-12-23
+
+- **Squadre di consegna:** compra i furgoni e assumi gli operatori nel limite dei posti in sede. Controlla copertura, scorte previste e spese giornaliere senza pianificare itinerari.
+
 ## 0.8.2 - 2026-12-23
 
 - **Edifici più piccoli sulla mappa:** i tetti occupano meno di un terzo del terreno; sedi e strutture lasciano visibile il cortile, senza ridurre l'area cliccabile.

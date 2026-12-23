@@ -120,7 +120,7 @@ func _apply_mode() -> void:
 			_site_ids.append(String(c.get("id", "")))
 		var hq_name := _career_hq_name()
 		_mode_label.text = "Sede: %s • Modalità carriera" % hq_name
-		_intro_label.text = "Un furgone parte dalla tua sede e serve %d distributori reali. Scegli una priorità per la prossima partenza." % _site_ids.size()
+		_intro_label.text = "Prova stradale con %d distributori della tua partita. Non cambia la capacità, le priorità o le scorte in carriera." % _site_ids.size()
 	else:
 		trial = Trial.new()
 		_site_ids = []

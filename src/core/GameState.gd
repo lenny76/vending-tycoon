@@ -52,8 +52,6 @@ signal save_failed(error: Error)
 const MAX_LOG_LINES := 60
 const CareerRules := preload("res://src/core/CareerRules.gd")
 const CityRhythm := preload("res://src/core/CityRhythm.gd")
-const DeliveryTrial := preload("res://src/core/DeliveryTrial.gd")
-const RoutePlanner := preload("res://src/core/RoutePlanner.gd")
 # Finestra mobile di location_finances: ultimi N giorni, giorno corrente incluso.
 const FINANCE_WINDOW_DAYS := 7
 const HQ_FINANCE_ID := "@sede"
@@ -71,6 +69,8 @@ var goal_days := 0
 var seed := 0
 var world_version := GameData.LEGACY_WORLD
 var hq_site_id := ""
+var hq_vehicles := 0
+var hq_staff := 0
 
 var locations: Array = []
 var log_lines: Array[String] = []
@@ -131,6 +131,8 @@ func start_new_game(seed: int = 0) -> Error:
 	var previous_seed := self.seed
 	var previous_world := world_version
 	var previous_hq := hq_site_id
+	var previous_vehicles := hq_vehicles
+	var previous_staff := hq_staff
 	_reset_state()
 	self.seed = _resolve_seed(seed)
 	var err := SaveSystem.write_snapshot(_build_snapshot())
@@ -146,6 +148,8 @@ func start_new_game(seed: int = 0) -> Error:
 		self.seed = previous_seed
 		world_version = previous_world
 		hq_site_id = previous_hq
+		hq_vehicles = previous_vehicles
+		hq_staff = previous_staff
 		save_failed.emit(err)
 		return err
 	_session_active = true
@@ -192,6 +196,8 @@ func load_saved_game() -> Error:
 		seed = clampi(int(raw_seed), 0, 2147483647)
 	world_version = int(snapshot.get("world_version", GameData.LEGACY_WORLD))
 	hq_site_id = String(snapshot.get("hq_site_id", ""))
+	hq_vehicles = int(snapshot.get("hq_vehicles", 0))
+	hq_staff = int(snapshot.get("hq_staff", 0))
 	_apply_snapshot(snapshot)
 	_session_active = true
 	_autosave_suspended = true
@@ -225,6 +231,8 @@ func _reset_state() -> void:
 	seed = 0  # start_new_game lo riassegna subito dopo (o ne genera uno casuale)
 	world_version = GameData.CURRENT_WORLD
 	hq_site_id = ""
+	hq_vehicles = 0
+	hq_staff = 0
 	log_lines.clear()
 	finanze_storico.clear()
 	_init_locations()
@@ -268,6 +276,8 @@ func _build_snapshot() -> Dictionary:
 		"seed": seed,
 		"world_version": world_version,
 		"hq_site_id": hq_site_id,
+		"hq_vehicles": hq_vehicles,
+		"hq_staff": hq_staff,
 		"locations": locs,
 		"finanze": _serialize_finanze(),
 		"log_lines": log_lines.duplicate(),
@@ -591,6 +601,8 @@ func hq_offer(site_id: String) -> Dictionary:
 	offer["owned"] = hq_site_id == site_id
 	offer["can_buy"] = hq_site_id.is_empty() and cash >= float(site["price"]) and career_result in ["active", "sandbox"]
 	offer["resale"] = _round2(float(site["price"]) * GameData.HQ_RESALE_FRACTION)
+	if offer["owned"]:
+		offer["resale"] += hq_vehicles * GameData.VEHICLE_RESALE
 	return offer
 
 
@@ -612,6 +624,8 @@ func sell_hq(site_id: String) -> bool:
 	if offer.is_empty():
 		return false
 	hq_site_id = ""
+	hq_vehicles = 0
+	hq_staff = 0
 	cash += float(offer["resale"])
 	_log("Sede venduta: %s (+€%.2f)." % [offer["name"], offer["resale"]])
 	changed.emit()
@@ -622,31 +636,103 @@ func hq_cost_7d() -> float:
 	return float(location_finances(HQ_FINANCE_ID)["maintenance"])
 
 
+func hq_daily_cost() -> float:
+	var offer := hq_offer(hq_site_id)
+	return float(offer.get("upkeep", 0.0)) + hq_vehicles * GameData.VEHICLE_UPKEEP + hq_staff * GameData.STAFF_WAGE
+
+
+func manage_hq(action: String, preview := false) -> bool:
+	var offer := hq_offer(hq_site_id)
+	if offer.is_empty() or career_result not in ["active", "sandbox"]:
+		return false
+	var delta := 0.0
+	var text := ""
+	match action:
+		"buy_van":
+			if hq_vehicles >= int(offer["vehicles"]) or cash < GameData.VEHICLE_PRICE:
+				return false
+			delta = -GameData.VEHICLE_PRICE
+			text = "Furgone acquistato"
+			if not preview:
+				hq_vehicles += 1
+		"sell_van":
+			if hq_vehicles <= 0:
+				return false
+			delta = GameData.VEHICLE_RESALE
+			text = "Furgone venduto"
+			if not preview:
+				hq_vehicles -= 1
+		"hire":
+			if hq_staff >= int(offer["staff"]) or cash < GameData.STAFF_HIRE_COST:
+				return false
+			delta = -GameData.STAFF_HIRE_COST
+			text = "Operatore assunto"
+			if not preview:
+				hq_staff += 1
+		"dismiss":
+			if hq_staff <= 0:
+				return false
+			text = "Operatore congedato"
+			if not preview:
+				hq_staff -= 1
+		_:
+			return false
+	if not preview:
+		cash += delta
+		_log("%s (%+.2f €)." % [text, delta])
+		changed.emit()
+	return true
+
+
+# Piano aggregato: nessuna distanza o tappa stradale influenza la carriera.
+func delivery_capacity(on_day: int, candidate_id := "") -> Dictionary:
+	var teams := mini(hq_vehicles, hq_staff)
+	var max_stops := teams * GameData.VEHICLE_STOPS
+	var max_units := teams * GameData.VEHICLE_CAPACITY
+	var candidates: Array[Dictionary] = []
+	for loc in locations:
+		var m: Variant = loc["machine"]
+		var c: Dictionary = loc["concessione"]
+		if not loc["unlocked"] or m == null or m["broken"] or not c["attiva"] or c["scaduta"] or int(c["scade_al"]) < on_day:
+			continue
+		var stock := int(m["stock"])
+		if stock > GameData.MACHINE_CAPACITY / 2.0:
+			continue
+		var product := GameData.product_by_id(String(m["product_id"]))
+		candidates.append({"id": loc["id"], "name": loc["name"], "stock": stock,
+			"need": GameData.MACHINE_CAPACITY - stock, "price": float(product["cost"])})
+	# Il preventivo del contratto ipotizza la macchina standard appena
+	# installata e vuota, senza comprare il contratto né alterare le scorte.
+	if not candidate_id.is_empty():
+		var candidate := _location(candidate_id)
+		if not candidate.is_empty() and not candidate["unlocked"]:
+			candidates.append({"id": candidate_id, "name": candidate["name"], "stock": 0,
+				"need": GameData.MACHINE_CAPACITY, "price": float(GameData.product_by_id("water")["cost"])})
+	candidates.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return int(a["stock"]) < int(b["stock"]) if a["stock"] != b["stock"] else String(a["id"]) < String(b["id"]))
+	var stops: Array[Dictionary] = []
+	var missed: Array[Dictionary] = []
+	var used := 0
+	var cost := 0.0
+	var needed := 0
+	for customer in candidates:
+		var demand := int(customer["need"])
+		needed += demand
+		var units := mini(demand, max_units - used) if stops.size() < max_stops else 0
+		if units > 0:
+			stops.append({"id": customer["id"], "name": customer["name"], "units": units})
+			used += units
+			cost += units * float(customer["price"])
+		if units < demand:
+			missed.append({"name": customer["name"], "units": demand - units})
+	return {"teams": teams, "max_stops": max_stops, "max_units": max_units, "requested": candidates.size(),
+		"needed": needed, "stops": stops, "missed": missed, "units": used, "cost": _round2(cost)}
+
+
 # Costo del carburante dei giri automatici negli ultimi 7 giorni (voce
 # "scorte" del conto sede: non è mantenimento, ma è costo operativo).
 func hq_delivery_cost_7d() -> float:
 	return float(location_finances(HQ_FINANCE_ID)["stock_cost"])
-
-
-# Config del giro automatico del giorno, pronto per DeliveryTrial.new().
-# Ritorna {"error": ...} se non c'è una sede o nessun distributore servibile.
-func delivery_config(options: Dictionary = {}) -> Dictionary:
-	if hq_site_id.is_empty() or world_version != GameData.CURRENT_WORLD:
-		return {"error": "Nessuna sede acquistata nella città espansa."}
-	var opts := options.duplicate()
-	if not opts.has("load"):
-		opts["load"] = RoutePlanner.vehicle_capacity(hq_site_id)
-	return RoutePlanner.build_config(MapData.layout_for_seed(seed, world_version), self, opts)
-
-
-# Esegue il giro di consegne senza toccare la carriera (previsione/UI/test).
-func simulate_delivery(options: Dictionary = {}) -> Dictionary:
-	var config := delivery_config(options)
-	if config.has("error"):
-		return config
-	var trial := DeliveryTrial.new(config)
-	trial.advance_to(trial.limit)
-	return trial.report()
 
 
 func buy_machine(location_id: String) -> void:
@@ -750,50 +836,30 @@ func repair(location_id: String) -> void:
 var _day_delivery_cost := 0.0
 
 
-# Giro automatico del mattino: il furgone parte dalla sede acquistata,
-# percorre le strade della mappa e rifornisce i distributori attivi.
+# Rifornimento del mattino entro la capacità aggregata delle squadre.
 # Applica solo scorte e costi; le vendite restano quelle di _simulate_machine.
 func _auto_deliver() -> void:
 	_day_delivery_cost = 0.0
 	if hq_site_id.is_empty() or world_version != GameData.CURRENT_WORLD:
 		return
-	var report := simulate_delivery()
-	if report.has("error"):
+	var report := delivery_capacity(day)
+	if report["stops"].is_empty():
 		return
-	var deliveries: Array[Dictionary] = []
-	var travel := float(report["travel_cost"])
-	var total_cost := travel
-	for stop in report["stops"]:
-		var loc := _location(String(stop["id"]))
-		if loc.is_empty() or loc["machine"] == null:
-			continue
-		if day > int(loc["concessione"]["scade_al"]):
-			continue
-		var m: Dictionary = loc["machine"]
-		var units := mini(int(stop["units"]), GameData.MACHINE_CAPACITY - int(m["stock"]))
-		if units <= 0:
-			continue
-		var prod := GameData.product_by_id(String(m["product_id"]))
-		var cost := float(units) * float(prod["cost"])
-		deliveries.append({"loc": loc, "units": units, "cost": cost})
-		total_cost += cost
-	if deliveries.is_empty():
-		return
-	total_cost = _round2(total_cost)
+	var total_cost := float(report["cost"])
 	if _round2(cash) < total_cost:
-		_log("⚠ Consegne sospese: servono €%.2f per scorte e carburante." % total_cost)
+		_log("⚠ Consegne sospese: servono €%.2f per acquistare le scorte." % total_cost)
 		return
-	for delivery in deliveries:
-		var loc: Dictionary = delivery["loc"]
-		var units: int = delivery["units"]
-		var cost: float = delivery["cost"]
+	for delivery in report["stops"]:
+		var loc := _location(String(delivery["id"]))
+		var units := int(delivery["units"])
+		var prod := GameData.product_by_id(String(loc["machine"]["product_id"]))
+		var cost := units * float(prod["cost"])
 		loc["machine"]["stock"] = int(loc["machine"]["stock"]) + units
 		var rec := _finance_record(String(loc["id"]))
 		rec["stock_cost"] = float(rec["stock_cost"]) + cost
 		_log("🚚 Consegna automatica a %s: +%d unità (-€%.2f)." % [loc["name"], units, cost])
-	if travel > 0.0:
-		var hq_rec := _finance_record(HQ_FINANCE_ID)
-		hq_rec["stock_cost"] = float(hq_rec["stock_cost"]) + travel
+	if not report["missed"].is_empty():
+		_log("Consegne: %d distributori non coperti del tutto." % report["missed"].size())
 	cash -= total_cost
 	_day_delivery_cost = total_cost
 
@@ -855,8 +921,7 @@ func advance_day() -> void:
 					% [loc["name"], scade_al + GameData.GRACE_DAYS])
 	cash += revenue
 	cash -= canone_total
-	var sede := hq_offer(hq_site_id)
-	var hq_cost := float(sede.get("upkeep", 0.0))
+	var hq_cost := hq_daily_cost()
 	if hq_cost > 0.0:
 		cash -= hq_cost
 		var hq_record := _finance_record(HQ_FINANCE_ID)

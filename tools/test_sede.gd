@@ -69,6 +69,45 @@ func _run() -> void:
 	app._hide_modal()
 	game.advance_day()
 	_check(game.cash == 472.0 and game.hq_cost_7d() == 8.0, "la sede venduta non costa più, storico conservato")
+	game.cash = 2000.0
+	game.buy_hq("hq_centro")
+	app._on_hq_site_clicked("hq_centro")
+	var preview := _button(app, "Squadra e capacità consegne")
+	_check(preview != null, "la sede acquistata apre la gestione della squadra")
+	if preview != null:
+		preview.pressed.emit()
+		_check(_has_label(app, "Nessun distributore da rifornire"), "la capacità spiega perché non ci sono consegne")
+		var back := _button(app, "Torna alla sede")
+		_check(back != null, "si può tornare alla sede dalla squadra")
+		if back != null:
+			back.pressed.emit()
+	game.sign_agreement("gym")
+	game.buy_machine("gym")
+	app._on_hq_site_clicked("hq_centro")
+	preview = _button(app, "Squadra e capacità consegne")
+	_check(preview != null, "il pannello si riapre dopo aver installato un distributore")
+	if preview != null:
+		var before: Dictionary = game._build_snapshot()
+		preview.pressed.emit()
+		_check(_has_label(app, "Palestra") and _has_label(app, "0/1 clienti coperti"), "la sede senza squadra segnala il cliente scoperto")
+		_check(game._build_snapshot() == before, "aprire la gestione non modifica la partita")
+		for action in ["Compra furgone", "Assumi operatore"]:
+			var button := _button(app, action)
+			_check(button != null and not button.disabled, "azione sede disponibile: " + action)
+			if button != null:
+				button.pressed.emit()
+		_check(_has_label(app, "1/1 clienti coperti") and _has_label(app, "stipendi €14.00"),
+				"una squadra copre la Palestra e la sede mostra lo stipendio")
+		var more := _button(app, "Compra furgone")
+		_check(more != null and more.disabled, "il garage centrale non può ospitare due furgoni")
+		var legacy: Dictionary = game._build_snapshot()
+		legacy.erase("hq_staff")
+		legacy.erase("hq_vehicles")
+		_check(SaveSystem.validate_snapshot(legacy) == OK, "il salvataggio senza squadra resta compatibile")
+		legacy["hq_vehicles"] = 2
+		_check(SaveSystem.validate_snapshot(legacy) == ERR_FILE_CORRUPT, "salvataggio respinto se supera i posti della sede")
+		app._on_district_clicked("office")
+		_check(_has_label(app, "da 1/1 a 2/2 clienti"), "il contratto mostra come cambia la copertura con un nuovo distributore")
 	for suffix in ["", ".tmp", ".bak"]:
 		var path := SaveSystem.save_path + String(suffix)
 		if FileAccess.file_exists(path):
@@ -85,6 +124,13 @@ func _button(app: MainApp, text: String) -> Button:
 		if button.text.begins_with(text):
 			return button
 	return null
+
+
+func _has_label(app: MainApp, text: String) -> bool:
+	for node in app.modal_panel.find_children("*", "Label", true, false):
+		if (node as Label).text.contains(text):
+			return true
+	return false
 
 
 func _check(condition: bool, message: String) -> void:

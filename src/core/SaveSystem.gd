@@ -148,6 +148,11 @@ static func validate_snapshot(data: Variant) -> Error:
 	var hq: Variant = dict.get("hq_site_id", "")
 	if not hq is String or (not hq.is_empty() and (int(world) != GameData.CURRENT_WORLD or not GameData.HQ_SITES.has(hq))):
 		return ERR_FILE_CORRUPT
+	var site: Dictionary = GameData.HQ_SITES.get(hq, {})
+	for key in ["vehicles", "staff"]:
+		var count: Variant = dict.get("hq_" + key, 0)
+		if not _is_int(count) or int(count) < 0 or int(count) > int(site.get(key, 0)):
+			return ERR_FILE_CORRUPT
 	var result: Variant = dict.get("career_result", "active")
 	var goal_days: Variant = dict.get("goal_days", 0)
 	if typeof(result) != TYPE_STRING or result not in ["active", "won", "lost", "sandbox"]:

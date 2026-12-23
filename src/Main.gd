@@ -11,8 +11,6 @@ const MACHINE_FRAME_SIZE := Vector2(32, 32)
 const CareerRules := preload("res://src/core/CareerRules.gd")
 const DeliveryLab := preload("res://src/DeliveryLab.gd")
 const CityRhythm := preload("res://src/core/CityRhythm.gd")
-const DeliveryTrial := preload("res://src/core/DeliveryTrial.gd")
-const RoutePlanner := preload("res://src/core/RoutePlanner.gd")
 const CityActivity := preload("res://src/CityActivity.gd")
 
 # Accenti del pannello (stessa palette 8-bit della mappa).
@@ -91,13 +89,6 @@ var _city_clock_minute := -1
 var _city_phase := -1
 var _city_activity_day := -1
 var _city_hotspots := ""
-# Percorso del furgone disegnato sulla mappa (ricostruito al cambio giorno/sede).
-var _delivery_visual_day := -1
-var _delivery_visual_hq := ""
-var _delivery_visual_config: Dictionary = {}
-var _delivery_visual_points: Array = []
-var _delivery_visual_start := DeliveryTrial.START
-var _delivery_visual_end := DeliveryTrial.END
 const AUTO_DAY_SECONDS := 20.0
 var _auto_running := false
 var _auto_elapsed := 0.0
@@ -1551,15 +1542,14 @@ func _show_hq_site(site_id: String, confirm_sale := false) -> void:
 	contents.add_child(_label(String(offer["name"]), 22))
 	var status := "La tua sede" if bool(offer["owned"]) else "Lotto edificabile · acquisto e costruzione"
 	contents.add_child(_label(status, 16))
-	var capacity := RoutePlanner.vehicle_capacity(site_id)
-	var details := _label("Acquisto: €%.2f\nMantenimento: €%.2f al giorno\nFurgoni: %d · Capienza del giro: %d unità" \
-			% [offer["price"], offer["upkeep"], offer["vehicles"], capacity], 16)
+	var details := _label("Acquisto: €%.2f · Sede: €%.2f al giorno\nPosti furgone: %d · Posti operatore: %d" \
+			% [offer["price"], offer["upkeep"], offer["vehicles"], offer["staff"]], 16)
 	details.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	contents.add_child(details)
 
-	var note := "La sede è facoltativa: puoi continuare a rifornire a mano. Con la sede, ogni mattina i furgoni partono da qui e riforniscono automaticamente i distributori lungo le strade della città."
+	var note := "La sede parte vuota. Ogni furgone con un operatore forma una squadra di consegna. Puoi sempre rifornire a mano."
 	if confirm_sale:
-		note = "Vendendo la sede recuperi €%.2f, non paghi più il mantenimento e i giri automatici si fermano. I distributori e i contratti restano tuoi." % offer["resale"]
+		note = "Ricavi €%.2f dalla sede e dai furgoni. Gli operatori vengono congedati; distributori e contratti restano tuoi." % offer["resale"]
 	elif not bool(offer["owned"]) and not String(game.hq_site_id).is_empty():
 		note = "Possiedi già una sede. Per cambiare lotto devi prima vendere quella attuale."
 	elif not bool(offer["owned"]) and game.cash < float(offer["price"]):
@@ -1568,6 +1558,13 @@ func _show_hq_site(site_id: String, confirm_sale := false) -> void:
 	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	info.modulate = COL_DIM
 	contents.add_child(info)
+
+	if bool(offer["owned"]) and not confirm_sale and not _career_ended():
+		var forecast := Button.new()
+		forecast.text = "Squadra e capacità consegne"
+		forecast.pressed.connect(_show_delivery_team.bind(site_id))
+		_style_secondary(forecast)
+		contents.add_child(forecast)
 
 	var action := Button.new()
 	if bool(offer["owned"]):
@@ -1604,6 +1601,81 @@ func _show_hq_site(site_id: String, confirm_sale := false) -> void:
 	_refresh_touch_heights()
 
 
+func _show_delivery_team(site_id: String) -> void:
+	if site_id != String(game.hq_site_id) or site_id.is_empty() or _career_ended():
+		return
+	var offer: Dictionary = game.hq_offer(site_id)
+	var tomorrow := int(game.day) + 1
+	var report: Dictionary = game.delivery_capacity(tomorrow)
+	var contents := _new_modal_contents()
+	contents.add_child(_label("Squadra · %s" % offer["name"], 20))
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size.y = 170
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	contents.add_child(scroll)
+	var rows := VBoxContainer.new()
+	rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rows.add_theme_constant_override("separation", 6)
+	scroll.add_child(rows)
+	var lines := PackedStringArray([
+		"Furgoni %d/%d · Operatori %d/%d · Squadre attive %d" % [
+			game.hq_vehicles, offer["vehicles"], game.hq_staff, offer["staff"], report["teams"]],
+		"€%.2f/giorno: sede €%.2f + flotta €%.2f + stipendi €%.2f" % [
+			game.hq_daily_cost(), offer["upkeep"], game.hq_vehicles * GameData.VEHICLE_UPKEEP,
+			game.hq_staff * GameData.STAFF_WAGE],
+		"Giorno %d · %d/%d clienti coperti · %d/%d unità richieste" % [tomorrow,
+			int(report["requested"]) - report["missed"].size(), report["requested"], report["units"], report["needed"]],
+		"Capacità al giorno: %d fermate, %d unità. Scorte stimate: €%.2f." % [
+			report["max_stops"], report["max_units"], report["cost"]],
+	])
+	if int(report["requested"]) == 0:
+		lines.append("Nessun distributore da rifornire.")
+	elif int(report["teams"]) == 0:
+		lines.append("Per partire servono almeno un furgone e un operatore.")
+	elif game.cash < float(report["cost"]):
+		lines.append("Cassa insufficiente per acquistare tutte le scorte previste.")
+	if not report["missed"].is_empty() and int(report["teams"]) > 0:
+		if game.hq_vehicles < game.hq_staff:
+			lines.append("Il limite sono i furgoni.")
+		elif game.hq_staff < game.hq_vehicles:
+			lines.append("Il limite sono gli operatori.")
+		else:
+			lines.append("La squadra è al limite di carico o fermate.")
+		if int(report["teams"]) >= mini(int(offer["vehicles"]), int(offer["staff"])):
+			lines.append("Per un'altra squadra serve una sede più grande.")
+	for customer in report["missed"]:
+		lines.append("%s · %d unità non coperte" % [customer["name"], customer["units"]])
+	for line in lines:
+		var row := _label(line, 15)
+		row.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		rows.add_child(row)
+	for choice in [
+		["buy_van", "Compra furgone · €%.2f" % GameData.VEHICLE_PRICE],
+		["sell_van", "Vendi furgone · +€%.2f" % GameData.VEHICLE_RESALE],
+		["hire", "Assumi operatore · €%.2f" % GameData.STAFF_HIRE_COST],
+		["dismiss", "Congeda operatore"],
+	]:
+		var button := Button.new()
+		button.text = choice[1]
+		button.disabled = not game.manage_hq(choice[0], true)
+		button.pressed.connect(_manage_delivery_team.bind(String(choice[0]), site_id))
+		_style_secondary(button)
+		rows.add_child(button)
+	var back := Button.new()
+	back.text = "Torna alla sede"
+	back.pressed.connect(_show_hq_site.bind(site_id))
+	_style_secondary(back)
+	contents.add_child(back)
+	_refresh_touch_heights()
+	back.grab_focus()
+
+
+func _manage_delivery_team(action: String, site_id: String) -> void:
+	if site_id == String(game.hq_site_id) and game.manage_hq(action):
+		_show_delivery_team(site_id)
+
+
 func _show_network() -> void:
 	var contents := _new_modal_contents()
 	contents.add_child(_label("La tua rete · ultimi 7 giorni", 20))
@@ -1630,7 +1702,7 @@ func _show_network() -> void:
 	var upkeep := float(game.hq_cost_7d())
 	if not hq.is_empty() or upkeep > 0.0:
 		var title := String(hq.get("name", "Sede venduta"))
-		var upkeep_label := _label("%s · Mantenimento negli ultimi 7 giorni: €%.2f" % [title, upkeep], 15)
+		var upkeep_label := _label("%s · Sede, flotta e stipendi negli ultimi 7 giorni: €%.2f" % [title, upkeep], 15)
 		upkeep_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		upkeep_label.modulate = COL_DIM
 		rows.add_child(upkeep_label)
@@ -1777,6 +1849,20 @@ func _career_ended() -> bool:
 	return game.career_result == "won" or game.career_result == "lost"
 
 
+func _add_contract_capacity(vbox: VBoxContainer, loc_id: String) -> void:
+	if String(game.hq_site_id).is_empty():
+		return
+	var tomorrow := int(game.day) + 1
+	var before: Dictionary = game.delivery_capacity(tomorrow)
+	var after: Dictionary = game.delivery_capacity(tomorrow, loc_id)
+	var coverage := _label("Copertura stimata con un nuovo distributore vuoto: da %d/%d a %d/%d clienti." % [
+		int(before["requested"]) - before["missed"].size(), before["requested"],
+		int(after["requested"]) - after["missed"].size(), after["requested"]], 13)
+	coverage.modulate = COL_ALERT if not after["missed"].is_empty() else COL_DIM
+	coverage.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	vbox.add_child(coverage)
+
+
 func _build_bando_ui(vbox: VBoxContainer, loc: Dictionary) -> void:
 	var lid: String = loc["id"]
 	var durata := int(loc["durata"])
@@ -1792,6 +1878,7 @@ func _build_bando_ui(vbox: VBoxContainer, loc: Dictionary) -> void:
 	var range_max := snappedf(canone_base * GameData.RIVAL_MAX, 0.5)
 
 	vbox.add_child(_label("🏛 Bando pubblico — %s" % loc["name"], 20))
+	_add_contract_capacity(vbox, lid)
 
 	var info1 := _label("%s   ·   Durata: %d giorni" % [_next_traffic_label(loc), durata], 13)
 	info1.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -1883,6 +1970,7 @@ func _build_accordo_ui(vbox: VBoxContainer, loc: Dictionary) -> void:
 	var durata := int(loc["durata"])
 
 	vbox.add_child(_label("🤝 Accordo diretto — %s" % loc["name"], 20))
+	_add_contract_capacity(vbox, lid)
 
 	var info1 := _label("%s   ·   Durata: %d giorni   ·   Nessun canone giornaliero" \
 			% [_next_traffic_label(loc), durata], 13)
@@ -2199,10 +2287,8 @@ func _sync_city_clock(force: bool = false) -> void:
 	city_clock_band.visible = enabled
 	city_activity_layer.show_activity(enabled)
 	if not enabled:
-		city_map.clear_delivery()
 		return
 	var minute := CityRhythm.minute_at(_auto_elapsed / AUTO_DAY_SECONDS)
-	_sync_delivery_visual(minute)
 	var phase := CityRhythm.phase_at(minute)
 	var forecast_day := int(game.day) + 1
 	if force or forecast_day != _city_activity_day or phase != _city_phase:
@@ -2223,60 +2309,6 @@ func _sync_city_clock(force: bool = false) -> void:
 		city_clock_label.text = "%02d:%02d · %s · %s%s" % [
 			minute / 60, minute % 60, CityRhythm.PHASES[phase], _city_hotspots, "" if _auto_running else " · In pausa",
 		]
-
-
-# Aggiorna il percorso e la posizione del furgone sulla mappa durante la
-# giornata in corso. Il tracciato si calcola una volta al giorno (o quando
-# cambia la sede), così il clock non ricostruisce il grafo a ogni frame.
-func _sync_delivery_visual(minute: int) -> void:
-	if String(game.hq_site_id).is_empty() or int(game.world_version) != GameData.CURRENT_WORLD:
-		_delivery_visual_config = {}
-		_delivery_visual_points = []
-		_delivery_visual_day = -1
-		_delivery_visual_hq = ""
-		city_map.clear_delivery()
-		return
-	if _delivery_visual_day != int(game.day) or _delivery_visual_hq != String(game.hq_site_id):
-		_delivery_visual_day = int(game.day)
-		_delivery_visual_hq = String(game.hq_site_id)
-		_delivery_visual_config = game.delivery_config()
-		_delivery_visual_points = _delivery_polyline(_delivery_visual_config)
-		_delivery_visual_start = int(_delivery_visual_config.get("start", DeliveryTrial.START))
-		_delivery_visual_end = int(_delivery_visual_config.get("end", DeliveryTrial.END))
-	if _delivery_visual_points.is_empty():
-		city_map.clear_delivery()
-		return
-	var span := maxi(1, _delivery_visual_end - _delivery_visual_start)
-	var fraction := clampf(float(minute - _delivery_visual_start) / float(span), 0.0, 1.0)
-	city_map.set_delivery_path(_delivery_visual_points, fraction)
-
-
-# Converte il giro previsto (sede -> fermate -> rientro) in una polilinea di
-# coordinate TILE per CityMap, usando le coordinate reali del config.
-func _delivery_polyline(config: Dictionary) -> Array:
-	if config.has("error") or not config.has("points"):
-		return []
-	var coords: Dictionary = config["points"]
-	var depot := String(config.get("depot", ""))
-	var nodes: Array = [depot]
-	var trial := DeliveryTrial.new(config)
-	trial.advance_to(trial.limit)
-	for stop in trial.report()["stops"]:
-		for leg in stop["route"]:
-			var a := String(leg[0])
-			var b := String(leg[1])
-			if a != String(nodes.back()):
-				nodes.append(a)
-			nodes.append(b)
-	var last := String(nodes.back())
-	var back := DeliveryTrial._path(last, depot, config.get("roads", []))
-	for leg in back["legs"]:
-		nodes.append(String(leg[1]))
-	var out: Array = []
-	for id in nodes:
-		if coords.has(id):
-			out.append(coords[id] as Vector2)
-	return out
 
 
 # Flag `broken` dei distributori, allineato all'ordine di game.locations.

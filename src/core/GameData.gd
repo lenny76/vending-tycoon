@@ -49,12 +49,18 @@ const HQ_RESALE_FRACTION := 0.70
 
 # I lotti fisici stanno in MapData; qui si bilanciano acquisto e costi fissi.
 const HQ_SITES := {
-	"hq_centro": {"name": "Garage centrale", "price": 330.0, "upkeep": 11.0, "vehicles": 1},
-	"hq_quartiere": {"name": "Deposito di quartiere", "price": 400.0, "upkeep": 8.0, "vehicles": 2},
-	"hq_periferia": {"name": "Capannone periferico", "price": 480.0, "upkeep": 6.0, "vehicles": 3},
+	"hq_centro": {"name": "Garage centrale", "price": 330.0, "upkeep": 11.0, "vehicles": 1, "staff": 1},
+	"hq_quartiere": {"name": "Deposito di quartiere", "price": 400.0, "upkeep": 8.0, "vehicles": 2, "staff": 2},
+	"hq_periferia": {"name": "Capannone periferico", "price": 480.0, "upkeep": 6.0, "vehicles": 3, "staff": 4},
 }
 # Unità consegnabili per veicolo in un giro giornaliero (capienza furgone).
-const VEHICLE_CAPACITY := 40
+const VEHICLE_CAPACITY := 80
+const VEHICLE_STOPS := 4
+const VEHICLE_PRICE := 180.0
+const VEHICLE_RESALE := 126.0
+const VEHICLE_UPKEEP := 4.0
+const STAFF_HIRE_COST := 25.0
+const STAFF_WAGE := 14.0
 
 static func weekday(on_day: int) -> String:
 	return WEEKDAYS[posmod(on_day - 1, WEEKDAYS.size())]
