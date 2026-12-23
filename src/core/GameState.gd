@@ -44,6 +44,19 @@ extends Node
 # I delta di reputazione della simulazione sono costanti di GameData
 # (REP_SOLD_OUT_BONUS, REP_NOSALE_PENALTY, REP_LOSS_PENALTY). Nessun campo
 # nuovo nello snapshot: SCHEMA_VERSION resta 1.
+#
+# Priorità e riepilogo consegne (v0.8.3): ogni locazione con distributore
+# può avere una priorità di consegna ("high"/"normal"/"low", default
+# "normal") che ordina il piano del giro automatico PRIMA delle scorte e
+# degli id (delivery_capacity). Le priorità si impostano con
+# set_delivery_priority(), si persistono nel campo OPZIONALE "priorita"
+# dello snapshot (i salvataggi v1 senza il campo restano validi: tutto
+# normale), si azzerano con la nuova partita e con la perdita della
+# concessione (un nuovo distributore riparte da "normal").
+# last_delivery_report è il consuntivo GIORALIERO del giro automatico
+# (day, stops, missed con ragione in italiano, cost reale): è solo in
+# memoria, NON si persiste; si svuota con nuova partita, caricamento e
+# nei giorni senza sede, per non mostrare mai un riepilogo obsoleto.
 # ---------------------------------------------------------------------------
 
 signal changed
@@ -55,8 +68,21 @@ const CityRhythm := preload("res://src/core/CityRhythm.gd")
 # Finestra mobile di location_finances: ultimi N giorni, giorno corrente incluso.
 const FINANCE_WINDOW_DAYS := 7
 const HQ_FINANCE_ID := "@sede"
+# Valori validi della priorità di consegna (v0.8.3), dall'ordine di scelta
+# più urgente a quello meno urgente.
+const DELIVERY_PRIORITIES := ["high", "normal", "low"]
+# Ragioni italiane del riepilogo consegne (v0.8.3): perché un cliente è
+# rimasto scoperto. Carico/fermate le assegna il piano (delivery_capacity),
+# assenza squadra e cassa le applica il giro automatico (_auto_deliver).
+const MISS_REASON_NO_TEAM := "nessuna squadra operativa in sede"
+const MISS_REASON_STOPS := "fermate esaurite: il giro ha raggiunto il numero massimo di soste"
+const MISS_REASON_LOAD := "carico esaurito: la squadra non può portare altre unità"
+const MISS_REASON_CASH := "cassa insufficiente per acquistare le scorte"
 
-var cash := 600.0
+# Budget iniziale: unico punto di verità GameData.STARTING_CASH (v0.8.3,
+# in sviluppo: i test di economia/salvataggio lo aspettano come cassa di
+# partenza di una nuova partita).
+var cash := GameData.STARTING_CASH
 var day := 1
 var reputation := 50.0
 var career_result := "active"
@@ -71,9 +97,28 @@ var world_version := GameData.LEGACY_WORLD
 var hq_site_id := ""
 var hq_vehicles := 0
 var hq_staff := 0
+# Distributori pronti in magazzino (slice "magazzino", in sviluppo): limitati
+# dai posti del lotto sede (GameData.HQ_SITES[...].storage) e persistiti nel
+# campo "hq_machines" dello snapshot. Lo stato serve già a CareerRules
+# (can_recover); la gestione acquisti/installazioni (manage_warehouse) è
+# demandata alla slice dedicata — vedi il contratto riportato all'orchestratore.
+var hq_machines := 0
 
 var locations: Array = []
 var log_lines: Array[String] = []
+
+# Priorità di consegna per locazione (v0.8.3): chiavi = id locazione, valori
+# "high"/"normal"/"low". Assente => "normal". Persistita nel campo
+# OPZIONALE "priorita" dello snapshot; azzerata alla perdita della
+# concessione (vedi _release_location) e con la nuova partita.
+var delivery_priorities: Dictionary = {}
+
+# Consuntivo dell'ultimo giro automatico di consegne (v0.8.3), SOLO in
+# memoria (non si persiste): {"day": int, "stops": Array di
+# {id,name,units}, "missed": Array di {id,name,units,reason}, "cost":
+# float}. Vuoto finché non c'è stata una sessione con sede; si svuota a
+# nuova partita, al caricamento e nei giorni senza sede.
+var last_delivery_report: Dictionary = {}
 
 # Storico finanziario mobile per locazione (v0.3.0). Chiave: id locazione;
 # valore: Array di record giornalieri, uno per giorno con attività:
@@ -133,6 +178,9 @@ func start_new_game(seed: int = 0) -> Error:
 	var previous_hq := hq_site_id
 	var previous_vehicles := hq_vehicles
 	var previous_staff := hq_staff
+	var previous_machines := hq_machines
+	var previous_priorities: Dictionary = delivery_priorities.duplicate()
+	var previous_report: Dictionary = last_delivery_report.duplicate(true)
 	_reset_state()
 	self.seed = _resolve_seed(seed)
 	var err := SaveSystem.write_snapshot(_build_snapshot())
@@ -150,6 +198,9 @@ func start_new_game(seed: int = 0) -> Error:
 		hq_site_id = previous_hq
 		hq_vehicles = previous_vehicles
 		hq_staff = previous_staff
+		hq_machines = previous_machines
+		delivery_priorities = previous_priorities
+		last_delivery_report = previous_report
 		save_failed.emit(err)
 		return err
 	_session_active = true
@@ -198,6 +249,9 @@ func load_saved_game() -> Error:
 	hq_site_id = String(snapshot.get("hq_site_id", ""))
 	hq_vehicles = int(snapshot.get("hq_vehicles", 0))
 	hq_staff = int(snapshot.get("hq_staff", 0))
+	# Distributori pronti in magazzino: campo OPZIONALE (assente => 0,
+	# salvataggi precedenti alla slice "magazzino").
+	hq_machines = int(snapshot.get("hq_machines", 0))
 	_apply_snapshot(snapshot)
 	_session_active = true
 	_autosave_suspended = true
@@ -223,7 +277,7 @@ func _persist() -> Error:
 
 
 func _reset_state() -> void:
-	cash = 600.0
+	cash = GameData.STARTING_CASH
 	day = 1
 	reputation = 50.0
 	career_result = "active"
@@ -233,6 +287,9 @@ func _reset_state() -> void:
 	hq_site_id = ""
 	hq_vehicles = 0
 	hq_staff = 0
+	hq_machines = 0
+	delivery_priorities.clear()
+	last_delivery_report = {}
 	log_lines.clear()
 	finanze_storico.clear()
 	_init_locations()
@@ -278,8 +335,10 @@ func _build_snapshot() -> Dictionary:
 		"hq_site_id": hq_site_id,
 		"hq_vehicles": hq_vehicles,
 		"hq_staff": hq_staff,
+		"hq_machines": hq_machines,
 		"locations": locs,
 		"finanze": _serialize_finanze(),
+		"priorita": _serialize_priorities(),
 		"log_lines": log_lines.duplicate(),
 	}
 
@@ -301,6 +360,18 @@ func _serialize_finanze() -> Dictionary:
 				"maintenance": _round2(float(r["maintenance"])),
 			})
 		out[String(loc_id)] = recs
+	return out
+
+
+# Serializza le priorità di consegna non standard (v0.8.3): solo le voci
+# diverse da "normal" (il default), per tenere il file piccolo. Assente nel
+# caricamento => tutto "normal" (compatibilità con i salvataggi v1).
+func _serialize_priorities() -> Dictionary:
+	var out := {}
+	for loc_id in delivery_priorities:
+		var priority := String(delivery_priorities[loc_id])
+		if priority != "normal":
+			out[String(loc_id)] = priority
 	return out
 
 
@@ -345,6 +416,11 @@ func _apply_snapshot(snapshot: Dictionary) -> void:
 	while log_lines.size() > MAX_LOG_LINES:
 		log_lines.pop_front()
 	_apply_finanze(snapshot.get("finanze", null))
+	_apply_priorities(snapshot.get("priorita", null))
+	# Il consuntivo delle consegne vive solo in memoria (non si persiste):
+	# dopo un caricamento non c'è un giro di oggi da mostrare, e il primo
+	# advance_day lo riscrive.
+	last_delivery_report = {}
 
 
 # Ripristina lo storico finanziario dallo snapshot. Il campo è OPZIONALE:
@@ -367,6 +443,19 @@ func _apply_finanze(fin: Variant) -> void:
 				"maintenance": float(r["maintenance"]),
 			})
 		finanze_storico[String(loc_id)] = recs
+
+
+# Ripristina le priorità di consegna dallo snapshot (campo OPZIONALE
+# "priorita"). Assente o null => nessuna voce memorizzata: delivery_priority
+# restituisce il default "normal" per ogni locazione. La validazione
+# strutturale è già avvenuta in SaveSystem.validate_snapshot.
+func _apply_priorities(pri: Variant) -> void:
+	delivery_priorities.clear()
+	if pri == null or typeof(pri) != TYPE_DICTIONARY:
+		return
+	var d: Dictionary = pri
+	for loc_id in d:
+		delivery_priorities[String(loc_id)] = String(d[loc_id])
 
 
 func _init_locations() -> void:
@@ -524,6 +613,9 @@ func abandon_concession(loc_id: String) -> void:
 func _release_location(loc: Dictionary) -> void:
 	loc["unlocked"] = false
 	loc["machine"] = null
+	# La priorità appartiene alla concessione: perso il distributore, un
+	# nuovo installatore riparte dal default "normal" (nessuna eredità).
+	delivery_priorities.erase(String(loc["id"]))
 	var c: Dictionary = loc["concessione"]
 	c["attiva"] = false
 	c["scaduta"] = false
@@ -603,6 +695,7 @@ func hq_offer(site_id: String) -> Dictionary:
 	offer["resale"] = _round2(float(site["price"]) * GameData.HQ_RESALE_FRACTION)
 	if offer["owned"]:
 		offer["resale"] += hq_vehicles * GameData.VEHICLE_RESALE
+		offer["resale"] += hq_machines * GameData.MACHINE_WAREHOUSE_RESALE
 	return offer
 
 
@@ -626,6 +719,9 @@ func sell_hq(site_id: String) -> bool:
 	hq_site_id = ""
 	hq_vehicles = 0
 	hq_staff = 0
+	hq_machines = 0
+	# Consuntivo consegne: senza sede non c'è giro, mai un riepilogo obsoleto.
+	last_delivery_report = {}
 	cash += float(offer["resale"])
 	_log("Sede venduta: %s (+€%.2f)." % [offer["name"], offer["resale"]])
 	changed.emit()
@@ -639,6 +735,32 @@ func hq_cost_7d() -> float:
 func hq_daily_cost() -> float:
 	var offer := hq_offer(hq_site_id)
 	return float(offer.get("upkeep", 0.0)) + hq_vehicles * GameData.VEHICLE_UPKEEP + hq_staff * GameData.STAFF_WAGE
+
+
+func manage_warehouse(action: String, preview := false) -> bool:
+	var offer := hq_offer(hq_site_id)
+	if offer.is_empty() or career_result not in ["active", "sandbox"]:
+		return false
+	match action:
+		"buy":
+			if cash < GameData.MACHINE_COST or hq_machines >= int(offer["storage"]):
+				return false
+			if not preview:
+				hq_machines += 1
+				cash -= GameData.MACHINE_COST
+				_log("Distributore acquistato per il magazzino (-€%.2f)." % GameData.MACHINE_COST)
+		"sell":
+			if hq_machines <= 0:
+				return false
+			if not preview:
+				hq_machines -= 1
+				cash += GameData.MACHINE_WAREHOUSE_RESALE
+				_log("Distributore venduto dal magazzino (+€%.2f)." % GameData.MACHINE_WAREHOUSE_RESALE)
+		_:
+			return false
+	if not preview:
+		changed.emit()
+	return true
 
 
 func manage_hq(action: String, preview := false) -> bool:
@@ -684,7 +806,52 @@ func manage_hq(action: String, preview := false) -> bool:
 	return true
 
 
+# --- Priorità di consegna (v0.8.3) ----------------------------------------------
+
+# Priorità di consegna di una locazione: "high"/"normal"/"low" (default
+# "normal"). Locazione sconosciuta o senza voce memorizzata => "normal".
+func delivery_priority(location_id: String) -> String:
+	if delivery_priorities.has(location_id):
+		return String(delivery_priorities[location_id])
+	return "normal"
+
+
+# Imposta la priorità di consegna. Riuscita solo con locazione nota,
+# distributore installato e carriera attiva/sandbox; il valore deve essere in
+# DELIVERY_PRIORITIES. Ritorna true (ed emette "changed", con autosave) solo
+# se la priorità CAMBIA davvero: le chiamate ridondanti sono no-op.
+func set_delivery_priority(location_id: String, priority: String) -> bool:
+	var loc := _location(location_id)
+	if loc.is_empty() or loc["machine"] == null:
+		return false
+	if career_result not in ["active", "sandbox"]:
+		return false
+	if not DELIVERY_PRIORITIES.has(priority):
+		return false
+	if delivery_priority(location_id) == priority:
+		return false
+	delivery_priorities[location_id] = priority
+	_log("Priorità di consegna per %s: %s." % [loc["name"], _priority_label(priority)])
+	changed.emit()
+	return true
+
+
+# Etichetta italiana della priorità (registro only, mai persistita).
+static func _priority_label(priority: String) -> String:
+	match priority:
+		"high":
+			return "alta"
+		"low":
+			return "bassa"
+		_:
+			return "normale"
+
+
 # Piano aggregato: nessuna distanza o tappa stradale influenza la carriera.
+# L'ordine di rifornimento segue la priorità di consegna (alta → normale →
+# bassa), a parità di priorità le macchine più povere di scorte, a parità di
+# scorte gli id alfabetici. Il cliente ipotetico del preventivo (candidate_id,
+# macchina appena installata e vuota) conta come priorità "normal".
 func delivery_capacity(on_day: int, candidate_id := "") -> Dictionary:
 	var teams := mini(hq_vehicles, hq_staff)
 	var max_stops := teams * GameData.VEHICLE_STOPS
@@ -700,16 +867,24 @@ func delivery_capacity(on_day: int, candidate_id := "") -> Dictionary:
 			continue
 		var product := GameData.product_by_id(String(m["product_id"]))
 		candidates.append({"id": loc["id"], "name": loc["name"], "stock": stock,
-			"need": GameData.MACHINE_CAPACITY - stock, "price": float(product["cost"])})
+			"need": GameData.MACHINE_CAPACITY - stock, "price": float(product["cost"]),
+			"priority": delivery_priority(String(loc["id"]))})
 	# Il preventivo del contratto ipotizza la macchina standard appena
 	# installata e vuota, senza comprare il contratto né alterare le scorte.
 	if not candidate_id.is_empty():
 		var candidate := _location(candidate_id)
 		if not candidate.is_empty() and not candidate["unlocked"]:
 			candidates.append({"id": candidate_id, "name": candidate["name"], "stock": 0,
-				"need": GameData.MACHINE_CAPACITY, "price": float(GameData.product_by_id("water")["cost"])})
+				"need": GameData.MACHINE_CAPACITY, "price": float(GameData.product_by_id("water")["cost"]),
+				"priority": "normal"})
 	candidates.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
-		return int(a["stock"]) < int(b["stock"]) if a["stock"] != b["stock"] else String(a["id"]) < String(b["id"]))
+		var pa := DELIVERY_PRIORITIES.find(String(a["priority"]))
+		var pb := DELIVERY_PRIORITIES.find(String(b["priority"]))
+		if pa != pb:
+			return pa < pb
+		if int(a["stock"]) != int(b["stock"]):
+			return int(a["stock"]) < int(b["stock"])
+		return String(a["id"]) < String(b["id"]))
 	var stops: Array[Dictionary] = []
 	var missed: Array[Dictionary] = []
 	var used := 0
@@ -724,9 +899,14 @@ func delivery_capacity(on_day: int, candidate_id := "") -> Dictionary:
 			used += units
 			cost += units * float(customer["price"])
 		if units < demand:
-			missed.append({"name": customer["name"], "units": demand - units})
+			# Ragione del buco (v0.8.3): senza soste il giro ha saturato le
+			# fermate, altrimenti ha finito il carico disponibile.
+			var reason := MISS_REASON_STOPS if stops.size() >= max_stops else MISS_REASON_LOAD
+			missed.append({"id": customer["id"], "name": customer["name"],
+				"units": demand - units, "reason": reason})
 	return {"teams": teams, "max_stops": max_stops, "max_units": max_units, "requested": candidates.size(),
-		"needed": needed, "stops": stops, "missed": missed, "units": used, "cost": _round2(cost)}
+		"needed": needed, "stops": stops, "missed": missed, "units": used, "cost": _round2(cost),
+		"customers": candidates}
 
 
 # Costo del carburante dei giri automatici negli ultimi 7 giorni (voce
@@ -743,11 +923,15 @@ func buy_machine(location_id: String) -> void:
 		_log("Concessione sospesa a %s: rinnova prima di piazzare un distributore." % loc["name"])
 		changed.emit()
 		return
-	if cash < GameData.MACHINE_COST:
+	var from_warehouse := hq_machines > 0
+	if not from_warehouse and cash < GameData.MACHINE_COST:
 		_log("Fondi insufficienti per il distributore (€%.2f)." % GameData.MACHINE_COST)
 		changed.emit()
 		return
-	cash -= GameData.MACHINE_COST
+	if from_warehouse:
+		hq_machines -= 1
+	else:
+		cash -= GameData.MACHINE_COST
 	loc["machine"] = {
 		"product_id": "water",
 		"stock": 0,
@@ -755,7 +939,10 @@ func buy_machine(location_id: String) -> void:
 		"condition": 100.0,
 		"broken": false,
 	}
-	_log("Nuovo distributore a %s (-€%.2f). Riforniscilo!" % [loc["name"], GameData.MACHINE_COST])
+	if from_warehouse:
+		_log("Distributore installato dal magazzino a %s. Riforniscilo!" % loc["name"])
+	else:
+		_log("Nuovo distributore a %s (-€%.2f). Riforniscilo!" % [loc["name"], GameData.MACHINE_COST])
 	changed.emit()
 
 
@@ -838,18 +1025,40 @@ var _day_delivery_cost := 0.0
 
 # Rifornimento del mattino entro la capacità aggregata delle squadre.
 # Applica solo scorte e costi; le vendite restano quelle di _simulate_machine.
+# Costruisce inoltre last_delivery_report (v0.8.3): il consuntivo del giro
+# (day, soste, clienti scoperti con ragione in italiano, costo reale). È
+# esposto anche senza squadre purché ci sia una sede; si svuota nei giorni
+# senza sede, così la UI non mostra mai un riepilogo obsoleto.
 func _auto_deliver() -> void:
 	_day_delivery_cost = 0.0
 	if hq_site_id.is_empty() or world_version != GameData.CURRENT_WORLD:
+		# Giorno senza sede: nessun giro, nessun consuntivo.
+		last_delivery_report = {}
 		return
-	var report := delivery_capacity(day)
-	if report["stops"].is_empty():
+	var plan := delivery_capacity(day)
+	var customers: Array = plan["customers"]
+	var total_cost := float(plan["cost"])
+	var summary := {"day": day, "stops": [], "missed": [], "cost": 0.0}
+	if int(plan["teams"]) <= 0:
+		# Nessuna squadra operativa: nessuno serve nessuno, tutti i clienti
+		# restano scoperti con le unità che avevano richiesto.
+		for customer in customers:
+			summary["missed"].append({"id": String(customer["id"]), "name": String(customer["name"]),
+				"units": int(customer["need"]), "reason": MISS_REASON_NO_TEAM})
+		last_delivery_report = summary
+		if not summary["missed"].is_empty():
+			_log("Consegne: nessuna squadra operativa in sede — nessun cliente servito.")
 		return
-	var total_cost := float(report["cost"])
-	if _round2(cash) < total_cost:
+	if total_cost > 0.0 and _round2(cash) < total_cost:
+		# I fondi bloccano tutto il piano: 0 consegne reali, tutti i clienti
+		# scoperti con le unità richieste.
+		for customer in customers:
+			summary["missed"].append({"id": String(customer["id"]), "name": String(customer["name"]),
+				"units": int(customer["need"]), "reason": MISS_REASON_CASH})
+		last_delivery_report = summary
 		_log("⚠ Consegne sospese: servono €%.2f per acquistare le scorte." % total_cost)
 		return
-	for delivery in report["stops"]:
+	for delivery in plan["stops"]:
 		var loc := _location(String(delivery["id"]))
 		var units := int(delivery["units"])
 		var prod := GameData.product_by_id(String(loc["machine"]["product_id"]))
@@ -858,8 +1067,17 @@ func _auto_deliver() -> void:
 		var rec := _finance_record(String(loc["id"]))
 		rec["stock_cost"] = float(rec["stock_cost"]) + cost
 		_log("🚚 Consegna automatica a %s: +%d unità (-€%.2f)." % [loc["name"], units, cost])
-	if not report["missed"].is_empty():
-		_log("Consegne: %d distributori non coperti del tutto." % report["missed"].size())
+		summary["stops"].append({"id": String(delivery["id"]), "name": String(delivery["name"]), "units": units})
+	for missed in plan["missed"]:
+		summary["missed"].append({"id": String(missed["id"]), "name": String(missed["name"]),
+			"units": int(missed["units"]), "reason": String(missed["reason"])})
+	summary["cost"] = _round2(total_cost)
+	last_delivery_report = summary
+	if not plan["missed"].is_empty():
+		_log("Consegne: %d distributori non coperti del tutto." % plan["missed"].size())
+	if not summary["stops"].is_empty() or not summary["missed"].is_empty():
+		_log("📦 Riepilogo consegne giorno %d: %d soste · %d clienti scoperti · scorte €%.2f." \
+				% [day, summary["stops"].size(), summary["missed"].size(), total_cost])
 	cash -= total_cost
 	_day_delivery_cost = total_cost
 
@@ -1093,7 +1311,7 @@ func stall_indicator() -> Dictionary:
 			continue
 		active += 1
 		if loc["machine"] == null:
-			needed = minf(needed, GameData.MACHINE_COST + _cheapest_restock())
+			needed = minf(needed, (0.0 if hq_machines > 0 else GameData.MACHINE_COST) + _cheapest_restock())
 			continue
 		var m: Dictionary = loc["machine"]
 		if not bool(m["broken"]) and int(m["stock"]) > 0:

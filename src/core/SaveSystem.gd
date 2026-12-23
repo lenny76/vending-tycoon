@@ -21,6 +21,13 @@ extends RefCounted
 # gli snapshot senza "seed" restano validi e si caricano con seed 0 (layout
 # predefinito/legacy); se presente deve essere un intero in [0, 2147483647].
 #
+# Da v0.8.3 lo snapshot include inoltre i campi OPZIONALI "priorita" (map di
+# id locazione -> "high"/"normal"/"low", priorità di consegna: assente =>
+# tutto "normal") e "hq_machines" (distributori pronti in magazzino: assente
+# => 0). Stessa regola di compatibilità: gli snapshot v1 senza questi campi
+# restano validi; se presenti, la loro forma è validata prima di applicare
+# lo snapshot. SCHEMA_VERSION resta 1.
+#
 # Scrittura atomica: file temporaneo -> il salvataggio precedente diventa
 # backup -> sostituzione del file principale. Se la sostituzione fallisce il
 # salvataggio precedente viene ripristinato: non si perdono mai progressi.
@@ -141,6 +148,12 @@ static func validate_snapshot(data: Variant) -> Error:
 		var s: Variant = dict["seed"]
 		if not _is_int(s) or int(s) < 0 or int(s) > 2147483647:
 			return ERR_FILE_CORRUPT
+	# Campo opzionale (v0.8.3): priorità di consegna per locazione. Assente =>
+	# tutte le locazioni a priorità "normal" (salvataggi v1 precedenti). Se
+	# presente, chiavi stringa (id locazione) e valori in high/normal/low.
+	var pri: Variant = dict.get("priorita", null)
+	if pri != null and not _validate_priorities(pri):
+		return ERR_FILE_CORRUPT
 	# Assente nei salvataggi precedenti: mantieni geometria e locazioni v1.
 	var world: Variant = dict.get("world_version", GameData.LEGACY_WORLD)
 	if not _is_int(world) or int(world) not in [GameData.LEGACY_WORLD, GameData.CURRENT_WORLD]:
@@ -149,6 +162,9 @@ static func validate_snapshot(data: Variant) -> Error:
 	if not hq is String or (not hq.is_empty() and (int(world) != GameData.CURRENT_WORLD or not GameData.HQ_SITES.has(hq))):
 		return ERR_FILE_CORRUPT
 	var site: Dictionary = GameData.HQ_SITES.get(hq, {})
+	var machines: Variant = dict.get("hq_machines", 0)
+	if not _is_int(machines) or int(machines) < 0 or int(machines) > int(site.get("storage", 0)):
+		return ERR_FILE_CORRUPT
 	for key in ["vehicles", "staff"]:
 		var count: Variant = dict.get("hq_" + key, 0)
 		if not _is_int(count) or int(count) < 0 or int(count) > int(site.get(key, 0)):
@@ -241,6 +257,21 @@ static func _validate_finance_record(r: Variant) -> bool:
 	for key in ["revenue", "stock_cost", "rent", "maintenance"]:
 		var v: Variant = rec.get(key, null)
 		if not _is_finite(v) or float(v) < 0.0:
+			return false
+	return true
+
+
+# Priorità di consegna (campo opzionale v0.8.3): chiavi = id locazione
+# (stringa), valori = "high"/"normal"/"low". Validazione strutturale: tipo e
+# valori ammissibili. Non muta nulla.
+static func _validate_priorities(pri: Variant) -> bool:
+	if typeof(pri) != TYPE_DICTIONARY:
+		return false
+	var d: Dictionary = pri
+	for loc_id in d:
+		if typeof(loc_id) != TYPE_STRING:
+			return false
+		if typeof(d[loc_id]) != TYPE_STRING or String(d[loc_id]) not in ["high", "normal", "low"]:
 			return false
 	return true
 

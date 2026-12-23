@@ -2,6 +2,14 @@
 
 Le novità e le correzioni rilevanti per chi gioca vengono raccolte sotto **In sviluppo** fino al prossimo rilascio. Al rilascio, le voci passano in una sezione con numero di versione e data.
 
+## 0.8.4 - 2026-12-23
+
+- **Grafica della città:** edifici compatti visti dall’alto, sulla griglia, con tetti riconoscibili, piazze alberate e insegne più leggibili.
+- **Più concessioni nella stessa città:** gli isolati sono suddivisi in lotti più piccoli e cliccabili; sulla mappa 128×80 ci sono 24 strutture servibili invece di 12.
+- **Priorità di consegna:** assegna una priorità ai distributori e verifica in sede cosa è stato consegnato e perché alcune macchine sono rimaste senza rifornimento.
+- **Magazzino della sede:** compra distributori in anticipo e installali nei contratti attivi senza pagare due volte.
+- **Budget iniziale di €1.200:** puoi avviare subito una squadra e servire il primo distributore, con un margine per gli imprevisti.
+
 ## 0.8.3 - 2026-12-23
 
 - **Squadre di consegna:** compra i furgoni e assumi gli operatori nel limite dei posti in sede. Controlla copertura, scorte previste e spese giornaliere senza pianificare itinerari.

@@ -32,7 +32,7 @@ func _run() -> void:
 	_check(app.city_map._district_by_id("stadium").is_empty(), "la città storica non mostra le strutture nuove")
 	app.seed_input.text = "12345"
 	app._start_new_game()
-	_check(app.playing and game.world_version == 2 and game.locations.size() == 12, "nuova partita: dodici strutture")
+	_check(app.playing and game.world_version == 2 and game.locations.size() == 24, "nuova partita: ventiquattro strutture")
 	var map = app.city_map
 	_check(map._layout["grid_w"] == 128 and map._layout["grid_h"] == 80 \
 			and map.camera.position == Vector2(1024, 640), "la camera si centra sulla nuova griglia")
@@ -63,6 +63,16 @@ func _run() -> void:
 	_check(game.city_activity(6, 0)["station"] > game.city_activity(6, 3)["station"] \
 			and game.city_activity(6, 3)["gym"] > game.city_activity(6, 0)["gym"], "Stazione al mattino e Palestra la sera")
 	_check(SaveSystem.load_snapshot()["snapshot"].get("world_version") == 2, "versione città persistita")
+	# Un salvataggio della mappa espansa precedente contiene solo le prime
+	# dodici locazioni. Aprendolo, i lotti nuovi devono partire liberi.
+	var old_expanded: Dictionary = game._build_snapshot()
+	var saved_locations: Array = old_expanded["locations"]
+	old_expanded["locations"] = saved_locations.slice(0, 12)
+	_check(SaveSystem.write_snapshot(old_expanded) == OK and game.load_saved_game() == OK,
+			"caricamento di un salvataggio v2 con dodici lotti")
+	var new_location: Dictionary = game._location("market")
+	_check(game.locations.size() == 24 and not new_location.is_empty() and not bool(new_location["unlocked"]),
+			"il vecchio salvataggio riceve i nuovi lotti senza contratti attivi")
 	legacy["world_version"] = 999
 	_check(SaveSystem.validate_snapshot(legacy) == ERR_FILE_CORRUPT, "versione ignota rifiutata")
 

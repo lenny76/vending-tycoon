@@ -1,0 +1,190 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="288" height="288" viewBox="0 0 288 288">
+  <title>Vending Tycoon — città zenitale</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <rect id="Stazione___Ombra_al_suolo" data-name="Stazione / Ombra al suolo" x="14" y="18" width="50" height="42" fill="#182e38" opacity="0.55"/>
+    <rect id="Stazione___Cordolo" data-name="Stazione / Cordolo" x="11" y="15" width="50" height="42" fill="#365d77"/>
+    <rect id="Stazione___Superficie" data-name="Stazione / Superficie" x="13" y="17" width="46" height="38" fill="#7099aa"/>
+    <rect id="Stazione___Parapetto_a_nord" data-name="Stazione / Parapetto a nord" x="13" y="17" width="46" height="3" fill="#c2e0d9"/>
+    <rect id="Stazione___Parapetto_a_ovest" data-name="Stazione / Parapetto a ovest" x="13" y="20" width="3" height="35" fill="#c2e0d9"/>
+    <rect id="Stazione___Binario" data-name="Stazione / Binario" x="19" y="23" width="34" height="13" fill="#365d77"/>
+    <rect id="Stazione___Rotaia" data-name="Stazione / Rotaia" x="21" y="26" width="30" height="2" fill="#c2e0d9"/>
+    <rect id="Stazione___Rotaia-2" data-name="Stazione / Rotaia" x="21" y="32" width="30" height="2" fill="#c2e0d9"/>
+    <rect id="Stazione___Pensilina" data-name="Stazione / Pensilina" x="16" y="41" width="40" height="9" fill="#d7c391"/>
+    <rect id="Stazione___Lucernario_pensilina" data-name="Stazione / Lucernario pensilina" x="19" y="44" width="34" height="3" fill="#365d77"/>
+    <rect id="Ufficio___Ombra_al_suolo" data-name="Ufficio / Ombra al suolo" x="92" y="19" width="38" height="39" fill="#182e38" opacity="0.55"/>
+    <rect id="Ufficio___Cordolo" data-name="Ufficio / Cordolo" x="89" y="16" width="38" height="39" fill="#465e7b"/>
+    <rect id="Ufficio___Superficie" data-name="Ufficio / Superficie" x="91" y="18" width="34" height="35" fill="#869eb9"/>
+    <rect id="Ufficio___Parapetto_a_nord" data-name="Ufficio / Parapetto a nord" x="91" y="18" width="34" height="3" fill="#d3eff0"/>
+    <rect id="Ufficio___Parapetto_a_ovest" data-name="Ufficio / Parapetto a ovest" x="91" y="21" width="3" height="32" fill="#d3eff0"/>
+    <rect id="Ufficio___Terrazza" data-name="Ufficio / Terrazza" x="96" y="24" width="24" height="23" fill="#577592"/>
+    <rect id="Ufficio___Lucernario" data-name="Ufficio / Lucernario" x="99" y="27" width="18" height="7" fill="#a4cedd"/>
+    <rect id="Ufficio___Ventola" data-name="Ufficio / Ventola" x="111" y="39" width="8" height="7" fill="#465e7b"/>
+    <rect id="Ufficio___Griglia" data-name="Ufficio / Griglia" x="113" y="41" width="4" height="3" fill="#d3eff0"/>
+    <rect id="Parco___Ombra_al_suolo" data-name="Parco / Ombra al suolo" x="159" y="15" width="48" height="48" fill="#182e38" opacity="0.55"/>
+    <rect id="Parco___Cordolo" data-name="Parco / Cordolo" x="156" y="12" width="48" height="48" fill="#4f7258"/>
+    <rect id="Parco___Superficie" data-name="Parco / Superficie" x="158" y="14" width="44" height="44" fill="#8aa766"/>
+    <rect id="Parco___Vialetto_verticale" data-name="Parco / Vialetto verticale" x="178" y="14" width="4" height="44" fill="#e2d3a9"/>
+    <rect id="Parco___Vialetto_orizzontale" data-name="Parco / Vialetto orizzontale" x="158" y="34" width="44" height="4" fill="#e2d3a9"/>
+    <rect id="Parco___Fontana" data-name="Parco / Fontana" x="172" y="28" width="16" height="16" fill="#e2d3a9"/>
+    <rect id="Parco___Acqua" data-name="Parco / Acqua" x="175" y="31" width="10" height="10" fill="#6dabc0"/>
+    <rect id="Parco___Riflesso" data-name="Parco / Riflesso" x="178" y="34" width="4" height="4" fill="#d1efea"/>
+    <rect id="Parco___Ombra_albero" data-name="Parco / Ombra albero" x="163" y="19" width="10" height="9" fill="#324b45" opacity="0.65"/>
+    <rect id="Parco___Chioma" data-name="Parco / Chioma" x="161" y="19" width="10" height="6" fill="#477b59"/>
+    <rect id="Parco___Chioma-2" data-name="Parco / Chioma" x="163" y="17" width="6" height="10" fill="#477b59"/>
+    <rect id="Parco___Chioma_chiara" data-name="Parco / Chioma chiara" x="163" y="19" width="5" height="4" fill="#9ab976"/>
+    <rect id="Parco___Ombra_albero-2" data-name="Parco / Ombra albero" x="191" y="19" width="10" height="9" fill="#324b45" opacity="0.65"/>
+    <rect id="Parco___Chioma-3" data-name="Parco / Chioma" x="189" y="19" width="10" height="6" fill="#477b59"/>
+    <rect id="Parco___Chioma-4" data-name="Parco / Chioma" x="191" y="17" width="6" height="10" fill="#477b59"/>
+    <rect id="Parco___Chioma_chiara-2" data-name="Parco / Chioma chiara" x="191" y="19" width="5" height="4" fill="#9ab976"/>
+    <rect id="Parco___Ombra_albero-3" data-name="Parco / Ombra albero" x="163" y="47" width="10" height="9" fill="#324b45" opacity="0.65"/>
+    <rect id="Parco___Chioma-5" data-name="Parco / Chioma" x="161" y="47" width="10" height="6" fill="#477b59"/>
+    <rect id="Parco___Chioma-6" data-name="Parco / Chioma" x="163" y="45" width="6" height="10" fill="#477b59"/>
+    <rect id="Parco___Chioma_chiara-3" data-name="Parco / Chioma chiara" x="163" y="47" width="5" height="4" fill="#9ab976"/>
+    <rect id="Parco___Ombra_albero-4" data-name="Parco / Ombra albero" x="191" y="47" width="10" height="9" fill="#324b45" opacity="0.65"/>
+    <rect id="Parco___Chioma-7" data-name="Parco / Chioma" x="189" y="47" width="10" height="6" fill="#477b59"/>
+    <rect id="Parco___Chioma-8" data-name="Parco / Chioma" x="191" y="45" width="6" height="10" fill="#477b59"/>
+    <rect id="Parco___Chioma_chiara-4" data-name="Parco / Chioma chiara" x="191" y="47" width="5" height="4" fill="#9ab976"/>
+    <rect id="Scuola___Ombra_al_suolo" data-name="Scuola / Ombra al suolo" x="233" y="18" width="44" height="42" fill="#182e38" opacity="0.55"/>
+    <rect id="Scuola___Cordolo" data-name="Scuola / Cordolo" x="230" y="15" width="44" height="42" fill="#905a54"/>
+    <rect id="Scuola___Superficie" data-name="Scuola / Superficie" x="232" y="17" width="40" height="38" fill="#d3986c"/>
+    <rect id="Scuola___Parapetto_a_nord" data-name="Scuola / Parapetto a nord" x="232" y="17" width="40" height="3" fill="#f6d69d"/>
+    <rect id="Scuola___Parapetto_a_ovest" data-name="Scuola / Parapetto a ovest" x="232" y="20" width="3" height="35" fill="#f6d69d"/>
+    <rect id="Scuola___Tegole" data-name="Scuola / Tegole" x="237" y="22" width="30" height="28" fill="#905a54"/>
+    <rect id="Scuola___Falda_chiara" data-name="Scuola / Falda chiara" x="237" y="22" width="30" height="14" fill="#d3986c"/>
+    <rect id="Scuola___Colmo" data-name="Scuola / Colmo" x="237" y="34" width="30" height="3" fill="#f6d69d"/>
+    <rect id="Scuola___Ingresso" data-name="Scuola / Ingresso" x="245" y="49" width="14" height="7" fill="#f6d69d"/>
+    <rect id="Ospedale___Ombra_al_suolo" data-name="Ospedale / Ombra al suolo" x="17" y="90" width="44" height="42" fill="#182e38" opacity="0.55"/>
+    <rect id="Ospedale___Cordolo" data-name="Ospedale / Cordolo" x="14" y="87" width="44" height="42" fill="#729aa6"/>
+    <rect id="Ospedale___Superficie" data-name="Ospedale / Superficie" x="16" y="89" width="40" height="38" fill="#dce2d7"/>
+    <rect id="Ospedale___Parapetto_a_nord" data-name="Ospedale / Parapetto a nord" x="16" y="89" width="40" height="3" fill="#f7eee2"/>
+    <rect id="Ospedale___Parapetto_a_ovest" data-name="Ospedale / Parapetto a ovest" x="16" y="92" width="3" height="35" fill="#f7eee2"/>
+    <rect id="Ospedale___Croce_tetto" data-name="Ospedale / Croce tetto" x="30" y="98" width="12" height="20" fill="#be5963"/>
+    <rect id="Ospedale___Croce_tetto-2" data-name="Ospedale / Croce tetto" x="26" y="102" width="20" height="12" fill="#be5963"/>
+    <rect id="Ospedale___Ventola" data-name="Ospedale / Ventola" x="21" y="117" width="8" height="7" fill="#729aa6"/>
+    <rect id="Ospedale___Griglia" data-name="Ospedale / Griglia" x="23" y="119" width="4" height="3" fill="#f7eee2"/>
+    <rect id="Palestra___Ombra_al_suolo" data-name="Palestra / Ombra al suolo" x="91" y="91" width="40" height="40" fill="#182e38" opacity="0.55"/>
+    <rect id="Palestra___Cordolo" data-name="Palestra / Cordolo" x="88" y="88" width="40" height="40" fill="#64567d"/>
+    <rect id="Palestra___Superficie" data-name="Palestra / Superficie" x="90" y="90" width="36" height="36" fill="#a48cba"/>
+    <rect id="Palestra___Parapetto_a_nord" data-name="Palestra / Parapetto a nord" x="90" y="90" width="36" height="3" fill="#d9cbe3"/>
+    <rect id="Palestra___Parapetto_a_ovest" data-name="Palestra / Parapetto a ovest" x="90" y="93" width="3" height="33" fill="#d9cbe3"/>
+    <rect id="Palestra___Vetro" data-name="Palestra / Vetro" x="96" y="97" width="24" height="10" fill="#64567d"/>
+    <rect id="Palestra___Lucernario" data-name="Palestra / Lucernario" x="99" y="99" width="18" height="5" fill="#d9cbe3"/>
+    <rect id="Palestra___Pensilina" data-name="Palestra / Pensilina" x="94" y="116" width="28" height="5" fill="#d9cbe3"/>
+    <rect id="Palestra___Ventola" data-name="Palestra / Ventola" x="96" y="110" width="8" height="7" fill="#64567d"/>
+    <rect id="Palestra___Griglia" data-name="Palestra / Griglia" x="98" y="112" width="4" height="3" fill="#d9cbe3"/>
+    <rect id="Supermercato___Ombra_al_suolo" data-name="Supermercato / Ombra al suolo" x="159" y="89" width="47" height="43" fill="#182e38" opacity="0.55"/>
+    <rect id="Supermercato___Cordolo" data-name="Supermercato / Cordolo" x="156" y="86" width="47" height="43" fill="#9a754c"/>
+    <rect id="Supermercato___Superficie" data-name="Supermercato / Superficie" x="158" y="88" width="43" height="39" fill="#d7ac65"/>
+    <rect id="Supermercato___Parapetto_a_nord" data-name="Supermercato / Parapetto a nord" x="158" y="88" width="43" height="3" fill="#f8daa0"/>
+    <rect id="Supermercato___Parapetto_a_ovest" data-name="Supermercato / Parapetto a ovest" x="158" y="91" width="3" height="36" fill="#f8daa0"/>
+    <rect id="Supermercato___Vetro" data-name="Supermercato / Vetro" x="164" y="95" width="31" height="10" fill="#9a754c"/>
+    <rect id="Supermercato___Lucernario" data-name="Supermercato / Lucernario" x="167" y="97" width="25" height="5" fill="#f8daa0"/>
+    <rect id="Supermercato___Pensilina" data-name="Supermercato / Pensilina" x="162" y="117" width="35" height="5" fill="#f8daa0"/>
+    <rect id="Supermercato___Ventola" data-name="Supermercato / Ventola" x="164" y="108" width="8" height="7" fill="#9a754c"/>
+    <rect id="Supermercato___Griglia" data-name="Supermercato / Griglia" x="166" y="110" width="4" height="3" fill="#f8daa0"/>
+    <rect id="Stadio___Ombra_al_suolo" data-name="Stadio / Ombra al suolo" x="228" y="87" width="54" height="48" fill="#182e38" opacity="0.55"/>
+    <rect id="Stadio___Cordolo" data-name="Stadio / Cordolo" x="225" y="84" width="54" height="48" fill="#4d7963"/>
+    <rect id="Stadio___Superficie" data-name="Stadio / Superficie" x="227" y="86" width="50" height="44" fill="#91ad76"/>
+    <rect id="Stadio___Campo" data-name="Stadio / Campo" x="230" y="90" width="44" height="36" fill="#5a895e"/>
+    <rect id="Stadio___Linea_centrale" data-name="Stadio / Linea centrale" x="251" y="91" width="2" height="34" fill="#c7df9d"/>
+    <rect id="Stadio___Area_sinistra" data-name="Stadio / Area sinistra" x="231" y="102" width="9" height="12" fill="#c7df9d"/>
+    <rect id="Stadio___Area_sinistra_interna" data-name="Stadio / Area sinistra interna" x="233" y="104" width="5" height="8" fill="#5a895e"/>
+    <rect id="Stadio___Area_destra" data-name="Stadio / Area destra" x="264" y="102" width="9" height="12" fill="#c7df9d"/>
+    <rect id="Stadio___Area_destra_interna" data-name="Stadio / Area destra interna" x="266" y="104" width="5" height="8" fill="#5a895e"/>
+    <rect id="Stadio___Tribuna" data-name="Stadio / Tribuna" x="231" y="87" width="42" height="2" fill="#c7df9d"/>
+    <rect id="Stadio___Tribuna-2" data-name="Stadio / Tribuna" x="231" y="127" width="42" height="2" fill="#c7df9d"/>
+    <rect id="Università___Ombra_al_suolo" data-name="Università / Ombra al suolo" x="16" y="162" width="46" height="42" fill="#182e38" opacity="0.55"/>
+    <rect id="Università___Cordolo" data-name="Università / Cordolo" x="13" y="159" width="46" height="42" fill="#755f83"/>
+    <rect id="Università___Superficie" data-name="Università / Superficie" x="15" y="161" width="42" height="38" fill="#b18ca6"/>
+    <rect id="Università___Parapetto_a_nord" data-name="Università / Parapetto a nord" x="15" y="161" width="42" height="3" fill="#e9c9d4"/>
+    <rect id="Università___Parapetto_a_ovest" data-name="Università / Parapetto a ovest" x="15" y="164" width="3" height="35" fill="#e9c9d4"/>
+    <rect id="Università___Tegole" data-name="Università / Tegole" x="20" y="166" width="32" height="28" fill="#755f83"/>
+    <rect id="Università___Falda_chiara" data-name="Università / Falda chiara" x="20" y="166" width="32" height="14" fill="#b18ca6"/>
+    <rect id="Università___Colmo" data-name="Università / Colmo" x="20" y="178" width="32" height="3" fill="#e9c9d4"/>
+    <rect id="Università___Ingresso" data-name="Università / Ingresso" x="29" y="193" width="14" height="7" fill="#e9c9d4"/>
+    <rect id="Fabbrica___Ombra_al_suolo" data-name="Fabbrica / Ombra al suolo" x="85" y="160" width="51" height="45" fill="#182e38" opacity="0.55"/>
+    <rect id="Fabbrica___Cordolo" data-name="Fabbrica / Cordolo" x="82" y="157" width="51" height="45" fill="#535f73"/>
+    <rect id="Fabbrica___Superficie" data-name="Fabbrica / Superficie" x="84" y="159" width="47" height="41" fill="#8799a6"/>
+    <rect id="Fabbrica___Parapetto_a_nord" data-name="Fabbrica / Parapetto a nord" x="84" y="159" width="47" height="3" fill="#edc18a"/>
+    <rect id="Fabbrica___Parapetto_a_ovest" data-name="Fabbrica / Parapetto a ovest" x="84" y="162" width="3" height="38" fill="#edc18a"/>
+    <rect id="Fabbrica___Nervatura" data-name="Fabbrica / Nervatura" x="90" y="164" width="2" height="30" fill="#535f73"/>
+    <rect id="Fabbrica___Nervatura-2" data-name="Fabbrica / Nervatura" x="97" y="164" width="2" height="30" fill="#535f73"/>
+    <rect id="Fabbrica___Nervatura-3" data-name="Fabbrica / Nervatura" x="104" y="164" width="2" height="30" fill="#535f73"/>
+    <rect id="Fabbrica___Nervatura-4" data-name="Fabbrica / Nervatura" x="111" y="164" width="2" height="30" fill="#535f73"/>
+    <rect id="Fabbrica___Nervatura-5" data-name="Fabbrica / Nervatura" x="118" y="164" width="2" height="30" fill="#535f73"/>
+    <rect id="Fabbrica___Nervatura-6" data-name="Fabbrica / Nervatura" x="125" y="164" width="2" height="30" fill="#535f73"/>
+    <rect id="Fabbrica___Portone_visto_dall_alto" data-name="Fabbrica / Portone visto dall&apos;alto" x="90" y="195" width="8" height="4" fill="#edc18a"/>
+    <rect id="Fabbrica___Portone_visto_dall_alto-2" data-name="Fabbrica / Portone visto dall&apos;alto" x="101" y="195" width="8" height="4" fill="#edc18a"/>
+    <rect id="Fabbrica___Portone_visto_dall_alto-3" data-name="Fabbrica / Portone visto dall&apos;alto" x="112" y="195" width="8" height="4" fill="#edc18a"/>
+    <rect id="Fabbrica___Fumaiolo" data-name="Fabbrica / Fumaiolo" x="115" y="166" width="10" height="10" fill="#645560"/>
+    <rect id="Fabbrica___Bordo_fumaiolo" data-name="Fabbrica / Bordo fumaiolo" x="117" y="168" width="6" height="6" fill="#e8b288"/>
+    <rect id="Centro_commerciale___Ombra_al_suolo" data-name="Centro commerciale / Ombra al suolo" x="158" y="160" width="50" height="46" fill="#182e38" opacity="0.55"/>
+    <rect id="Centro_commerciale___Cordolo" data-name="Centro commerciale / Cordolo" x="155" y="157" width="50" height="46" fill="#456e7b"/>
+    <rect id="Centro_commerciale___Superficie" data-name="Centro commerciale / Superficie" x="157" y="159" width="46" height="42" fill="#7bada8"/>
+    <rect id="Centro_commerciale___Parapetto_a_nord" data-name="Centro commerciale / Parapetto a nord" x="157" y="159" width="46" height="3" fill="#c1e6d9"/>
+    <rect id="Centro_commerciale___Parapetto_a_ovest" data-name="Centro commerciale / Parapetto a ovest" x="157" y="162" width="3" height="39" fill="#c1e6d9"/>
+    <rect id="Centro_commerciale___Vetro" data-name="Centro commerciale / Vetro" x="163" y="166" width="34" height="10" fill="#456e7b"/>
+    <rect id="Centro_commerciale___Lucernario" data-name="Centro commerciale / Lucernario" x="166" y="168" width="28" height="5" fill="#c1e6d9"/>
+    <rect id="Centro_commerciale___Pensilina" data-name="Centro commerciale / Pensilina" x="161" y="191" width="38" height="5" fill="#c1e6d9"/>
+    <rect id="Centro_commerciale___Ventola" data-name="Centro commerciale / Ventola" x="163" y="179" width="8" height="7" fill="#456e7b"/>
+    <rect id="Centro_commerciale___Griglia" data-name="Centro commerciale / Griglia" x="165" y="181" width="4" height="3" fill="#c1e6d9"/>
+    <rect id="Autostazione___Ombra_al_suolo" data-name="Autostazione / Ombra al suolo" x="231" y="162" width="48" height="42" fill="#182e38" opacity="0.55"/>
+    <rect id="Autostazione___Cordolo" data-name="Autostazione / Cordolo" x="228" y="159" width="48" height="42" fill="#874f61"/>
+    <rect id="Autostazione___Superficie" data-name="Autostazione / Superficie" x="230" y="161" width="44" height="38" fill="#b98077"/>
+    <rect id="Autostazione___Parapetto_a_nord" data-name="Autostazione / Parapetto a nord" x="230" y="161" width="44" height="3" fill="#eed09c"/>
+    <rect id="Autostazione___Parapetto_a_ovest" data-name="Autostazione / Parapetto a ovest" x="230" y="164" width="3" height="35" fill="#eed09c"/>
+    <rect id="Autostazione___Binario" data-name="Autostazione / Binario" x="236" y="167" width="32" height="13" fill="#874f61"/>
+    <rect id="Autostazione___Rotaia" data-name="Autostazione / Rotaia" x="238" y="170" width="28" height="2" fill="#eed09c"/>
+    <rect id="Autostazione___Rotaia-2" data-name="Autostazione / Rotaia" x="238" y="176" width="28" height="2" fill="#eed09c"/>
+    <rect id="Autostazione___Pensilina" data-name="Autostazione / Pensilina" x="233" y="185" width="38" height="9" fill="#d7c391"/>
+    <rect id="Autostazione___Lucernario_pensilina" data-name="Autostazione / Lucernario pensilina" x="236" y="188" width="32" height="3" fill="#874f61"/>
+    <rect id="Garage_centrale___Ombra_al_suolo" data-name="Garage centrale / Ombra al suolo" x="19" y="235" width="40" height="40" fill="#182e38" opacity="0.55"/>
+    <rect id="Garage_centrale___Cordolo" data-name="Garage centrale / Cordolo" x="16" y="232" width="40" height="40" fill="#426580"/>
+    <rect id="Garage_centrale___Superficie" data-name="Garage centrale / Superficie" x="18" y="234" width="36" height="36" fill="#7e9aaa"/>
+    <rect id="Garage_centrale___Parapetto_a_nord" data-name="Garage centrale / Parapetto a nord" x="18" y="234" width="36" height="3" fill="#f0ce84"/>
+    <rect id="Garage_centrale___Parapetto_a_ovest" data-name="Garage centrale / Parapetto a ovest" x="18" y="237" width="3" height="33" fill="#f0ce84"/>
+    <rect id="Garage_centrale___Nervatura" data-name="Garage centrale / Nervatura" x="24" y="239" width="2" height="25" fill="#426580"/>
+    <rect id="Garage_centrale___Nervatura-2" data-name="Garage centrale / Nervatura" x="31" y="239" width="2" height="25" fill="#426580"/>
+    <rect id="Garage_centrale___Nervatura-3" data-name="Garage centrale / Nervatura" x="38" y="239" width="2" height="25" fill="#426580"/>
+    <rect id="Garage_centrale___Nervatura-4" data-name="Garage centrale / Nervatura" x="45" y="239" width="2" height="25" fill="#426580"/>
+    <rect id="Garage_centrale___Portone_visto_dall_alto" data-name="Garage centrale / Portone visto dall&apos;alto" x="24" y="265" width="8" height="4" fill="#f0ce84"/>
+    <rect id="Garage_centrale___Portone_visto_dall_alto-2" data-name="Garage centrale / Portone visto dall&apos;alto" x="35" y="265" width="8" height="4" fill="#f0ce84"/>
+    <rect id="Garage_centrale___Portone_visto_dall_alto-3" data-name="Garage centrale / Portone visto dall&apos;alto" x="46" y="265" width="8" height="4" fill="#f0ce84"/>
+    <rect id="Deposito_di_quartiere___Ombra_al_suolo" data-name="Deposito di quartiere / Ombra al suolo" x="89" y="234" width="44" height="42" fill="#182e38" opacity="0.55"/>
+    <rect id="Deposito_di_quartiere___Cordolo" data-name="Deposito di quartiere / Cordolo" x="86" y="231" width="44" height="42" fill="#4b756e"/>
+    <rect id="Deposito_di_quartiere___Superficie" data-name="Deposito di quartiere / Superficie" x="88" y="233" width="40" height="38" fill="#87a99a"/>
+    <rect id="Deposito_di_quartiere___Parapetto_a_nord" data-name="Deposito di quartiere / Parapetto a nord" x="88" y="233" width="40" height="3" fill="#bae0bd"/>
+    <rect id="Deposito_di_quartiere___Parapetto_a_ovest" data-name="Deposito di quartiere / Parapetto a ovest" x="88" y="236" width="3" height="35" fill="#bae0bd"/>
+    <rect id="Deposito_di_quartiere___Nervatura" data-name="Deposito di quartiere / Nervatura" x="94" y="238" width="2" height="27" fill="#4b756e"/>
+    <rect id="Deposito_di_quartiere___Nervatura-2" data-name="Deposito di quartiere / Nervatura" x="101" y="238" width="2" height="27" fill="#4b756e"/>
+    <rect id="Deposito_di_quartiere___Nervatura-3" data-name="Deposito di quartiere / Nervatura" x="108" y="238" width="2" height="27" fill="#4b756e"/>
+    <rect id="Deposito_di_quartiere___Nervatura-4" data-name="Deposito di quartiere / Nervatura" x="115" y="238" width="2" height="27" fill="#4b756e"/>
+    <rect id="Deposito_di_quartiere___Nervatura-5" data-name="Deposito di quartiere / Nervatura" x="122" y="238" width="2" height="27" fill="#4b756e"/>
+    <rect id="Deposito_di_quartiere___Portone_visto_dall_alto" data-name="Deposito di quartiere / Portone visto dall&apos;alto" x="94" y="266" width="8" height="4" fill="#bae0bd"/>
+    <rect id="Deposito_di_quartiere___Portone_visto_dall_alto-2" data-name="Deposito di quartiere / Portone visto dall&apos;alto" x="105" y="266" width="8" height="4" fill="#bae0bd"/>
+    <rect id="Deposito_di_quartiere___Portone_visto_dall_alto-3" data-name="Deposito di quartiere / Portone visto dall&apos;alto" x="116" y="266" width="8" height="4" fill="#bae0bd"/>
+    <rect id="Capannone_periferico___Ombra_al_suolo" data-name="Capannone periferico / Ombra al suolo" x="158" y="233" width="49" height="44" fill="#182e38" opacity="0.55"/>
+    <rect id="Capannone_periferico___Cordolo" data-name="Capannone periferico / Cordolo" x="155" y="230" width="49" height="44" fill="#615779"/>
+    <rect id="Capannone_periferico___Superficie" data-name="Capannone periferico / Superficie" x="157" y="232" width="45" height="40" fill="#9788a7"/>
+    <rect id="Capannone_periferico___Parapetto_a_nord" data-name="Capannone periferico / Parapetto a nord" x="157" y="232" width="45" height="3" fill="#dec2dd"/>
+    <rect id="Capannone_periferico___Parapetto_a_ovest" data-name="Capannone periferico / Parapetto a ovest" x="157" y="235" width="3" height="37" fill="#dec2dd"/>
+    <rect id="Capannone_periferico___Nervatura" data-name="Capannone periferico / Nervatura" x="163" y="237" width="2" height="29" fill="#615779"/>
+    <rect id="Capannone_periferico___Nervatura-2" data-name="Capannone periferico / Nervatura" x="170" y="237" width="2" height="29" fill="#615779"/>
+    <rect id="Capannone_periferico___Nervatura-3" data-name="Capannone periferico / Nervatura" x="177" y="237" width="2" height="29" fill="#615779"/>
+    <rect id="Capannone_periferico___Nervatura-4" data-name="Capannone periferico / Nervatura" x="184" y="237" width="2" height="29" fill="#615779"/>
+    <rect id="Capannone_periferico___Nervatura-5" data-name="Capannone periferico / Nervatura" x="191" y="237" width="2" height="29" fill="#615779"/>
+    <rect id="Capannone_periferico___Nervatura-6" data-name="Capannone periferico / Nervatura" x="198" y="237" width="2" height="29" fill="#615779"/>
+    <rect id="Capannone_periferico___Portone_visto_dall_alto" data-name="Capannone periferico / Portone visto dall&apos;alto" x="163" y="267" width="8" height="4" fill="#dec2dd"/>
+    <rect id="Capannone_periferico___Portone_visto_dall_alto-2" data-name="Capannone periferico / Portone visto dall&apos;alto" x="174" y="267" width="8" height="4" fill="#dec2dd"/>
+    <rect id="Capannone_periferico___Portone_visto_dall_alto-3" data-name="Capannone periferico / Portone visto dall&apos;alto" x="185" y="267" width="8" height="4" fill="#dec2dd"/>
+    <rect id="Casa___Ombra_al_suolo" data-name="Casa / Ombra al suolo" x="236" y="236" width="38" height="38" fill="#182e38" opacity="0.55"/>
+    <rect id="Casa___Cordolo" data-name="Casa / Cordolo" x="233" y="233" width="38" height="38" fill="#925f55"/>
+    <rect id="Casa___Superficie" data-name="Casa / Superficie" x="235" y="235" width="34" height="34" fill="#c8947e"/>
+    <rect id="Casa___Parapetto_a_nord" data-name="Casa / Parapetto a nord" x="235" y="235" width="34" height="3" fill="#f0d7a5"/>
+    <rect id="Casa___Parapetto_a_ovest" data-name="Casa / Parapetto a ovest" x="235" y="238" width="3" height="31" fill="#f0d7a5"/>
+    <rect id="Casa___Tegole" data-name="Casa / Tegole" x="240" y="240" width="24" height="24" fill="#925f55"/>
+    <rect id="Casa___Falda_chiara" data-name="Casa / Falda chiara" x="240" y="240" width="24" height="12" fill="#c8947e"/>
+    <rect id="Casa___Colmo" data-name="Casa / Colmo" x="240" y="250" width="24" height="3" fill="#f0d7a5"/>
+  </g>
+</svg>

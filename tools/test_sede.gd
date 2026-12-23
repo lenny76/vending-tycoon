@@ -108,6 +108,64 @@ func _run() -> void:
 		_check(SaveSystem.validate_snapshot(legacy) == ERR_FILE_CORRUPT, "salvataggio respinto se supera i posti della sede")
 		app._on_district_clicked("office")
 		_check(_has_label(app, "da 1/1 a 2/2 clienti"), "il contratto mostra come cambia la copertura con un nuovo distributore")
+	app._hide_modal()
+	app._on_machine_clicked("gym")
+	var priority_found := false
+	for node in app.panel.find_children("*", "OptionButton", true, false):
+		var opt := node as OptionButton
+		if opt.item_count == 3 and opt.get_item_text(0) == "Priorità alta":
+			priority_found = true
+			opt.item_selected.emit(0)
+			break
+	_check(priority_found and game.delivery_priority("gym") == "high", "la priorità si cambia dalla scheda del cliente")
+	app._hide_panel()
+	game.advance_day()
+	app._on_hq_site_clicked("hq_centro")
+	var report_button := _button(app, "Squadra e capacità consegne")
+	if report_button != null:
+		report_button.pressed.emit()
+	_check(_has_label(app, "ULTIME CONSEGNE") and _has_label(app, "Palestra · Consegnate 40"),
+			"la sede mostra quanto il furgone ha consegnato davvero")
+
+	app._hide_modal()
+	game.cash = 3000.0
+	game.sign_agreement("office")
+	app._on_hq_site_clicked("hq_centro")
+	var warehouse := _button(app, "Magazzino distributori")
+	_check(warehouse != null, "la sede apre il magazzino distributori")
+	if warehouse != null:
+		warehouse.pressed.emit()
+		var purchase := _button(app, "Compra distributore")
+		if purchase != null:
+			var cash_before := float(game.cash)
+			purchase.pressed.emit()
+			_check(game.hq_machines == 1 and is_equal_approx(game.cash, cash_before - GameData.MACHINE_COST),
+					"l'acquisto anticipato aggiunge un distributore e addebita il prezzo una volta")
+			_check(game.load_saved_game() == OK and game.hq_machines == 1, "il magazzino sopravvive al caricamento")
+			var install := _button(app, "Installa: Ufficio")
+			if install != null:
+				install.pressed.emit()
+			_check(game.hq_machines == 0 and game._location("office")["machine"] != null
+					and is_equal_approx(game.cash, cash_before - GameData.MACHINE_COST),
+					"l'installazione usa la macchina a magazzino e non addebita un secondo acquisto")
+			_check(game.manage_warehouse("buy") and game.manage_warehouse("buy")
+					and not game.manage_warehouse("buy"), "il magazzino rispetta la capienza del garage")
+			var full: Dictionary = game._build_snapshot()
+			full["hq_machines"] = 3
+			_check(SaveSystem.validate_snapshot(full) == ERR_FILE_CORRUPT, "il salvataggio non può superare i posti magazzino")
+			var full_cash := float(game.cash)
+			_check(game.manage_warehouse("sell")
+					and is_equal_approx(game.cash, full_cash + GameData.MACHINE_WAREHOUSE_RESALE),
+					"la rivendita di una macchina inutilizzata restituisce il valore dichiarato")
+			var cash_before_sale := float(game.cash)
+			var site_resale := 330.0 * GameData.HQ_RESALE_FRACTION + GameData.VEHICLE_RESALE + GameData.MACHINE_WAREHOUSE_RESALE
+			_check(game.sell_hq("hq_centro") and game.hq_machines == 0
+					and is_equal_approx(game.cash, cash_before_sale + site_resale)
+					and game._location("office")["machine"] != null,
+					"vendere la sede liquida il magazzino senza rimuovere i distributori installati")
+		else:
+			_check(false, "azione per acquistare un distributore dal magazzino")
+	_check_starter_budget(game)
 	for suffix in ["", ".tmp", ".bak"]:
 		var path := SaveSystem.save_path + String(suffix)
 		if FileAccess.file_exists(path):
@@ -116,6 +174,22 @@ func _run() -> void:
 	app.queue_free()
 	await process_frame
 	quit(1 if _failures else 0)
+
+
+func _check_starter_budget(game: Node) -> void:
+	_check(game.start_new_game(12345) == OK and is_equal_approx(game.cash, 1200.0),
+			"nuova partita con €1.200 senza cassa aggiunta")
+	_check(game.buy_hq("hq_centro") and game.manage_hq("buy_van") and game.manage_hq("hire"),
+			"il budget iniziale paga sede, furgone e operatore")
+	game.sign_agreement("gym")
+	_check(game.manage_warehouse("buy"), "il budget paga il primo distributore dopo l'accordo")
+	game.buy_machine("gym")
+	_check(game._location("gym")["machine"] != null and is_equal_approx(game.cash, 205.0),
+			"distributore installato e €205 disponibili prima del giro")
+	game.advance_day()
+	_check(is_equal_approx(float(game.location_finances("gym")["stock_cost"]), 10.0)
+			and is_equal_approx(game.hq_cost_7d(), 29.0) and game.cash >= 166.0,
+			"il budget copre rifornimento automatico d'acqua e costi del primo giorno")
 
 
 func _button(app: MainApp, text: String) -> Button:

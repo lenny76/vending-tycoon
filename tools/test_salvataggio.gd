@@ -71,7 +71,7 @@ func _test_ripresa_con_prezzo() -> void:
 	var g = _new_game()
 	_check(g.start_new_game() == OK, "start_new_game: OK")
 	_check(g.has_saved_game() == true, "has_saved_game: true dopo start")
-	_check(g.day == 1 and g.cash == 600.0 and g.reputation == 50.0, "start: stato azzerato ai default")
+	_check(g.day == 1 and g.cash == GameData.STARTING_CASH and g.reputation == 50.0, "start: stato azzerato ai default")
 	g.cash = 5000.0
 	g.submit_bid("station", g.rival_bid("station"))
 	g.buy_machine("station")
@@ -157,7 +157,7 @@ func _test_corrotto_con_backup() -> void:
 	_check(res["recovered"] == true, "load_snapshot: flag recovered true")
 	var snap: Dictionary = res["snapshot"]
 	if not snap.is_empty():
-		_check(is_equal_approx(float(snap["cash"]), 600.0), "backup: cassa del salvataggio A (600)")
+		_check(is_equal_approx(float(snap["cash"]), GameData.STARTING_CASH), "backup: cassa del salvataggio A")
 		_check(int(snap["day"]) == 1, "backup: giorno 1")
 	else:
 		_check(false, "backup: snapshot vuoto (inatteso)")
@@ -167,7 +167,7 @@ func _test_corrotto_con_backup() -> void:
 	var err: Error = g2.load_saved_game()
 	_check(err == OK, "dopo recupero: load dal principale riparato OK")
 	_check(_changed_events == 1, "load dopo recupero: changed emesso")
-	_check(is_equal_approx(g2.cash, 600.0), "dopo recupero: stato del backup applicato")
+	_check(is_equal_approx(g2.cash, GameData.STARTING_CASH), "dopo recupero: stato del backup applicato")
 	_check(bool(g2._location("station")["unlocked"]) == false, "dopo recupero: nessuna concessione (stato A)")
 
 
@@ -250,7 +250,7 @@ func _test_nuova_partita_con_fallimento() -> void:
 	_check(save_errors.size() == 1, "save_failed emesso una volta")
 	if save_errors.size() == 1:
 		_check(save_errors[0] == err, "save_failed riporta lo stesso errore")
-	_check(g2.day == 1 and g2.cash == 600.0, "nuova partita attiva in memoria nonostante il fallimento")
+	_check(g2.day == 1 and g2.cash == GameData.STARTING_CASH, "nuova partita attiva in memoria nonostante il fallimento")
 	_check(g2.seed == 0, "seme ripristinato al valore precedente (0) dopo il fallimento")
 	# Il salvataggio precedente è ancora intatto e caricabile.
 	SaveSystem.save_path = good_path

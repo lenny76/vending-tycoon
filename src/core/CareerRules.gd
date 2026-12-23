@@ -34,6 +34,11 @@ static func can_recover(game: Node) -> bool:
 		minimum_stock = minf(minimum_stock, float(product["cost"]) * GameData.MACHINE_CAPACITY)
 	# Vendere la sede, se presente, può liberare cassa per tornare operativi.
 	var available := float(game.cash) + float(game.hq_offer(game.hq_site_id).get("resale", 0.0))
+	# In alternativa tieni una macchina in magazzino e vendi solo il resto:
+	# non contare contemporaneamente il ricavo e l'installazione della stessa macchina.
+	var spares := int(game.hq_machines)
+	var with_spare := float(game.cash) + int(game.hq_vehicles) * GameData.VEHICLE_RESALE \
+			+ maxi(0, spares - 1) * GameData.MACHINE_WAREHOUSE_RESALE
 	for loc in game.locations:
 		if loc["unlocked"]:
 			var machine: Variant = loc["machine"]
@@ -41,6 +46,8 @@ static func can_recover(game: Node) -> bool:
 			if loc["concessione"]["scaduta"]:
 				cost += game.renew_cost(loc["id"])
 			if machine == null:
+				if spares > 0 and with_spare >= cost + minimum_stock:
+					return true
 				cost += GameData.MACHINE_COST + minimum_stock
 			else:
 				if not loc["concessione"]["scaduta"] and not machine["broken"] and int(machine["stock"]) > 0:
@@ -56,6 +63,8 @@ static func can_recover(game: Node) -> bool:
 			continue
 		var entry_cost := snappedf(float(loc["canone_base"]) * GameData.RIVAL_MIN, 0.5) \
 				if public else float(loc["patto"])
+		if spares > 0 and with_spare >= entry_cost + minimum_stock:
+			return true
 		if available >= entry_cost + GameData.MACHINE_COST + minimum_stock:
 			return true
 	return false

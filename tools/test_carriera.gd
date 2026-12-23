@@ -27,7 +27,7 @@ func _run() -> void:
 	if game.career_result != "won" or game.goal_days != 3:
 		_finish("Nessuna vittoria entro 120 giorni (reputazione %.2f, serie %d)." % [game.reputation, game.goal_days])
 		return
-	print("OK: vittoria al giorno %d con €%.2f in cassa, partendo con i soli €600 iniziali." % [game.day, game.cash])
+	print("OK: vittoria al giorno %d con €%.2f in cassa, partendo dal budget iniziale." % [game.day, game.cash])
 	var victory_day: int = game.day
 	if game.load_saved_game() != OK or game.career_result != "won":
 		_finish("Il finale di vittoria non viene ripristinato dal salvataggio.")

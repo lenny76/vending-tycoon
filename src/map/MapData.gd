@@ -18,12 +18,16 @@ extends RefCounted
 #   "districts": Array di {id: String, name: String, rect: Rect2, color: Color}
 #                — v1: i sei quartieri di GameData.LOCATIONS, id fissi
 #                station/office/hospital/park/school/gym (DISTRICT_SIGN_FRAMES
-#                e DISTRICTS dipendono da essi); v2: i dodici di DISTRICTS_V2
-#                (i sei legacy più supermarket/stadium/university/factory/mall/
-#                bus_terminal, allineati a GameData.EXPANDED_LOCATIONS).
+#                e DISTRICTS dipendono da essi); v2: i ventiquattro di
+#                DISTRICTS_V2 (i sei legacy, più i sei di GameData.EXPANDED_
+#                LOCATIONS v0.8.0, più i dodici lotti "quartiere" v0.8.4 che
+#                nascono dividendo a metà i lotti v0.8.0 — tutti allineati a
+#                GameData.EXPANDED_LOCATIONS).
 #                Nomi e colori sono fissi (costanti DISTRICTS / DISTRICTS_V2).
-#                v2: lotti COMPATTI (8 tile) che toccano un viale assiale,
-#                isolati da tessuto urbano decorativo e dai lotti sede.
+#                v2: lotti COMPATTI — strisce di 8 tile che toccano un viale
+#                assiale, isolati da tessuto urbano decorativo e dai lotti
+#                sede; ogni lotto v0.8.0 è stato ridotto alla sua metà ovest
+#                (vicolo di 1 tile) e la metà est è un nuovo lotto.
 #   "grid_w"/"grid_h"/"world_w"/"world_h": dimensioni della griglia (tile) e
 #                del mondo (px). v1: 64×40 / 1024×640; v2: 128×80 / 2048×1280.
 #   "world_version": 1 (legacy) oppure 2 (città espansa).
@@ -38,7 +42,8 @@ extends RefCounted
 #   - griglia immutata (64×40 in v1, 128×80 in v2); tutte le figure dentro la
 #     griglia, coordinate intere, strade allineate agli assi e larghe 2 tile;
 #   - quartieri: rettangoli non sovrapposti tra loro, alle strade, (v2) al
-#     fiume e ai blocchi urbani;
+#     fiume e ai blocchi urbani; (v2: ogni lotto è una striscia di 8 tile che
+#     tocca un viale assiale — distretto compatto, non lastra di pieno blocco);
 #   - ogni quartiere adiacente a una strada (distanza ≤ ADJACENT_MAX) e
 #     pad_for_in deriva un pad 3×2 valido (dentro il lotto, rivolto alla strada);
 #   - (v2) lotti sede: esattamente tre, id/nomi fissi, rect interi dentro la
@@ -116,9 +121,13 @@ const PRODUCT_COL := {
 # Griglia FISSA 128×80 tile (il seme non varia la geometria v2: solo i dettagli
 # cosmetici — luci delle finestre, tessuto urbano — che CityMap genera dal
 # seme di partita). Piano urbano: fiume orizzontale attraversato da due ponti,
-# due viali assiali (nord/sud) e sei strade locali verticali; dodici quartieri
-# servibili — i sei legacy (stessi id/nomi/colori di DISTRICTS) più i sei di
-# GameData.EXPANDED_LOCATIONS (nomi IDENTICI a quelli dell'economia).
+# due viali assiali (nord/sud) e sei strade locali verticali; ventiquattro
+# quartieri servibili — i sei legacy (stessi id/nomi/colori di DISTRICTS), i
+# sei di GameData.EXPANDED_LOCATIONS (v0.8.0) e i dodici lotti "quartiere"
+# (v0.8.4) che nascono dividendo a metà ogni lotto v0.8.0 (nomi IDENTICI a
+# quelli dell'economia). La città v0.8.4 è più densa, come la griglia urbana
+# di SimCity originale: lotti cliccabili più piccoli, vicoli tra le metà e
+# tessuti decorativi che riempiono gli spazi attorno ai lotti sede compatti.
 # Ordine delle strade: i due viali per primi — pad_for_in risolve i pareggi
 # di distanza prendendo la prima strada, e così i pad dei distributori si
 # affacciano sempre su un viale.
@@ -144,41 +153,61 @@ const ROADS_V2 := [
 
 # Blocchi urbani interni (decorativi, nessun quartiere): le fasce tra i bordi
 # mappa e i viali, più le due fasce centrali (tra i quartieri compatti e il
-# fiume), ripartite dalle strade locali e dai ponti. CityMap le riempie di
-# tessuto urbano deterministico (edifici, alberi, piazze). Le colonne dei tre
-# lotti sede (HQ_SITES_V2) restano libere dal tessuto: i lotti si leggono come
-# vuoti "pronti a costruire" nel mezzo della città.
+# fiume), ripartite dalle strade locali e dai ponti. La densificazione v0.8.4
+# riempie i ritagli lasciati dai lotti sede compattati con tre tessuti (est di
+# hq_centro, est di hq_periferia, ovest di hq_quartiere): 24 blocchi in tutto.
+# CityMap li riempie di tessuto urbano deterministico (edifici, alberi, piazze).
+# Le colonne dei tre lotti sede (HQ_SITES_V2) restano libere dal tessuto: i
+# lotti si leggono come vuoti "pronti a costruire" nel mezzo della città.
 const BLOCKS_V2 := [
 	Rect2(0, 0, 14, 18), Rect2(16, 0, 14, 18), Rect2(32, 0, 26, 18),
 	Rect2(60, 0, 26, 18), Rect2(88, 0, 18, 18), Rect2(108, 0, 20, 18),
 	Rect2(0, 28, 14, 8), Rect2(16, 28, 14, 8), Rect2(32, 28, 26, 8),
-	Rect2(88, 28, 18, 8),
-	Rect2(0, 44, 14, 8), Rect2(16, 44, 14, 8), Rect2(60, 44, 26, 8),
-	Rect2(88, 44, 18, 8), Rect2(108, 44, 20, 8),
+	Rect2(70, 28, 16, 8), Rect2(88, 28, 18, 8), Rect2(118, 28, 10, 8),
+	Rect2(0, 44, 14, 8), Rect2(16, 44, 14, 8), Rect2(32, 44, 16, 8),
+	Rect2(60, 44, 26, 8), Rect2(88, 44, 18, 8), Rect2(108, 44, 20, 8),
 	Rect2(0, 62, 14, 18), Rect2(16, 62, 14, 18), Rect2(32, 62, 26, 18),
 	Rect2(60, 62, 26, 18), Rect2(88, 62, 18, 18), Rect2(108, 62, 20, 18),
 ]
 
-# I dodici quartieri della città espansa: i sei legacy PER PRIM (id/nome/
-# colore identici a DISTRICTS, geometria v2) seguíti dai sei nuovi, allineati
-# a GameData.EXPANDED_LOCATIONS (id e nomi combaciano con l'economia).
-# Geometria compatta: strisce di 8 tile che toccano un viale assiale (nord
-# y 20..27, sud y 52..59) — lotti "isolati" e servibili, separati dal fiume da
-# tessuto urbano decorativo (BLOCKS_V2) e dai tre lotti sede (HQ_SITES_V2).
-# Niente più lastre di pieno blocco: la città si legge da lontano.
+# I ventiquattro quartieri della città espansa: i sei legacy PER PRIM
+# (id/nome/colore identici a DISTRICTS, geometria v2), seguíti dai sei di
+# GameData.EXPANDED_LOCATIONS (v0.8.0) e dai dodici lotti "quartiere" v0.8.4
+# (id e nomi combaciano con l'economia). Densità v0.8.4: ogni lotto v0.8.0 è
+# stato diviso a metà — la metà OVEST tiene il vecchio id, un vicolo di 1 tile
+# separa le metà e la metà EST diventa un nuovo lotto (gruppo nord poi sud, da
+# ovest a est). Geometria compatta: strisce di 8 tile che toccano un viale
+# assiale (nord y 20..27, sud y 52..59) — entrambe le metà tengono l'altezza
+# della striscia, così restano affacciate al viale (pad 3×2 valido). Niente più
+# lastre di pieno blocco: la città si legge da lontano e i lotti cliccabili si
+# restringono.
 const DISTRICTS_V2 := [
-	{"id": "station",      "name": "Stazione",           "rect": Rect2(16, 20, 14, 8),  "color": Color8(92, 122, 162)},
-	{"id": "office",       "name": "Ufficio",            "rect": Rect2(32, 20, 26, 8),  "color": Color8(152, 132, 102)},
-	{"id": "hospital",     "name": "Ospedale",           "rect": Rect2(60, 20, 26, 8),  "color": Color8(150, 190, 212)},
-	{"id": "park",         "name": "Parco",              "rect": Rect2(0, 20, 14, 8),   "color": Color8(72, 152, 82)},
-	{"id": "school",       "name": "Scuola",             "rect": Rect2(88, 20, 18, 8),  "color": Color8(202, 122, 72)},
-	{"id": "gym",          "name": "Palestra",           "rect": Rect2(108, 20, 20, 8), "color": Color8(162, 112, 182)},
-	{"id": "supermarket",  "name": "Supermercato",       "rect": Rect2(0, 52, 14, 8),   "color": Color8(228, 180, 72)},
-	{"id": "stadium",      "name": "Stadio",             "rect": Rect2(16, 52, 14, 8),  "color": Color8(84, 190, 140)},
-	{"id": "university",   "name": "Università",         "rect": Rect2(32, 52, 26, 8),  "color": Color8(92, 92, 168)},
-	{"id": "factory",      "name": "Fabbrica",           "rect": Rect2(60, 52, 26, 8),  "color": Color8(150, 152, 160)},
-	{"id": "mall",         "name": "Centro commerciale", "rect": Rect2(88, 52, 18, 8),  "color": Color8(88, 180, 190)},
-	{"id": "bus_terminal", "name": "Autostazione",       "rect": Rect2(108, 52, 20, 8), "color": Color8(210, 110, 90)},
+	{"id": "station",       "name": "Stazione",           "rect": Rect2(16, 20, 6, 8),  "color": Color8(92, 122, 162)},
+	{"id": "office",        "name": "Ufficio",            "rect": Rect2(32, 20, 12, 8), "color": Color8(152, 132, 102)},
+	{"id": "hospital",      "name": "Ospedale",           "rect": Rect2(60, 20, 12, 8), "color": Color8(150, 190, 212)},
+	{"id": "park",          "name": "Parco",              "rect": Rect2(0, 20, 6, 8),   "color": Color8(72, 152, 82)},
+	{"id": "school",        "name": "Scuola",             "rect": Rect2(88, 20, 8, 8),  "color": Color8(202, 122, 72)},
+	{"id": "gym",           "name": "Palestra",           "rect": Rect2(108, 20, 9, 8), "color": Color8(162, 112, 182)},
+	{"id": "supermarket",   "name": "Supermercato",       "rect": Rect2(0, 52, 6, 8),   "color": Color8(228, 180, 72)},
+	{"id": "stadium",       "name": "Stadio",             "rect": Rect2(16, 52, 6, 8),  "color": Color8(84, 190, 140)},
+	{"id": "university",    "name": "Università",         "rect": Rect2(32, 52, 12, 8), "color": Color8(92, 92, 168)},
+	{"id": "factory",       "name": "Fabbrica",           "rect": Rect2(60, 52, 12, 8), "color": Color8(150, 152, 160)},
+	{"id": "mall",          "name": "Centro commerciale", "rect": Rect2(88, 52, 8, 8),  "color": Color8(88, 180, 190)},
+	{"id": "bus_terminal",  "name": "Autostazione",       "rect": Rect2(108, 52, 9, 8), "color": Color8(210, 110, 90)},
+	# Lotti "quartiere" — metà est della divisione (nord, ovest→est).
+	{"id": "market",        "name": "Mercato",            "rect": Rect2(7, 20, 7, 8),   "color": Color8(224, 148, 88)},
+	{"id": "clinic",        "name": "Clinica",            "rect": Rect2(23, 20, 7, 8),  "color": Color8(200, 224, 236)},
+	{"id": "library",       "name": "Biblioteca",         "rect": Rect2(45, 20, 13, 8), "color": Color8(108, 96, 172)},
+	{"id": "museum",        "name": "Museo",              "rect": Rect2(73, 20, 13, 8), "color": Color8(200, 176, 116)},
+	{"id": "sports_center", "name": "Palazzetto",         "rect": Rect2(97, 20, 9, 8),  "color": Color8(96, 172, 222)},
+	{"id": "bakery",        "name": "Panificio",          "rect": Rect2(118, 20, 10, 8), "color": Color8(236, 204, 148)},
+	# Lotti "quartiere" — metà est della divisione (sud, ovest→est).
+	{"id": "cinema",        "name": "Cinema",             "rect": Rect2(7, 52, 7, 8),   "color": Color8(124, 84, 156)},
+	{"id": "workshop",      "name": "Officina",           "rect": Rect2(23, 52, 7, 8),  "color": Color8(104, 112, 124)},
+	{"id": "swimming_pool", "name": "Piscina",            "rect": Rect2(45, 52, 13, 8), "color": Color8(108, 216, 236)},
+	{"id": "post_office",   "name": "Posta",              "rect": Rect2(73, 52, 13, 8), "color": Color8(198, 88, 96)},
+	{"id": "hotel",         "name": "Albergo",            "rect": Rect2(97, 52, 9, 8),  "color": Color8(216, 148, 176)},
+	{"id": "coworking",     "name": "Coworking",          "rect": Rect2(118, 52, 10, 8), "color": Color8(148, 196, 108)},
 ]
 
 # I tre lotti sede della città espansa: lotti edificabili cliccabili, in
@@ -186,12 +215,14 @@ const DISTRICTS_V2 := [
 # economica sta in GameData.HQ_SITES: id e nomi combaciano, verificato dai
 # test). I lotti NON sono quartieri economici: nessun pad, nessuna concessione
 # — il click apre il modal sede di Main (segnale CityMap hq_site_clicked).
-# Geometria fissa come il resto di v2; ogni lotto tocca una strada (distanza
-# ≤ ADJACENT_MAX) e non si sovrappone a quartieri, strade, fiume o tessuto.
+# Dimensione compatta (10×6 tile); i ritagli attorno sono
+# riempiti di tessuto urbano (BLOCKS_V2). Geometria fissa come il resto di v2;
+# ogni lotto tocca una strada locale (distanza 0 ≤ ADJACENT_MAX) e non si
+# sovrappone a quartieri, strade, fiume o tessuto.
 const HQ_SITES_V2 := [
-	{"id": "hq_centro",    "name": "Garage centrale",       "rect": Rect2(60, 28, 26, 8)},
-	{"id": "hq_quartiere", "name": "Deposito di quartiere", "rect": Rect2(32, 44, 26, 8)},
-	{"id": "hq_periferia", "name": "Capannone periferico",  "rect": Rect2(108, 28, 20, 8)},
+	{"id": "hq_centro",    "name": "Garage centrale",       "rect": Rect2(60, 29, 10, 6)},
+	{"id": "hq_quartiere", "name": "Deposito di quartiere", "rect": Rect2(48, 45, 10, 6)},
+	{"id": "hq_periferia", "name": "Capannone periferico",  "rect": Rect2(108, 29, 10, 6)},
 ]
 
 # --- Parametri della generazione deterministica (v0.5.0) ---------------------
@@ -360,10 +391,10 @@ static func generate_layout(seed: int, world_version: int = 1) -> Dictionary:
 
 
 # Città espansa (world_version 2): piano urbano FISSO 128×80 — fiume, due
-# ponti, viali assiali, sei strade locali, dodici quartieri compatti, tessuto
-# urbano interno e tre lotti sede edificabili. Deterministico e indipendente
-# dal seme (la geometria è un piano progettato una volta; il seme varia solo i
-# cosmetici in CityMap).
+# ponti, viali assiali, sei strade locali, ventiquattro quartieri compatti,
+# tessuto urbano interno e tre lotti sede edificabili. Deterministico e
+# indipendente dal seme (la geometria è un piano progettato una volta; il seme
+# varia solo i cosmetici in CityMap).
 static func expanded_layout() -> Dictionary:
 	var districts: Array = []
 	for d in DISTRICTS_V2:
@@ -714,11 +745,11 @@ static func _hq_site_ref(id: String) -> Dictionary:
 #     a una sponda del fiume (le strade locali non attraversano MAI il fiume);
 #   - fiume: Rect2 a tutta larghezza, almeno 4 tile;
 #   - ponti: esattamente due, verticali, pieni altezza, che intersecano il fiume;
-#   - quartieri: esattamente i dodici di DISTRICTS_V2 (id unici, nomi/colori
-#     fissi come l'economia), lotti interi dentro la griglia, lato >= 4, senza
-#     sovrapposizioni (fra loro, con strade, fiume e blocchi urbani), ciascuno
-#     adiacente a una strada e con pad 3×2 valido (dentro il lotto, dentro la
-#     griglia, senza sovrapposizioni);
+#   - quartieri: esattamente i ventiquattro di DISTRICTS_V2 (id unici,
+#     nomi/colori fissi come l'economia), lotti interi dentro la griglia, lato
+#     >= 4, senza sovrapposizioni (fra loro, con strade, fiume e blocchi
+#     urbani), ciascuno adiacente a una strada e con pad 3×2 valido (dentro il
+#     lotto, dentro la griglia, senza sovrapposizioni);
 #   - blocchi urbani interni: Rect2 interi dentro la griglia, senza
 #     sovrapposizioni (fra loro, con strade, fiume e quartieri);
 #   - lotti sede: esattamente i tre di HQ_SITES_V2 (id unici, nomi fissi),

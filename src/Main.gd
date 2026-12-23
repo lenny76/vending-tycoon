@@ -767,7 +767,7 @@ func _layout_responsive(vp_size: Vector2) -> void:
 	# col dito (vedi _apply_top_bar_layout). In landscape il look attuale
 	# resta invariato (riga singola, font 20, separazione 18).
 	seed_label.visible = not portrait and vp_size.x >= 870.0
-	next_day.text = "Avanza ▶" if vp_size.x < 400.0 else "Avanza giorno  ▶"
+	next_day.text = "Avanza ▶" if vp_size.x < (470.0 if portrait else 400.0) else "Avanza giorno  ▶"
 	next_day.tooltip_text = "Avanza di un giorno"
 	hud_top_h.add_theme_constant_override("separation", 10 if portrait else 18)
 	var stat_size := 16 if portrait else 20
@@ -1202,6 +1202,20 @@ func _build_machine_ui(vbox: VBoxContainer, loc: Dictionary, m: Dictionary) -> v
 		repair_btn.pressed.connect(game.repair.bind(lid))
 		vbox.add_child(repair_btn)
 
+	if not String(game.hq_site_id).is_empty() and not bool(loc["concessione"]["scaduta"]):
+		_section(vbox, "CONSEGNE AUTOMATICHE")
+		var priority := OptionButton.new()
+		priority.tooltip_text = "A parità di priorità, viene servito prima chi ha meno scorte."
+		var ids := ["high", "normal", "low"]
+		for title in ["Priorità alta", "Priorità normale", "Priorità bassa"]:
+			priority.add_item(title)
+		priority.select(maxi(0, ids.find(game.delivery_priority(lid))))
+		priority.disabled = _career_ended()
+		priority.item_selected.connect(func(index: int) -> void:
+			game.set_delivery_priority(lid, ids[index])
+		)
+		vbox.add_child(priority)
+
 
 # Titolo di sezione: linea divisoria + etichetta in colore d'accento.
 func _section(vbox: VBoxContainer, title: String) -> void:
@@ -1542,14 +1556,14 @@ func _show_hq_site(site_id: String, confirm_sale := false) -> void:
 	contents.add_child(_label(String(offer["name"]), 22))
 	var status := "La tua sede" if bool(offer["owned"]) else "Lotto edificabile · acquisto e costruzione"
 	contents.add_child(_label(status, 16))
-	var details := _label("Acquisto: €%.2f · Sede: €%.2f al giorno\nPosti furgone: %d · Posti operatore: %d" \
-			% [offer["price"], offer["upkeep"], offer["vehicles"], offer["staff"]], 16)
+	var details := _label("Acquisto: €%.2f · Sede: €%.2f al giorno\nPosti: %d furgoni · %d operatori · %d distributori" \
+			% [offer["price"], offer["upkeep"], offer["vehicles"], offer["staff"], offer["storage"]], 16)
 	details.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	contents.add_child(details)
 
 	var note := "La sede parte vuota. Ogni furgone con un operatore forma una squadra di consegna. Puoi sempre rifornire a mano."
 	if confirm_sale:
-		note = "Ricavi €%.2f dalla sede e dai furgoni. Gli operatori vengono congedati; distributori e contratti restano tuoi." % offer["resale"]
+		note = "Ricavi €%.2f dalla sede, dai furgoni e dalle macchine in magazzino. Gli operatori vengono congedati; macchine installate e contratti restano tuoi." % offer["resale"]
 	elif not bool(offer["owned"]) and not String(game.hq_site_id).is_empty():
 		note = "Possiedi già una sede. Per cambiare lotto devi prima vendere quella attuale."
 	elif not bool(offer["owned"]) and game.cash < float(offer["price"]):
@@ -1565,6 +1579,11 @@ func _show_hq_site(site_id: String, confirm_sale := false) -> void:
 		forecast.pressed.connect(_show_delivery_team.bind(site_id))
 		_style_secondary(forecast)
 		contents.add_child(forecast)
+		var warehouse := Button.new()
+		warehouse.text = "Magazzino distributori"
+		warehouse.pressed.connect(_show_machine_warehouse.bind(site_id))
+		_style_secondary(warehouse)
+		contents.add_child(warehouse)
 
 	var action := Button.new()
 	if bool(offer["owned"]):
@@ -1662,6 +1681,21 @@ func _show_delivery_team(site_id: String) -> void:
 		button.pressed.connect(_manage_delivery_team.bind(String(choice[0]), site_id))
 		_style_secondary(button)
 		rows.add_child(button)
+	var actual: Dictionary = game.last_delivery_report
+	if not actual.is_empty():
+		_section(rows, "ULTIME CONSEGNE · GIORNO %d" % actual["day"])
+		var summary := _label("%d clienti serviti · Scorte addebitate: €%.2f" % [
+			actual["stops"].size(), actual["cost"]], 14)
+		summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		rows.add_child(summary)
+		for stop in actual["stops"]:
+			rows.add_child(_label("%s · Consegnate %d unità" % [stop["name"], stop["units"]], 13))
+		for missed in actual["missed"]:
+			var reason := _label("%s · Mancano %d unità: %s" % [
+				missed["name"], missed["units"], missed["reason"]], 13)
+			reason.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			reason.modulate = COL_ALERT
+			rows.add_child(reason)
 	var back := Button.new()
 	back.text = "Torna alla sede"
 	back.pressed.connect(_show_hq_site.bind(site_id))
@@ -1674,6 +1708,63 @@ func _show_delivery_team(site_id: String) -> void:
 func _manage_delivery_team(action: String, site_id: String) -> void:
 	if site_id == String(game.hq_site_id) and game.manage_hq(action):
 		_show_delivery_team(site_id)
+
+
+func _show_machine_warehouse(site_id: String) -> void:
+	if site_id.is_empty() or site_id != String(game.hq_site_id) or _career_ended():
+		return
+	var offer: Dictionary = game.hq_offer(site_id)
+	var contents := _new_modal_contents()
+	contents.add_child(_label("Magazzino distributori", 20))
+	var status := _label("%d/%d distributori pronti da installare. Puoi usarli anche cliccando uno slot libero sulla mappa." % [
+		game.hq_machines, offer["storage"]], 15)
+	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	contents.add_child(status)
+	var buy := Button.new()
+	buy.text = "Compra distributore · €%.2f" % GameData.MACHINE_COST
+	buy.disabled = not game.manage_warehouse("buy", true)
+	buy.pressed.connect(_manage_machine_warehouse.bind("buy", site_id))
+	contents.add_child(buy)
+	var sell := Button.new()
+	sell.text = "Vendi dal magazzino · +€%.2f" % GameData.MACHINE_WAREHOUSE_RESALE
+	sell.disabled = not game.manage_warehouse("sell", true)
+	sell.pressed.connect(_manage_machine_warehouse.bind("sell", site_id))
+	contents.add_child(sell)
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size.y = 95
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	contents.add_child(scroll)
+	var rows := VBoxContainer.new()
+	rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(rows)
+	for loc in game.locations:
+		if not bool(loc["unlocked"]) or bool(loc["concessione"]["scaduta"]) or loc["machine"] != null:
+			continue
+		var place := Button.new()
+		place.text = "Installa: %s" % loc["name"]
+		place.disabled = int(game.hq_machines) == 0
+		place.pressed.connect(_install_warehouse_machine.bind(String(loc["id"]), site_id))
+		rows.add_child(place)
+	if rows.get_child_count() == 0:
+		var empty := _label("Nessuna concessione attiva con uno slot libero.", 13)
+		empty.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		rows.add_child(empty)
+	var back := Button.new()
+	back.text = "Torna alla sede"
+	back.pressed.connect(_show_hq_site.bind(site_id))
+	contents.add_child(back)
+	_refresh_touch_heights()
+
+
+func _manage_machine_warehouse(action: String, site_id: String) -> void:
+	if site_id == String(game.hq_site_id) and game.manage_warehouse(action):
+		_show_machine_warehouse(site_id)
+
+
+func _install_warehouse_machine(loc_id: String, site_id: String) -> void:
+	if site_id == String(game.hq_site_id) and int(game.hq_machines) > 0:
+		game.buy_machine(loc_id)
+		_show_machine_warehouse(site_id)
 
 
 func _show_network() -> void:

@@ -18,7 +18,7 @@ func _init() -> void:
 
 	# Stato iniziale: tutto bloccato, 600 euro, giorno 1.
 	_check(bool(g.locations[0]["unlocked"]) == false, "tutte le locazioni iniziano bloccate")
-	_check(g.cash == 600.0, "cassa iniziale 600")
+	_check(g.cash == GameData.STARTING_CASH, "cassa iniziale")
 	g.cash = 5000.0  # fixture: il test verifica la logica, non il bilanciamento
 
 	# Bando perso: offerta sotto il rivale -> nessuna perdita di cassa e

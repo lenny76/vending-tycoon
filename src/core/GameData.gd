@@ -40,18 +40,31 @@ const EXPANDED_LOCATIONS := [
 	{"id": "factory", "name": "Fabbrica", "traffic": 78, "tipo": "privato", "patto": 270.0, "durata": 45, "rep_min": 0, "preferiti": ["coffee", "energy"], "ritmo": [1.10, 0.65, 0.40]},
 	{"id": "mall", "name": "Centro commerciale", "traffic": 125, "tipo": "privato", "patto": 510.0, "durata": 45, "rep_min": 0, "preferiti": ["soda", "snack"], "ritmo": [0.90, 1.40, 1.25]},
 	{"id": "bus_terminal", "name": "Autostazione", "traffic": 88, "tipo": "pubblico", "canone": 9.0, "durata": 30, "rep_min": 52, "preferiti": ["coffee", "water"], "ritmo": [1.10, 0.85, 0.75]},
+	{"id": "market", "name": "Mercato", "traffic": 95, "tipo": "pubblico", "canone": 11.0, "durata": 30, "rep_min": 52, "preferiti": ["water", "snack"], "ritmo": [0.85, 1.65, 1.40]},
+	{"id": "clinic", "name": "Clinica", "traffic": 73, "tipo": "privato", "patto": 300.0, "durata": 45, "rep_min": 0, "preferiti": ["water", "coffee"], "ritmo": [1.20, 0.65, 0.50]},
+	{"id": "library", "name": "Biblioteca", "traffic": 59, "tipo": "pubblico", "canone": 6.0, "durata": 30, "rep_min": 52, "preferiti": ["coffee", "water"], "ritmo": [1.10, 0.95, 0.50]},
+	{"id": "museum", "name": "Museo", "traffic": 85, "tipo": "pubblico", "canone": 10.0, "durata": 30, "rep_min": 57, "preferiti": ["water", "sandwich"], "ritmo": [0.80, 1.40, 1.45]},
+	{"id": "sports_center", "name": "Palazzetto", "traffic": 80, "tipo": "pubblico", "canone": 9.0, "durata": 30, "rep_min": 55, "preferiti": ["water", "energy"], "ritmo": [0.85, 1.45, 1.30]},
+	{"id": "bakery", "name": "Panificio", "traffic": 58, "tipo": "privato", "patto": 230.0, "durata": 45, "rep_min": 0, "preferiti": ["coffee", "soda"], "ritmo": [1.0, 1.15, 0.60]},
+	{"id": "cinema", "name": "Cinema", "traffic": 90, "tipo": "privato", "patto": 380.0, "durata": 45, "rep_min": 0, "preferiti": ["soda", "snack"], "ritmo": [0.75, 1.65, 1.35]},
+	{"id": "workshop", "name": "Officina", "traffic": 61, "tipo": "privato", "patto": 235.0, "durata": 45, "rep_min": 0, "preferiti": ["coffee", "energy"], "ritmo": [1.20, 0.80, 0.35]},
+	{"id": "swimming_pool", "name": "Piscina", "traffic": 76, "tipo": "pubblico", "canone": 9.0, "durata": 30, "rep_min": 54, "preferiti": ["water", "energy"], "ritmo": [0.85, 1.45, 1.25]},
+	{"id": "post_office", "name": "Posta", "traffic": 74, "tipo": "pubblico", "canone": 8.0, "durata": 30, "rep_min": 52, "preferiti": ["water", "coffee"], "ritmo": [1.15, 0.8, 0.45]},
+	{"id": "hotel", "name": "Albergo", "traffic": 98, "tipo": "privato", "patto": 415.0, "durata": 45, "rep_min": 0, "preferiti": ["water", "sandwich"], "ritmo": [0.90, 1.30, 1.20]},
+	{"id": "coworking", "name": "Coworking", "traffic": 70, "tipo": "privato", "patto": 280.0, "durata": 45, "rep_min": 0, "preferiti": ["coffee", "sandwich"], "ritmo": [1.25, 0.55, 0.40]},
 ]
 
 const LEGACY_WORLD := 1
 const CURRENT_WORLD := 2
+const STARTING_CASH := 1200.0
 const WEEKDAYS := ["Lun", "Mar", "Mer", "Gio", "Ven", "Sab", "Dom"]
 const HQ_RESALE_FRACTION := 0.70
 
 # I lotti fisici stanno in MapData; qui si bilanciano acquisto e costi fissi.
 const HQ_SITES := {
-	"hq_centro": {"name": "Garage centrale", "price": 330.0, "upkeep": 11.0, "vehicles": 1, "staff": 1},
-	"hq_quartiere": {"name": "Deposito di quartiere", "price": 400.0, "upkeep": 8.0, "vehicles": 2, "staff": 2},
-	"hq_periferia": {"name": "Capannone periferico", "price": 480.0, "upkeep": 6.0, "vehicles": 3, "staff": 4},
+	"hq_centro": {"name": "Garage centrale", "price": 330.0, "upkeep": 11.0, "vehicles": 1, "staff": 1, "storage": 2},
+	"hq_quartiere": {"name": "Deposito di quartiere", "price": 400.0, "upkeep": 8.0, "vehicles": 2, "staff": 2, "storage": 4},
+	"hq_periferia": {"name": "Capannone periferico", "price": 480.0, "upkeep": 6.0, "vehicles": 3, "staff": 4, "storage": 6},
 }
 # Unità consegnabili per veicolo in un giro giornaliero (capienza furgone).
 const VEHICLE_CAPACITY := 80
@@ -66,6 +79,7 @@ static func weekday(on_day: int) -> String:
 	return WEEKDAYS[posmod(on_day - 1, WEEKDAYS.size())]
 
 const MACHINE_COST := 250.0
+const MACHINE_WAREHOUSE_RESALE := MACHINE_COST * HQ_RESALE_FRACTION
 const MACHINE_CAPACITY := 40
 const REPAIR_COST := 40.0
 

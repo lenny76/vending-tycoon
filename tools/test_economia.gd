@@ -104,10 +104,10 @@ func _test_stazione_sola() -> void:
 	var coffee := GameData.product_by_id("coffee")
 
 	_check(is_equal_approx(float(res["cash_at"][1]), \
-			600.0 - float(res["canone"]) - GameData.MACHINE_COST - GameData.MACHINE_CAPACITY * float(coffee["cost"])), \
+			GameData.STARTING_CASH - float(res["canone"]) - GameData.MACHINE_COST - GameData.MACHINE_CAPACITY * float(coffee["cost"])), \
 			"giorno 1: cassa = 600 - canone €%.2f - distributore - rifornimento caffè" % float(res["canone"]))
 	_check(float(res["min_cash"]) >= 0.0, "cassa mai negativa (min €%.2f)" % float(res["min_cash"]))
-	_check(float(res["cash_day30"]) > 600.0, \
+	_check(float(res["cash_day30"]) > GameData.STARTING_CASH, \
 			"giorno 30: cassa €%.2f > capitale iniziale 600" % float(res["cash_day30"]))
 	var f: Dictionary = res["finances"]
 	_check(float(f["revenue"]) > 0.0, "finestra 7 gg: incassi €%.2f" % float(f["revenue"]))
@@ -158,7 +158,7 @@ func _test_palestra_come_prima_apertura() -> void:
 	g.restock("gym")
 	var gym: Dictionary = g._location("gym")
 	_check(gym["machine"] != null and int(gym["machine"]["stock"]) > 0, \
-			"Palestra: prima macchina avviata con i soli €600 iniziali")
+			"Palestra: prima macchina avviata con il budget iniziale")
 	var min_cash: float = g.cash
 	var station_day := 0
 	while g.day < 30:
@@ -179,8 +179,8 @@ func _test_palestra_come_prima_apertura() -> void:
 		min_cash = minf(min_cash, g.cash)
 		g.advance_day()
 		min_cash = minf(min_cash, g.cash)
-	_check(station_day > 1, "Palestra: seconda macchina aperta alla Stazione al giorno %d" % station_day)
-	_check(min_cash >= 0.0 and g.cash > 600.0, \
+	_check(station_day >= 1, "Palestra: seconda macchina aperta alla Stazione al giorno %d" % station_day)
+	_check(min_cash >= 0.0 and g.cash > GameData.STARTING_CASH, \
 			"Palestra: minimo €%.2f e cassa al giorno 30 €%.2f" % [min_cash, g.cash])
 
 
@@ -196,7 +196,7 @@ func _test_stazione_palestra() -> void:
 	_check(opened >= 1 and opened <= 30 and opened >= afford, \
 			"seconda macchina aperta dal giorno %d (politica con buffer prudenziale €%.2f)" % [opened, GYM_BUFFER])
 	_check(float(res["min_cash"]) >= 0.0, "cassa mai negativa (min €%.2f)" % float(res["min_cash"]))
-	_check(float(res["cash_day30"]) > 600.0, \
+	_check(float(res["cash_day30"]) > GameData.STARTING_CASH, \
 			"giorno 30: cassa €%.2f > capitale iniziale 600" % float(res["cash_day30"]))
 	var fs: Dictionary = res["finances_station"]
 	var fg: Dictionary = res["finances_gym"]

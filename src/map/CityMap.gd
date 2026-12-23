@@ -43,6 +43,20 @@ const LANE_OFF := 9.0             # offset laterale massimo del passante dal cen
 const MACHINE_SHEET := preload("res://assets/prototipi/distributore_tre_stati.png")
 const MACHINE_FRAME_SIZE := Vector2(32, 32)
 const DISTRICT_SIGN_SHEET := preload("res://assets/mappa/insegne.png")
+const BUILDING_ATLAS := preload("res://assets/ui/edifici_citta.svg")
+const NEIGHBORHOOD_ATLAS := preload("res://assets/ui/edifici_quartiere.svg")
+const BUILDING_CELL := Vector2(72, 72)
+const BUILDING_FRAMES := {
+	"station": 0, "office": 1, "park": 2, "school": 3, "hospital": 4,
+	"gym": 5, "supermarket": 6, "stadium": 7, "university": 8, "factory": 9,
+	"mall": 10, "bus_terminal": 11, "hq_centro": 12, "hq_quartiere": 13,
+	"hq_periferia": 14,
+}
+const NEIGHBORHOOD_FRAMES := {
+	"market": 0, "clinic": 1, "library": 2, "museum": 3, "sports_center": 4,
+	"bakery": 5, "cinema": 6, "workshop": 7, "swimming_pool": 8, "post_office": 9,
+	"hotel": 10, "coworking": 11,
+}
 const DISTRICT_SIGN_SIZE := Vector2(24, 24)
 const DISTRICT_SIGN_FRAMES := {
 	"station": 0, "office": 1, "hospital": 2, "park": 3, "school": 4, "gym": 5,
@@ -635,8 +649,9 @@ func _draw_static_content(c: CanvasItem) -> void:
 # terra su entrambi i bordi, 8-bit e irregolari ma stabili per seme.
 func _draw_river(c: CanvasItem) -> void:
 	var river := _tile_rect(_layout.get("river"))
-	var water := Color8(58, 110, 160)
-	var deep := Color8(46, 92, 138)
+	var water := Color8(51, 109, 133)
+	var deep := Color8(42, 94, 121)
+	c.draw_rect(Rect2(river.position - Vector2(0, 7), river.size + Vector2(0, 14)), Color8(104, 121, 113))
 	c.draw_rect(river, water)
 	c.draw_rect(Rect2(river.position.x, river.position.y + river.size.y * 0.35,
 			river.size.x, river.size.y * 0.30), deep)
@@ -645,8 +660,8 @@ func _draw_river(c: CanvasItem) -> void:
 	var step := 8.0
 	var x := 0.0
 	while x < river.size.x:
-		var up := rng.randf_range(0.0, 8.0)
-		var down := rng.randf_range(0.0, 8.0)
+		var up := rng.randf_range(0.0, 5.0)
+		var down := rng.randf_range(0.0, 5.0)
 		if up > 0.0:
 			c.draw_rect(Rect2(river.position.x + x, river.position.y - up, step, up), water)
 		if down > 0.0:
@@ -673,54 +688,47 @@ func _draw_urban_blocks(c: CanvasItem) -> void:
 
 
 func _block_buildings(c: CanvasItem, lot: Rect2, rng: RandomNumberGenerator) -> void:
-	var cols := 2
-	var rows := 2
-	var alley := 6.0
+	var cols := maxi(2, floori(lot.size.x / 104.0))
+	var rows := maxi(1, floori(lot.size.y / 94.0))
+	var alley := 10.0
 	var cw := (lot.size.x - alley) / float(cols)
 	var ch := (lot.size.y - alley) / float(rows)
+	c.draw_rect(lot.grow(-5.0), Color8(58, 76, 69))
 	for ry in range(rows):
 		for rx in range(cols):
-			if rng.randf() < 0.12:
-				continue  # vicolo libero
 			var cell := Rect2(lot.position + Vector2(rx * (cw + alley), ry * (ch + alley)),
 					Vector2(cw, ch))
-			var col: Color = URBAN_COLS[rng.randi_range(0, URBAN_COLS.size() - 1)]
-			var bld := cell.grow(-4.0)
+			if rng.randf() < 0.14:
+				_draw_tree(c, cell.get_center(), 1.5)
+				continue
+			var bld := cell.grow(-10.0)
 			if bld.size.x < 12.0 or bld.size.y < 12.0:
 				continue
-			c.draw_rect(Rect2(bld.position + Vector2(3, 3), bld.size), Color(0, 0, 0, 0.20))
-			c.draw_rect(bld, col.darkened(0.25))
-			c.draw_rect(bld, col.darkened(0.55), false, 1.0)
-			var step := 7.0
-			var idx := 0
-			var y := bld.position.y + 5.0
-			while y < bld.end.y - 5.0:
-				var x := bld.position.x + 5.0
-				while x < bld.end.x - 5.0:
-					idx += 1
-					var lit := (idx * 5 + rng.randi_range(0, 3)) % 4 != 0
-					c.draw_rect(Rect2(x, y, 3.0, 3.0),
-							col.lightened(0.25) if lit else col.darkened(0.42))
-					x += step
-				y += step
+			var palette := [Color(0.76, 0.77, 0.78), Color(0.78, 0.67, 0.72), Color(0.78, 0.83, 0.69)]
+			var shade: Color = palette[rng.randi_range(0, palette.size() - 1)]
+			var place := _fit_building(bld, 84.0)
+			c.draw_rect(Rect2(place.get_center().x - 3, place.end.y - 7, 6, 14), Color8(115, 115, 100, 145))
+			_draw_building_frame(c, place, 15, shade)
 
 
 func _block_plaza(c: CanvasItem, lot: Rect2, rng: RandomNumberGenerator) -> void:
-	c.draw_rect(lot.grow(-6.0), MapData.COL["ground"].lightened(0.06))
-	# Sentiero a croce
-	var cx := lot.get_center().x
-	var cy := lot.get_center().y
-	c.draw_rect(Rect2(cx - 3.0, lot.position.y + 6.0, 6.0, lot.size.y - 12.0), Color8(150, 138, 112))
-	c.draw_rect(Rect2(lot.position.x + 6.0, cy - 3.0, lot.size.x - 12.0, 6.0), Color8(150, 138, 112))
-	# Fonte al centro
-	c.draw_rect(Rect2(cx - 5.0, cy - 5.0, 10.0, 10.0), Color8(58, 110, 160))
-	c.draw_rect(Rect2(cx - 2.0, cy - 2.0, 4.0, 4.0), Color8(150, 200, 235))
-	# Alberi ai quattro angoli
-	for i in range(4):
-		var p := Vector2(
-				lot.position.x + 10.0 + float(i % 2) * (lot.size.x - 26.0),
-				lot.position.y + 10.0 + float(i / 2) * (lot.size.y - 26.0))
-		_draw_tree(c, p)
+	var center := lot.get_center()
+	var border := lot.grow(-8.0)
+	c.draw_rect(border, Color8(67, 91, 73))
+	# Percorso perimetrale e viale centrale: una piazza, non un rettangolo vuoto.
+	c.draw_rect(border.grow(-12.0), Color8(124, 122, 102), false, 5.0)
+	c.draw_rect(Rect2(center.x - 4.0, border.position.y, 8.0, border.size.y), Color8(133, 129, 106))
+	c.draw_rect(Rect2(border.position.x, center.y - 4.0, border.size.x, 8.0), Color8(133, 129, 106))
+	c.draw_rect(Rect2(center - Vector2(18, 14), Vector2(36, 28)), Color8(157, 151, 123))
+	c.draw_rect(Rect2(center - Vector2(12, 8), Vector2(24, 16)), Color8(56, 117, 137))
+	c.draw_rect(Rect2(center - Vector2(6, 3), Vector2(12, 2)), Color8(147, 201, 202))
+	for row in [0.26, 0.70]:
+		for i in range(1, maxi(3, floori(border.size.x / 54.0))):
+			var columns := maxi(3, floori(border.size.x / 54.0))
+			if absf(float(i) / columns - 0.5) < 0.14:
+				continue
+			var p := border.position + Vector2(border.size.x * float(i) / columns, border.size.y * float(row))
+			_draw_tree(c, p - Vector2(7, 7), rng.randf_range(1.6, 2.3))
 
 
 func _block_parking(c: CanvasItem, lot: Rect2, rng: RandomNumberGenerator) -> void:
@@ -730,18 +738,23 @@ func _block_parking(c: CanvasItem, lot: Rect2, rng: RandomNumberGenerator) -> vo
 	while y < lot.end.y - 12.0:
 		var x := lot.position.x + 8.0
 		while x < lot.end.x - 10.0:
-			c.draw_rect(Rect2(x, y, 2.0, 12.0), Color8(190, 190, 180, 160))
-			if rng.randf() < 0.45:
+			c.draw_rect(Rect2(x, y, 1.0, 12.0), Color8(158, 169, 166, 100))
+			if rng.randf() < 0.24:
 				var col: Color = CAR_COLS[rng.randi_range(0, CAR_COLS.size() - 1)]
-				_draw_car(c, Vector2(x + 3.0, y + 3.0), col)
-			x += 12.0
-		y += 20.0
+				_draw_car(c, Vector2(x + 4.0, y + 2.0), col.darkened(0.17))
+			x += 15.0
+		y += 25.0
 
 
-func _draw_tree(c: CanvasItem, p: Vector2) -> void:
-	c.draw_rect(Rect2(p, Vector2(8.0, 8.0)), Color8(40, 96, 52))
-	c.draw_rect(Rect2(p + Vector2(1.0, 1.0), Vector2(6.0, 6.0)), Color8(72, 152, 82))
-	c.draw_rect(Rect2(p + Vector2(3.0, 3.0), Vector2(2.0, 2.0)), Color8(120, 190, 110))
+func _draw_tree(c: CanvasItem, p: Vector2, scale := 1.0) -> void:
+	c.draw_rect(Rect2(p + Vector2(2, 5) * scale, Vector2(10, 5) * scale), Color8(26, 48, 47, 150))
+	c.draw_rect(Rect2(p + Vector2(3, 5) * scale, Vector2(2, 5) * scale), Color8(119, 101, 73))
+	c.draw_colored_polygon(PackedVector2Array([
+		p + Vector2(0, 3) * scale, p + Vector2(2, 0) * scale, p + Vector2(6, 0) * scale,
+		p + Vector2(9, 3) * scale, p + Vector2(8, 7) * scale, p + Vector2(4, 8) * scale,
+		p + Vector2(0, 6) * scale,
+	]), Color8(55, 104, 78))
+	c.draw_rect(Rect2(p + Vector2(2, 2) * scale, Vector2(4, 3) * scale), Color8(110, 151, 92))
 
 
 func _draw_car(c: CanvasItem, p: Vector2, col: Color) -> void:
@@ -756,14 +769,20 @@ func _draw_car(c: CanvasItem, p: Vector2, col: Color) -> void:
 func _draw_district(c: CanvasItem, d: Dictionary) -> void:
 	var lot := _tile_rect(d["rect"])
 	var col: Color = d["color"]
-	# Il terreno resta cliccabile per intero, ma nella città nuova è
-	# uno sfondo neutro: non deve sembrare parte del tetto.
-	var ground: Color = MapData.COL["ground"]
-	c.draw_rect(lot, ground.lerp(col, 0.12) if _layout_wv == 2 else col.darkened(0.62))
-	c.draw_rect(lot, ground.darkened(0.25) if _layout_wv == 2 else col.darkened(0.30), false, 2.0)
 	var bld := lot.grow(-10.0)
 	if _layout_wv == 2:
-		bld = compact_footprint(lot, String(d["id"]))
+		var id := String(d["id"])
+		bld = compact_footprint(lot, id)
+		var neighborhood := NEIGHBORHOOD_FRAMES.has(id)
+		var frames := NEIGHBORHOOD_FRAMES if neighborhood else BUILDING_FRAMES
+		var frame := int(frames.get(id, -1))
+		if frame >= 0:
+			_draw_site_yard(c, bld, _tile_rect(MapData.pad_for_in(_layout, d)).get_center())
+			var atlas := NEIGHBORHOOD_ATLAS if neighborhood else BUILDING_ATLAS
+			_draw_building_frame(c, _fit_building(bld), frame, Color.WHITE, atlas)
+			return
+	c.draw_rect(lot, col.darkened(0.62))
+	c.draw_rect(lot, col.darkened(0.30), false, 2.0)
 	if _layout_wv == 2:
 		# Ombra proiettata coerente (offset 4 px in basso a destra).
 		c.draw_rect(Rect2(bld.position + Vector2(4.0, 4.0), bld.size), Color(0, 0, 0, 0.22))
@@ -790,18 +809,45 @@ func _draw_district(c: CanvasItem, d: Dictionary) -> void:
 		_draw_district_facade(c, d, lot, bld, col)
 
 
-# Coordinate in pixel mondo. Il tetto occupa al massimo il 30% del lotto;
-# il resto resta leggibile come cortile, arretramento e spazio per il pad.
+# Coordinate in pixel mondo: area quasi quadrata, su pochi tile. I lotti
+# larghi non stirano più gli edifici; solo le strutture maggiori crescono.
 static func compact_footprint(lot: Rect2, id: String) -> Rect2:
-	var proportions := Vector2(0.48, 0.48)
+	var side := 84.0
 	match id:
-		"park", "gym", "hq_centro":
-			proportions = Vector2(0.38, 0.44)
+		"gym", "hq_centro":
+			side = 72.0
 		"station", "stadium", "mall", "factory", "hq_periferia":
-			proportions = Vector2(0.58, 0.50)
-	var size := (lot.size * proportions).min(Vector2(160, 64)).floor()
-	var center := lot.get_center() + Vector2(0, lot.size.y * 0.08)
+			side = 94.0
+	side = floorf(minf(minf(side, sqrt(lot.get_area() * 0.30)), minf(lot.size.x * 0.53, lot.size.y * 0.66)))
+	var size := Vector2(side, side)
+	var center := lot.get_center() + Vector2(0, lot.size.y * 0.12)
 	return Rect2((center - size / 2.0).floor(), size)
+
+
+static func _fit_building(bounds: Rect2, max_width: float = 160.0) -> Rect2:
+	var scale := minf(minf(bounds.size.x, max_width) / BUILDING_CELL.x, bounds.size.y / BUILDING_CELL.y)
+	var size := (BUILDING_CELL * scale).floor()
+	return Rect2((bounds.get_center() - size / 2.0).floor(), size)
+
+
+func _draw_building_frame(c: CanvasItem, bounds: Rect2, frame: int, tint := Color.WHITE, atlas: Texture2D = BUILDING_ATLAS) -> void:
+	@warning_ignore("integer_division")
+	var source := Vector2(frame % 4, frame / 4) * BUILDING_CELL
+	c.draw_texture_rect_region(atlas, bounds, Rect2(source, BUILDING_CELL), tint)
+
+
+func _draw_site_yard(c: CanvasItem, body: Rect2, access: Vector2) -> void:
+	var center := body.get_center().floor()
+	var half := floorf(body.size.x * 0.43)
+	var walk := Color8(119, 124, 106, 170)
+	var bend := Vector2(center.x, access.y)
+	c.draw_line(center, bend, walk, 7.0)
+	c.draw_line(bend, access, walk, 7.0)
+	var yard := Rect2(center - Vector2(half, half), Vector2(half, half) * 2.0)
+	c.draw_rect(yard, Color8(80, 99, 82))
+	c.draw_rect(yard, walk, false, 1.0)
+	_draw_tree(c, yard.position + Vector2(3, 3))
+	_draw_tree(c, yard.end - Vector2(12, 12))
 
 
 # Direzioni verso la strada che serve il lotto (dove cade il pad): i
@@ -1122,14 +1168,23 @@ func _draw_district_label(c: CanvasItem, d: Dictionary) -> void:
 	var expired := not locked and bool(loc["concessione"]["scaduta"])
 	if locked:
 		# Overlay scuro + lucchetto
-		c.draw_rect(compact_footprint(lot, String(d["id"])) if _layout_wv == 2 else lot, MapData.COL["locked"])
+		if _layout_wv == 2:
+			c.draw_rect(_fit_building(compact_footprint(lot, String(d["id"]))), Color8(26, 30, 40, 56))
+		else:
+			c.draw_rect(lot, MapData.COL["locked"])
 	elif expired:
 		# Concessione scaduta: overlay rosso, distributore sospeso
 		c.draw_rect(compact_footprint(lot, String(d["id"])) if _layout_wv == 2 else lot, Color8(150, 40, 30, 120))
 	var label_font := 13
+	var show_sign := DISTRICT_SIGN_FRAMES.has(d["id"]) or _layout_wv == 2
+	var sign_width := DISTRICT_SIGN_SIZE.x + 4.0
+	var marker_width := 16.0 if locked or expired else 0.0
 	if _layout_wv == 2:
+		# Nei lotti più stretti il tetto è già l'icona. Lo spazio dell'insegna
+		# viene lasciato al nome e al solo indicatore della concessione.
+		show_sign = lot.size.x * camera.zoom.x >= 90.0
 		label_font = clampi(ceili(12.0 / camera.zoom.x), 12, 42)
-		var max_width := lot.size.x - 52.0
+		var max_width := lot.size.x - marker_width - (sign_width if show_sign else 0.0) - 12.0
 		if font.get_string_size(label, HORIZONTAL_ALIGNMENT_CENTER, -1, label_font).x > max_width:
 			while label.length() > 1 and font.get_string_size(label + "…", HORIZONTAL_ALIGNMENT_CENTER, -1, label_font).x > max_width:
 				label = label.substr(0, label.length() - 1)
@@ -1140,14 +1195,21 @@ func _draw_district_label(c: CanvasItem, d: Dictionary) -> void:
 	var label_y := lot.position.y
 	if not locked and _tile_rect(MapData.pad_for_in(_layout, d)).position.y == lot.position.y:
 		label_y += 40.0
-	var marker_width := 16.0 if locked or expired else 0.0
 	var label_baseline := label_y + 22.0 + maxf(float(label_font - 13), 0.0) * 0.45
 	var pos := Vector2(lot.get_center().x - (size.x + marker_width) / 2.0, label_baseline)
+	if _layout_wv == 2:
+		var badge_w := size.x + marker_width + (sign_width if show_sign else 0.0) + 10.0
+		var badge_h := maxf(DISTRICT_SIGN_SIZE.y + 4.0, size.y + 5.0)
+		var badge := Rect2(lot.get_center().x - badge_w / 2.0,
+				minf(label_y + 2.0, label_baseline - font.get_ascent(label_font) - 2.0),
+				badge_w, badge_h)
+		c.draw_rect(badge, Color8(23, 39, 49, 225))
+		c.draw_rect(Rect2(badge.position.x, badge.position.y, 3.0, badge_h), col.lightened(0.20))
 	# Insegna del quartiere: sheet per i sei legacy, disegnata in codice per
 	# i sei nuovi della città espansa (stesso stile: tabellone scuro, bordo
 	# colorato, icona a pixel).
 	var sign_pos := Vector2.ZERO
-	if DISTRICT_SIGN_FRAMES.has(d["id"]) or _layout_wv == 2:
+	if show_sign:
 		pos.x += (DISTRICT_SIGN_SIZE.x + 4.0) / 2.0
 		sign_pos = Vector2(pos.x - DISTRICT_SIGN_SIZE.x - 4.0, label_y + 5.0)
 		if DISTRICT_SIGN_FRAMES.has(d["id"]):
@@ -1278,6 +1340,12 @@ func _draw_hq_building(c: CanvasItem, lot: Rect2, id: String, accent: Color) -> 
 	c.draw_rect(lot.grow(-2.0), Color8(47, 53, 56))
 	c.draw_rect(lot.grow(-2.0), accent.darkened(0.65), false, 1.0)
 	var body := compact_footprint(lot, id)
+	var frame := int(BUILDING_FRAMES.get(id, -1))
+	if frame >= 0:
+		var tiles := Rect2(lot.position / float(MapData.TILE), lot.size / float(MapData.TILE))
+		_draw_site_yard(c, body, _tile_rect(MapData.pad_for_in(_layout, {"rect": tiles})).get_center())
+		_draw_building_frame(c, _fit_building(body), frame)
+		return
 	c.draw_rect(Rect2(body.position + Vector2(4, 4), body.size), Color(0.05, 0.08, 0.12, 0.22))
 	c.draw_rect(body, Color8(96, 100, 110))
 	c.draw_rect(body, Color8(70, 74, 84), false, 1.0)

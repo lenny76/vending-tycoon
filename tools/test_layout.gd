@@ -25,9 +25,11 @@ extends SceneTree
 #  7. API unificata: generate_layout(seed, wv) == layout_for_seed(seed, wv);
 #     default world_version = 1; layout_for_seed(0, 2) NON è il legacy.
 #  8. Geometria fissa 128×80 (world 2048×1280 px), indipendente dal seme:
-#     12 quartieri con id/nomi/Colori di DISTRICTS_V2 (i 6 legacy + i 6 di
-#     GameData.EXPANDED_LOCATIONS), fiume, esattamente 2 ponti che lo
-#     attraversano, strade locali mai sul fiume, 21 blocchi urbani interni.
+#     24 quartieri con id/nomi/Colori di DISTRICTS_V2 (i 6 legacy + i 6 di
+#     GameData.EXPANDED_LOCATIONS + i 12 lotti "quartiere" v0.9.0), fiume,
+#     esattamente 2 ponti che lo attraversano, strade locali mai sul fiume,
+#     24 blocchi urbani interni; le 12 divisioni v0.8.0 lasciano un vicolo di
+#     1 tile tra metà ovest e metà est.
 #  8b. Quartieri compatti: ogni quartiere è una striscia di 8 tile che tocca un
 #     viale assiale (distanza ≤ 0.001) — lotti servibili, non lastre di pieno
 #     blocco; la città resta leggibile da lontano.
@@ -231,29 +233,32 @@ func _test_v2_api() -> void:
 
 
 func _test_v2_geometria() -> void:
-	print("-- v2: geometria fissa 128×80, fiume, ponti, 12 quartieri compatti --")
+	print("-- v2: geometria fissa 128×80, fiume, ponti, 24 quartieri compatti --")
 	var layout := MapData.expanded_layout()
 	# Dimensioni griglia/mondo.
 	_check(int(layout["grid_w"]) == 128 and int(layout["grid_h"]) == 80, "griglia 128×80 tile")
 	_check(int(layout["world_w"]) == 2048 and int(layout["world_h"]) == 1280, "mondo 2048×1280 px")
-	# Dodici quartieri: id completi (6 legacy + 6 espansi), nomi/colori fissi.
+	# Ventiquattro quartieri: id completi (6 legacy + 6 espansi + 12 lotti
+	# "quartiere" v0.9.0), nomi/colori fissi.
 	var expected_ids := ["station", "office", "hospital", "park", "school", "gym",
-			"supermarket", "stadium", "university", "factory", "mall", "bus_terminal"]
+			"supermarket", "stadium", "university", "factory", "mall", "bus_terminal",
+			"market", "clinic", "library", "museum", "sports_center", "bakery",
+			"cinema", "workshop", "swimming_pool", "post_office", "hotel", "coworking"]
 	var districts: Array = layout["districts"]
-	_check(districts.size() == 12, "12 quartieri (trovati %d)" % districts.size())
+	_check(districts.size() == 24, "24 quartieri (trovati %d)" % districts.size())
 	var ids := {}
 	for d in districts:
 		ids[String(d["id"])] = true
 	for id in expected_ids:
 		_check(ids.has(id), "quartiere '%s' presente" % id)
-	_check(ids.size() == 12, "12 id unici (trovati %d)" % ids.size())
+	_check(ids.size() == 24, "24 id unici (trovati %d)" % ids.size())
 	# Gli id combaciano con l'economia (LOCATIONS + EXPANDED_LOCATIONS).
 	var eco_ids := {}
 	for loc in GameData.LOCATIONS:
 		eco_ids[String(loc["id"])] = true
 	for loc in GameData.EXPANDED_LOCATIONS:
 		eco_ids[String(loc["id"])] = true
-	_check(eco_ids.size() == 12, "l'economia espone 12 locazioni (trovate %d)" % eco_ids.size())
+	_check(eco_ids.size() == 24, "l'economia espone 24 locazioni (trovate %d)" % eco_ids.size())
 	var mismatch := 0
 	for id in ids:
 		if not eco_ids.has(id):
@@ -281,8 +286,36 @@ func _test_v2_geometria() -> void:
 		var near1 := _rect_dist(lot, roads[1])
 		if minf(near0, near1) > 0.001:
 			touch_artery = false
-	_check(strip_ok, "12 quartieri: strisce compatte di 8 tile (non lastre)")
+	_check(strip_ok, "24 quartieri: strisce compatte di 8 tile (non lastre)")
 	_check(touch_artery, "ogni quartiere tocca un viale assiale (distanza <= 0.001)")
+	# Densità v0.9.0: ogni lotto v0.8.0 è stato diviso a metà — metà OVEST
+	# (vecchio id), vicolo di 1 tile, metà EST (nuovo id). Le metà condividono
+	# fila e altezza striscia; tra le due c'è ESATTAMENTE 1 tile di vicolo.
+	var split_pairs := [
+		["park", "market"], ["station", "clinic"], ["office", "library"],
+		["hospital", "museum"], ["school", "sports_center"], ["gym", "bakery"],
+		["supermarket", "cinema"], ["stadium", "workshop"],
+		["university", "swimming_pool"], ["factory", "post_office"],
+		["mall", "hotel"], ["bus_terminal", "coworking"],
+	]
+	var lots_by_id := {}
+	for d in districts:
+		lots_by_id[String(d["id"])] = d["rect"]
+	var alleys_ok := true
+	for pair in split_pairs:
+		var wid := String(pair[0])
+		var eid := String(pair[1])
+		if not lots_by_id.has(wid) or not lots_by_id.has(eid):
+			alleys_ok = false
+			continue
+		var west: Rect2 = lots_by_id[wid]
+		var east: Rect2 = lots_by_id[eid]
+		if east.position.x - west.end.x != 1.0 \
+				or east.position.y != west.position.y \
+				or east.size.y != west.size.y \
+				or int(west.size.y) != 8:
+			alleys_ok = false
+	_check(alleys_ok, "12 divisioni v0.8.0: vicolo di 1 tile tra metà ovest ed est (stessa fila/altezza)")
 	# Fiume: a tutta larghezza, 8 tile.
 	var river: Rect2 = layout["river"]
 	_check(river == MapData.RIVER_V2 and int(river.size.x) == 128 and int(river.size.y) == 8,
@@ -305,10 +338,11 @@ func _test_v2_geometria() -> void:
 	# Viali: roads[0]/roads[1] orizzontali a tutta larghezza.
 	_check(int(roads[0].size.x) == 128 and int(roads[0].size.y) == 2, "roads[0]: viale nord a tutta larghezza")
 	_check(int(roads[1].size.x) == 128 and int(roads[1].size.y) == 2, "roads[1]: viale sud a tutta larghezza")
-	# Blocchi urbani interni: 21 (fasce di bordo + tessuto centrale), senza
-	# overlap con quartieri/strade/fiume/lotti sede.
+	# Blocchi urbani interni: 24 (fasce di bordo + tessuto centrale + i tre
+	# riempimenti accanto alle sedi compatte), senza overlap con
+	# quartieri/strade/fiume/lotti sede.
 	var blocks: Array = layout["blocks"]
-	_check(blocks.size() == 21, "21 blocchi urbani (trovati %d)" % blocks.size())
+	_check(blocks.size() == 24, "24 blocchi urbani (trovati %d)" % blocks.size())
 	var blk_ok := true
 	for blk in blocks:
 		var br: Rect2 = blk
@@ -437,7 +471,7 @@ func _test_v2_validatore_negativo() -> void:
 	_check(_has_error(l8, "pieno altezza"), "v2: ponte alto 36 tile: errore 'pieno altezza'")
 	# Blocco urbano sovrapposto a un quartiere.
 	var l9 := MapData.expanded_layout()
-	l9["blocks"][0] = Rect2(10, 15, 10, 10)  # interseca 'station' (16,20,14,8) e 'park' (0,20,14,8)
+	l9["blocks"][0] = Rect2(10, 15, 10, 10)  # interseca 'station' (16,20,6,8), 'market' (7,20,7,8) e il viale nord
 	_check(_has_error(l9, "blocco urbano"), "v2: blocco su quartiere: errore di sovrapposizione")
 	# Griglia sbagliata.
 	var l10 := MapData.expanded_layout()
@@ -487,7 +521,9 @@ func _test_v2_validatore_negativo() -> void:
 
 func _test_v1_nuovi_id_assenti() -> void:
 	print("-- v1: id espansi e lotti sede assenti nei layout legacy --")
-	var new_ids := ["supermarket", "stadium", "university", "factory", "mall", "bus_terminal"]
+	var new_ids := ["supermarket", "stadium", "university", "factory", "mall", "bus_terminal",
+			"market", "clinic", "library", "museum", "sports_center", "bakery",
+			"cinema", "workshop", "swimming_pool", "post_office", "hotel", "coworking"]
 	var leaked := 0
 	var hq_leaked := 0
 	for s in _semi_di_test():
@@ -497,7 +533,7 @@ func _test_v1_nuovi_id_assenti() -> void:
 				leaked += 1
 		if layout.has("hq_sites"):
 			hq_leaked += 1
-	_check(leaked == 0, "50 semi v1: nessuno dei 6 nuovi id nei layout legacy (%d troppi)" % leaked)
+	_check(leaked == 0, "50 semi v1: nessuno dei 18 nuovi id nei layout legacy (%d troppi)" % leaked)
 	_check(hq_leaked == 0, "50 semi v1: nessuna chiave 'hq_sites' nei layout legacy (%d troppi)" % hq_leaked)
 	# E il validatore v1 non li accetta.
 	var bad := MapData.legacy_layout()
@@ -639,11 +675,13 @@ func _direct_invariant_violations_v2(layout: Dictionary) -> Array:
 	var districts: Array = layout.get("districts", [])
 	var river: Rect2 = layout.get("river", Rect2())
 	var blocks: Array = layout.get("blocks", [])
-	# Dodici quartieri, id unici e pari al catalogo espanso.
+	# Ventiquattro quartieri, id unici e pari al catalogo espanso.
 	var expected := ["station", "office", "hospital", "park", "school", "gym",
-			"supermarket", "stadium", "university", "factory", "mall", "bus_terminal"]
-	if districts.size() != 12:
-		out.append("attesi 12 quartieri, trovati %d" % districts.size())
+			"supermarket", "stadium", "university", "factory", "mall", "bus_terminal",
+			"market", "clinic", "library", "museum", "sports_center", "bakery",
+			"cinema", "workshop", "swimming_pool", "post_office", "hotel", "coworking"]
+	if districts.size() != 24:
+		out.append("attesi 24 quartieri, trovati %d" % districts.size())
 	var ids := {}
 	for d in districts:
 		var id := String(d.get("id", ""))

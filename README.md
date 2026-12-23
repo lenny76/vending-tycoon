@@ -23,7 +23,7 @@ La build web è automatica: a ogni push su `main`, GitHub Actions esporta il gio
 
 - Dal menu scegli **Nuova partita** o **Continua**: il gioco salva automaticamente i progressi. Sul web, il salvataggio resta nel browser in cui hai giocato.
 - **Prova il giro di consegne** apre un laboratorio separato dalla carriera: un furgone, tre distributori e una mattina da gestire. Prova **Avvia** con pausa e velocità 3×, oppure **Fine mattina** per vedere lo stesso giro risolto subito. Puoi cambiare la precedenza per le tappe non ancora partite.
-- Le nuove partite si svolgono nella città **128×80**, con due ponti e 12 strutture servibili. Le nuove locazioni hanno ritmi settimanali diversi: lo Stadio ha più passaggio nel fine settimana, Università e Fabbrica nei feriali.
+- Le nuove partite si svolgono nella città **128×80**, con due ponti e 24 lotti servibili. Le locazioni hanno ritmi settimanali diversi: il Mercato ha più passaggio nel fine settimana, Università e Fabbrica nei feriali.
 - I **lotti edificabili** hanno un contorno tratteggiato. Clicca su uno per confrontare prezzo, mantenimento e posti per furgoni e operatori. Puoi acquistare una sede alla volta e rivenderla. Solo le coppie furgone–operatore riforniscono automaticamente i distributori.
 - La prima partita ti guida dalla concessione al primo giorno di vendite.
 - Click su un quartiere bloccato → **bando** (luoghi pubblici: asta a offerta libera — stabilisci tu il canone giornaliero e lo paghi se vinci — con requisiti di reputazione) o **accordo diretto** (luoghi privati: patto una tantum)
@@ -65,7 +65,7 @@ tools/test_*.gd          test headless per interfaccia, concessioni, salvataggio
 
 ## 🗺️ Roadmap
 
-**Stato attuale: v0.8.3.** Dalla sede puoi comporre le squadre acquistando furgoni e assumendo operatori. Ogni coppia può coprire fino a 4 fermate e 80 unità al giorno. La previsione mostra clienti coperti, domanda residua e costi; prima di firmare un nuovo contratto puoi stimarne l'impatto. Il laboratorio stradale rimane una prova separata. I salvataggi della città 64×40 conservano il layout originale.
+**Stato attuale: v0.8.4.** La città ha edifici compatti visti dall’alto. Dalla sede puoi comporre squadre, acquistare distributori da tenere in magazzino e consultare il consuntivo delle consegne. Ogni coppia furgone–operatore può coprire fino a 4 fermate e 80 unità al giorno. Prima di firmare un nuovo contratto puoi stimarne l'impatto; se la capacità non basta, assegna una priorità ai distributori. Il laboratorio stradale rimane una prova separata. I salvataggi della città 64×40 conservano il layout originale.
 
 **Obiettivo v1.0:** una partita completa su Windows e web, in cui il giocatore parte con una sola macchina, costruisce una rete redditizia e raggiunge un traguardo chiaro. Durata di riferimento: 45–90 minuti, da confermare con i playtest.
 
@@ -82,4 +82,4 @@ tools/test_*.gd          test headless per interfaccia, concessioni, salvataggio
 | **v0.9 · Prima sede** | Lotti candidati, costi fissi, copertura in minuti di strada e primo giro automatico. | Prima di affittare si possono confrontare le sedi; ogni consegna saltata ha un motivo leggibile. |
 | **v1.0 · Flotta e rilascio** | Autisti, più mezzi, contabilità completa, finale e playtest su Windows e web. | Sono sostenibili sia una rete centrale compatta sia una rete con deposito periferico. |
 
-**Aperture:** si parte con €600 e reputazione 50. La Stazione offre più passaggio ma richiede il canone giornaliero; la Palestra costa €210 una tantum, più macchina e scorte. La vista Rete distingue gli incassi dal margine dopo scorte, canoni e riparazioni.
+**Aperture:** si parte con €1.200 e reputazione 50. Il budget copre Garage centrale, furgone, operatore e un distributore alla Palestra, comprese le scorte d’acqua e le spese del primo giorno. Restano €166 prima delle vendite. Puoi anche partire manualmente e investire nella sede più avanti.

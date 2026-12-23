@@ -1,0 +1,104 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="288" height="216" viewBox="0 0 288 216">
+  <title>Vending Tycoon — piccoli lotti commerciali</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <rect id="Mercato___Ombra" data-name="Mercato / Ombra" x="15" y="19" width="48" height="42" fill="#192c35" opacity="0.55"/>
+    <rect id="Mercato___Bordo" data-name="Mercato / Bordo" x="12" y="15" width="48" height="42" fill="#3d515e"/>
+    <rect id="Mercato___Tetto" data-name="Mercato / Tetto" x="14" y="17" width="44" height="38" fill="#b78364"/>
+    <rect id="Mercato___Parapetto" data-name="Mercato / Parapetto" x="15" y="18" width="42" height="3" fill="#e8bb7e"/>
+    <rect id="Mercato___Tenda" data-name="Mercato / Tenda" x="18" y="39" width="6" height="8" fill="#8d5050"/>
+    <rect id="Mercato___Tenda-2" data-name="Mercato / Tenda" x="24" y="39" width="6" height="8" fill="#e8bb7e"/>
+    <rect id="Mercato___Tenda-3" data-name="Mercato / Tenda" x="30" y="39" width="6" height="8" fill="#8d5050"/>
+    <rect id="Mercato___Tenda-4" data-name="Mercato / Tenda" x="36" y="39" width="6" height="8" fill="#e8bb7e"/>
+    <rect id="Mercato___Tenda-5" data-name="Mercato / Tenda" x="42" y="39" width="6" height="8" fill="#8d5050"/>
+    <rect id="Mercato___Lucernario" data-name="Mercato / Lucernario" x="20" y="23" width="32" height="9" fill="#594c5a"/>
+    <rect id="Clinica___Ombra" data-name="Clinica / Ombra" x="90" y="19" width="42" height="42" fill="#192c35" opacity="0.55"/>
+    <rect id="Clinica___Bordo" data-name="Clinica / Bordo" x="87" y="15" width="42" height="42" fill="#3d515e"/>
+    <rect id="Clinica___Tetto" data-name="Clinica / Tetto" x="89" y="17" width="38" height="38" fill="#8cb3b4"/>
+    <rect id="Clinica___Parapetto" data-name="Clinica / Parapetto" x="90" y="18" width="36" height="3" fill="#eaf2df"/>
+    <rect id="Clinica___Croce" data-name="Clinica / Croce" x="103" y="26" width="10" height="20" fill="#c16060"/>
+    <rect id="Clinica___Croce-2" data-name="Clinica / Croce" x="98" y="31" width="20" height="10" fill="#c16060"/>
+    <rect id="Biblioteca___Ombra" data-name="Biblioteca / Ombra" x="162" y="19" width="42" height="42" fill="#192c35" opacity="0.55"/>
+    <rect id="Biblioteca___Bordo" data-name="Biblioteca / Bordo" x="159" y="15" width="42" height="42" fill="#3d515e"/>
+    <rect id="Biblioteca___Tetto" data-name="Biblioteca / Tetto" x="161" y="17" width="38" height="38" fill="#a78195"/>
+    <rect id="Biblioteca___Parapetto" data-name="Biblioteca / Parapetto" x="162" y="18" width="36" height="3" fill="#e2bf9e"/>
+    <rect id="Biblioteca___Lucernario" data-name="Biblioteca / Lucernario" x="167" y="24" width="5" height="21" fill="#e2bf9e"/>
+    <rect id="Biblioteca___Lucernario-2" data-name="Biblioteca / Lucernario" x="176" y="24" width="5" height="21" fill="#e2bf9e"/>
+    <rect id="Biblioteca___Lucernario-3" data-name="Biblioteca / Lucernario" x="185" y="24" width="5" height="21" fill="#e2bf9e"/>
+    <rect id="Museo___Ombra" data-name="Museo / Ombra" x="231" y="19" width="48" height="42" fill="#192c35" opacity="0.55"/>
+    <rect id="Museo___Bordo" data-name="Museo / Bordo" x="228" y="15" width="48" height="42" fill="#3d515e"/>
+    <rect id="Museo___Tetto" data-name="Museo / Tetto" x="230" y="17" width="44" height="38" fill="#ac9b78"/>
+    <rect id="Museo___Parapetto" data-name="Museo / Parapetto" x="231" y="18" width="42" height="3" fill="#ecd6a5"/>
+    <rect id="Museo___Cupola_quadra" data-name="Museo / Cupola quadra" x="236" y="24" width="32" height="19" fill="#ecd6a5"/>
+    <rect id="Museo___Cupola" data-name="Museo / Cupola" x="240" y="27" width="24" height="13" fill="#ac9b78"/>
+    <rect id="Museo___Ingresso" data-name="Museo / Ingresso" x="247" y="44" width="10" height="8" fill="#ecd6a5"/>
+    <rect id="Palazzetto___Ombra" data-name="Palazzetto / Ombra" x="15" y="91" width="48" height="42" fill="#192c35" opacity="0.55"/>
+    <rect id="Palazzetto___Bordo" data-name="Palazzetto / Bordo" x="12" y="87" width="48" height="42" fill="#3d515e"/>
+    <rect id="Palazzetto___Tetto" data-name="Palazzetto / Tetto" x="14" y="89" width="44" height="38" fill="#848caf"/>
+    <rect id="Palazzetto___Parapetto" data-name="Palazzetto / Parapetto" x="15" y="90" width="42" height="3" fill="#ded4ef"/>
+    <rect id="Palazzetto___Campo" data-name="Palazzetto / Campo" x="19" y="95" width="34" height="24" fill="#567962"/>
+    <rect id="Palazzetto___Linea" data-name="Palazzetto / Linea" x="21" y="99" width="30" height="1" fill="#ded4ef"/>
+    <rect id="Palazzetto___Linea-2" data-name="Palazzetto / Linea" x="21" y="106" width="30" height="1" fill="#ded4ef"/>
+    <rect id="Palazzetto___Linea-3" data-name="Palazzetto / Linea" x="21" y="113" width="30" height="1" fill="#ded4ef"/>
+    <rect id="Panificio___Ombra" data-name="Panificio / Ombra" x="90" y="91" width="42" height="42" fill="#192c35" opacity="0.55"/>
+    <rect id="Panificio___Bordo" data-name="Panificio / Bordo" x="87" y="87" width="42" height="42" fill="#3d515e"/>
+    <rect id="Panificio___Tetto" data-name="Panificio / Tetto" x="89" y="89" width="38" height="38" fill="#bb956a"/>
+    <rect id="Panificio___Parapetto" data-name="Panificio / Parapetto" x="90" y="90" width="36" height="3" fill="#f2ca8b"/>
+    <rect id="Panificio___Tenda" data-name="Panificio / Tenda" x="93" y="111" width="6" height="8" fill="#8d5050"/>
+    <rect id="Panificio___Tenda-2" data-name="Panificio / Tenda" x="99" y="111" width="6" height="8" fill="#f2ca8b"/>
+    <rect id="Panificio___Tenda-3" data-name="Panificio / Tenda" x="105" y="111" width="6" height="8" fill="#8d5050"/>
+    <rect id="Panificio___Tenda-4" data-name="Panificio / Tenda" x="111" y="111" width="6" height="8" fill="#f2ca8b"/>
+    <rect id="Panificio___Tenda-5" data-name="Panificio / Tenda" x="117" y="111" width="6" height="8" fill="#8d5050"/>
+    <rect id="Panificio___Lucernario" data-name="Panificio / Lucernario" x="95" y="95" width="26" height="9" fill="#594c5a"/>
+    <rect id="Cinema___Ombra" data-name="Cinema / Ombra" x="162" y="91" width="42" height="42" fill="#192c35" opacity="0.55"/>
+    <rect id="Cinema___Bordo" data-name="Cinema / Bordo" x="159" y="87" width="42" height="42" fill="#3d515e"/>
+    <rect id="Cinema___Tetto" data-name="Cinema / Tetto" x="161" y="89" width="38" height="38" fill="#926491"/>
+    <rect id="Cinema___Parapetto" data-name="Cinema / Parapetto" x="162" y="90" width="36" height="3" fill="#e2a8b7"/>
+    <rect id="Cinema___Insegna" data-name="Cinema / Insegna" x="165" y="97" width="30" height="9" fill="#e2a8b7"/>
+    <rect id="Cinema___Ventola" data-name="Cinema / Ventola" x="167" y="111" width="4" height="5" fill="#523a60"/>
+    <rect id="Cinema___Ventola-2" data-name="Cinema / Ventola" x="175" y="111" width="4" height="5" fill="#523a60"/>
+    <rect id="Cinema___Ventola-3" data-name="Cinema / Ventola" x="183" y="111" width="4" height="5" fill="#523a60"/>
+    <rect id="Officina___Ombra" data-name="Officina / Ombra" x="234" y="91" width="42" height="42" fill="#192c35" opacity="0.55"/>
+    <rect id="Officina___Bordo" data-name="Officina / Bordo" x="231" y="87" width="42" height="42" fill="#3d515e"/>
+    <rect id="Officina___Tetto" data-name="Officina / Tetto" x="233" y="89" width="38" height="38" fill="#7f9298"/>
+    <rect id="Officina___Parapetto" data-name="Officina / Parapetto" x="234" y="90" width="36" height="3" fill="#e2bf7c"/>
+    <rect id="Officina___Porta" data-name="Officina / Porta" x="238" y="111" width="7" height="10" fill="#e2bf7c"/>
+    <rect id="Officina___Porta_scura" data-name="Officina / Porta scura" x="239" y="115" width="5" height="4" fill="#50636d"/>
+    <rect id="Officina___Porta-2" data-name="Officina / Porta" x="247" y="111" width="7" height="10" fill="#e2bf7c"/>
+    <rect id="Officina___Porta_scura-2" data-name="Officina / Porta scura" x="248" y="115" width="5" height="4" fill="#50636d"/>
+    <rect id="Officina___Porta-3" data-name="Officina / Porta" x="256" y="111" width="7" height="10" fill="#e2bf7c"/>
+    <rect id="Officina___Porta_scura-3" data-name="Officina / Porta scura" x="257" y="115" width="5" height="4" fill="#50636d"/>
+    <rect id="Piscina___Ombra" data-name="Piscina / Ombra" x="15" y="163" width="48" height="42" fill="#192c35" opacity="0.55"/>
+    <rect id="Piscina___Bordo" data-name="Piscina / Bordo" x="12" y="159" width="48" height="42" fill="#3d515e"/>
+    <rect id="Piscina___Tetto" data-name="Piscina / Tetto" x="14" y="161" width="44" height="38" fill="#73adc0"/>
+    <rect id="Piscina___Parapetto" data-name="Piscina / Parapetto" x="15" y="162" width="42" height="3" fill="#d2eee2"/>
+    <rect id="Piscina___Campo" data-name="Piscina / Campo" x="19" y="167" width="34" height="24" fill="#4c94b2"/>
+    <rect id="Piscina___Linea" data-name="Piscina / Linea" x="21" y="171" width="30" height="1" fill="#d2eee2"/>
+    <rect id="Piscina___Linea-2" data-name="Piscina / Linea" x="21" y="178" width="30" height="1" fill="#d2eee2"/>
+    <rect id="Piscina___Linea-3" data-name="Piscina / Linea" x="21" y="185" width="30" height="1" fill="#d2eee2"/>
+    <rect id="Posta___Ombra" data-name="Posta / Ombra" x="90" y="163" width="42" height="42" fill="#192c35" opacity="0.55"/>
+    <rect id="Posta___Bordo" data-name="Posta / Bordo" x="87" y="159" width="42" height="42" fill="#3d515e"/>
+    <rect id="Posta___Tetto" data-name="Posta / Tetto" x="89" y="161" width="38" height="38" fill="#bfaa68"/>
+    <rect id="Posta___Parapetto" data-name="Posta / Parapetto" x="90" y="162" width="36" height="3" fill="#efe6ae"/>
+    <rect id="Posta___Targa" data-name="Posta / Targa" x="95" y="169" width="26" height="16" fill="#efe6ae"/>
+    <rect id="Posta___Fessura" data-name="Posta / Fessura" x="99" y="173" width="18" height="2" fill="#836e55"/>
+    <rect id="Albergo___Ombra" data-name="Albergo / Ombra" x="162" y="163" width="42" height="42" fill="#192c35" opacity="0.55"/>
+    <rect id="Albergo___Bordo" data-name="Albergo / Bordo" x="159" y="159" width="42" height="42" fill="#3d515e"/>
+    <rect id="Albergo___Tetto" data-name="Albergo / Tetto" x="161" y="161" width="38" height="38" fill="#8a929d"/>
+    <rect id="Albergo___Parapetto" data-name="Albergo / Parapetto" x="162" y="162" width="36" height="3" fill="#e7ceac"/>
+    <rect id="Albergo___Terrazza" data-name="Albergo / Terrazza" x="167" y="167" width="26" height="22" fill="#526a76"/>
+    <rect id="Albergo___Vetro" data-name="Albergo / Vetro" x="169" y="171" width="5" height="5" fill="#e7ceac"/>
+    <rect id="Albergo___Vetro-2" data-name="Albergo / Vetro" x="176" y="171" width="5" height="5" fill="#e7ceac"/>
+    <rect id="Albergo___Vetro-3" data-name="Albergo / Vetro" x="183" y="171" width="5" height="5" fill="#e7ceac"/>
+    <rect id="Albergo___Bordo-2" data-name="Albergo / Bordo" x="169" y="182" width="22" height="3" fill="#e7ceac"/>
+    <rect id="Coworking___Ombra" data-name="Coworking / Ombra" x="234" y="163" width="42" height="42" fill="#192c35" opacity="0.55"/>
+    <rect id="Coworking___Bordo" data-name="Coworking / Bordo" x="231" y="159" width="42" height="42" fill="#3d515e"/>
+    <rect id="Coworking___Tetto" data-name="Coworking / Tetto" x="233" y="161" width="38" height="38" fill="#729995"/>
+    <rect id="Coworking___Parapetto" data-name="Coworking / Parapetto" x="234" y="162" width="36" height="3" fill="#cce7db"/>
+    <rect id="Coworking___Terrazza" data-name="Coworking / Terrazza" x="239" y="167" width="26" height="22" fill="#526a76"/>
+    <rect id="Coworking___Vetro" data-name="Coworking / Vetro" x="241" y="171" width="5" height="5" fill="#cce7db"/>
+    <rect id="Coworking___Vetro-2" data-name="Coworking / Vetro" x="248" y="171" width="5" height="5" fill="#cce7db"/>
+    <rect id="Coworking___Vetro-3" data-name="Coworking / Vetro" x="255" y="171" width="5" height="5" fill="#cce7db"/>
+    <rect id="Coworking___Bordo-2" data-name="Coworking / Bordo" x="241" y="182" width="22" height="3" fill="#cce7db"/>
+  </g>
+</svg>

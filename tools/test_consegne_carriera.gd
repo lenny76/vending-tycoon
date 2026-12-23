@@ -11,7 +11,14 @@ extends SceneTree
 #  5. costo scorte esatto con prodotto costoso, nessun costo percorso e
 #     blocco del giro se la cassa non basta (con boundary esatta);
 #  6. salvataggio dei contatori sede (hq_vehicles/hq_staff) e vendita della
-#     sede con azzeramento contatori e distributori che restano attivi.
+#     sede con azzeramento contatori e distributori che restano attivi;
+#  7. (v0.8.3) priorità di consegna: default "normal", validazioni, ordine
+#     del piano (alta → normale → bassa, poi scorte, poi id), cambio dei
+#     clienti serviti, persistenza nel salvataggio (campo opzionale),
+#     azzeramento a nuova partita e alla perdita della concessione;
+#  8. (v0.8.3) consuntivo last_delivery_report: soste/missed con ragione in
+#     italiano e costo reale, esposto anche senza squadre, svuotato a nuova
+#     partita, caricamento e nei giorni senza sede.
 #
 # La carriera NON usa più delivery_config()/simulate_delivery() (quelli sono
 # la prova stradale del laboratorio): qui si verifica delivery_capacity() e
@@ -44,6 +51,9 @@ func _run() -> void:
 	_costo_scorte(game)
 	_blocco_cassa(game)
 	_salvataggio_e_vendita(game)
+	_priorita_ordine_e_consuntivo(game)
+	_priorita_perdita_e_nuova_partita(game)
+	_consuntivo_casi_limite(game)
 	_finish(original)
 
 
@@ -54,7 +64,7 @@ func _sede_senza_squadre(game) -> void:
 	_check(not game.manage_hq("hire"), "senza sede non si assumono operatori")
 	_check(is_zero_approx(game.hq_daily_cost()), "senza sede nessun costo giornaliero")
 	_check(game.buy_hq("hq_centro"), "sede acquistata")
-	_check(is_equal_approx(game.cash, 600.0 - 330.0), "acquisto sede addebitato 330.00")
+	_check(is_equal_approx(game.cash, GameData.STARTING_CASH - 330.0), "acquisto sede addebitato 330.00")
 	_check(game.hq_vehicles == 0 and game.hq_staff == 0, "sede senza furgoni né operatori")
 	_check(is_equal_approx(game.hq_daily_cost(), 11.0), "mantenimento base della sede 11.00/giorno")
 	# Distributore attivo ma senza squadre: capacità zero e nessun rifornimento.
@@ -271,6 +281,178 @@ func _salvataggio_e_vendita(game) -> void:
 	_check(game.save_game() == OK and game.load_saved_game() == OK, "salvataggio dopo la vendita")
 	_check(game.hq_vehicles == 0 and game.hq_staff == 0 and game.hq_site_id.is_empty(),
 			"contatori azzerati persistono nel salvataggio")
+
+
+# --- 8. Priorità di consegna: ordine, validazioni, consuntivo (v0.8.3) ----------
+
+func _priorita_ordine_e_consuntivo(game) -> void:
+	if game.start_new_game(4242) != OK:
+		_check(false, "partita per il test priorità/consuntivo")
+		return
+	game.cash = 5000.0
+	_check(game.buy_hq("hq_centro") and game.manage_hq("buy_van") and game.manage_hq("hire"),
+			"sede, furgone e operatore pronti")
+	game.sign_agreement("gym")
+	game.buy_machine("gym")
+	game.sign_agreement("factory")
+	game.buy_machine("factory")
+	_check(game.delivery_priority("gym") == "normal" and game.delivery_priority("factory") == "normal",
+			"priorità di default: normal")
+	_check(game.delivery_priority("locazione_sconosciuta") == "normal", "id sconosciuto: default normal")
+	_check(not game.set_delivery_priority("locazione_sconosciuta", "high"), "locazione sconosciuta rifiutata")
+	_check(not game.set_delivery_priority("gym", "urgentissima"), "valore non ammesso rifiutato")
+	_check(not game.set_delivery_priority("gym", "normal"), "ridondante: nessun cambio, nessun evento")
+	_check(not game.set_delivery_priority("office", "high"), "senza distributore installato: rifiutato")
+	# Piano di default: a parità di scorte vince l'ordine alfabetico (factory < gym).
+	var cap: Dictionary = game.delivery_capacity(game.day)
+	var stops: Array = cap["stops"]
+	_check(stops.size() == 2 and String(stops[0]["id"]) == "factory" and String(stops[1]["id"]) == "gym",
+			"senza priorità: più povere di scorte, a parità per id")
+	# "high" su gym ribalta l'ordine: cambiano i clienti serviti.
+	_check(game.set_delivery_priority("gym", "high"), "priorità alta impostata su Palestra")
+	_check(game.delivery_priority("gym") == "high", "priorità letta da delivery_priority")
+	cap = game.delivery_capacity(game.day)
+	stops = cap["stops"]
+	_check(stops.size() == 2 and String(stops[0]["id"]) == "gym" and String(stops[1]["id"]) == "factory",
+			"priorità alta: Palestra servita prima della Fabbrica")
+	# Il cliente ipotetico del preventivo conta come "normal".
+	var cap_candidate: Dictionary = game.delivery_capacity(game.day, "mall")
+	var found := false
+	for customer in cap_candidate["customers"]:
+		if String(customer["id"]) == "mall":
+			found = true
+			_check(String(customer["priority"]) == "normal", "cliente ipotetico del preventivo: normal")
+	_check(found, "preventivo con candidate_id: locazione inclusa")
+	# Carriera chiusa: nessuna modifica ammessa.
+	game.career_result = "lost"
+	_check(not game.set_delivery_priority("gym", "low"), "carriera chiusa: priorità non modificabile")
+	game.career_result = "active"
+	# Giro reale: consuntivo, scorte addebitate e cassa.
+	var water := float(GameData.product_by_id("water")["cost"])
+	var cash_before: float = game.cash
+	var hq_cost: float = game.hq_daily_cost()
+	game.advance_day()
+	var report: Dictionary = game.last_delivery_report
+	_check(int(report.get("day", 0)) == game.day, "consuntivo del giorno corrente")
+	_check((report.get("stops", []) as Array).size() == 2, "consuntivo: due soste reali")
+	_check(String((report.get("stops", []) as Array)[0]["id"]) == "gym", "consuntivo: ordine segue la priorità")
+	_check((report.get("missed", []) as Array).is_empty(), "consuntivo: nessun cliente scoperto")
+	_check(is_equal_approx(float(report.get("cost", -1.0)), 80.0 * water),
+			"consuntivo: costo reale 80 × 0.25 = 20.00")
+	_check(is_equal_approx(float(game.location_finances("gym")["stock_cost"]), 40.0 * water),
+			"Palestra: scorte addebitate 10.00")
+	_check(is_equal_approx(float(game.location_finances("factory")["stock_cost"]), 40.0 * water),
+			"Fabbrica: scorte addebitate 10.00")
+	var revenue := float(game.location_finances("gym")["revenue"]) \
+			+ float(game.location_finances("factory")["revenue"])
+	_check(is_equal_approx(cash_before - game.cash, float(report.get("cost", 0.0)) + hq_cost - revenue),
+			"cassa: cala di scorte + costi sede, meno gli incassi del giorno")
+	# Persistenza: il campo opzionale "priorita" finisce nel file, il
+	# consuntivo no; al caricamento le priorità tornano, il report si svuota.
+	_check(game.save_game() == OK, "salvataggio con priorità")
+	var text := _read_file(SaveSystem.save_path)
+	_check(text.find("\"priorita\"") != -1 and text.find("\"gym\":\"high\"") != -1,
+			"priorità persistite nel file di salvataggio")
+	_check(text.find("last_delivery_report") == -1, "il consuntivo non viene persistito")
+	_check(game.load_saved_game() == OK, "ripresa della partita salvata")
+	_check(game.delivery_priority("gym") == "high" and game.delivery_priority("factory") == "normal",
+			"priorità ripristinate dal salvataggio")
+	_check((game.last_delivery_report as Dictionary).is_empty(), "consuntivo svuotato dal caricamento")
+	# Validazione snapshot: priorità invalida rifiutata, legacy (senza i campi
+	# nuovi) ancora accettato — SCHEMA_VERSION resta 1.
+	var snap: Dictionary = game._build_snapshot()
+	_check(SaveSystem.validate_snapshot(snap) == OK, "snapshot con priorità: valido")
+	snap["priorita"]["gym"] = "urgentissima"
+	_check(SaveSystem.validate_snapshot(snap) != OK, "valore priorità sconosciuto: snapshot rifiutato")
+	snap["priorita"]["gym"] = "high"
+	snap["hq_machines"] = -1
+	_check(SaveSystem.validate_snapshot(snap) != OK, "magazzino negativo: snapshot rifiutato")
+	snap["hq_machines"] = 0
+	snap.erase("priorita")
+	snap.erase("hq_machines")
+	_check(SaveSystem.validate_snapshot(snap) == OK, "snapshot v1 senza campi nuovi: ancora valido")
+
+
+# --- 9. Priorità: perdita concessione e nuova partita (v0.8.3) -------------------
+
+func _priorita_perdita_e_nuova_partita(game) -> void:
+	if game.start_new_game(99) != OK:
+		_check(false, "partita per il test perdita concessione")
+		return
+	game.cash = 2000.0
+	_check(game.buy_hq("hq_centro"), "sede acquistata")
+	game.sign_agreement("gym")
+	game.buy_machine("gym")
+	_check(game.set_delivery_priority("gym", "high"), "priorità alta sulla Palestra")
+	# Concessione persa: scaduta oltre la grazia => il distributore è rimosso.
+	var c: Dictionary = game._location("gym")["concessione"]
+	c["scaduta"] = true
+	c["scade_al"] = game.day - GameData.GRACE_DAYS - 1
+	game.advance_day()
+	_check(game._location("gym")["machine"] == null and not bool(game._location("gym")["unlocked"]),
+			"concessione persa: distributore rimosso")
+	_check(game.delivery_priority("gym") == "normal", "priorità azzerata alla perdita della concessione")
+	# Nuovo distributore sulla stessa locazione: riparte da "normal", nessuna eredità.
+	game.cash = 2000.0
+	game.sign_agreement("gym")
+	game.buy_machine("gym")
+	_check(game.delivery_priority("gym") == "normal", "il nuovo distributore non eredita la priorità")
+	# Nuova partita: priorità e consuntivo azzerati.
+	_check(game.set_delivery_priority("gym", "low"), "priorità low impostata")
+	_check(game.delivery_priority("gym") == "low", "priorità low letta")
+	if game.start_new_game(100) != OK:
+		_check(false, "nuova partita per il reset")
+		return
+	_check(game.delivery_priorities.is_empty() and game.delivery_priority("gym") == "normal",
+			"nuova partita: priorità azzerate")
+	_check((game.last_delivery_report as Dictionary).is_empty(), "nuova partita: consuntivo vuoto")
+
+
+# --- 10. Consuntivo: senza squadre, cassa bloccante, senza sede (v0.8.3) ---------
+
+func _consuntivo_casi_limite(game) -> void:
+	if game.start_new_game(55) != OK:
+		_check(false, "partita per il test casi limite del consuntivo")
+		return
+	game.cash = 2000.0
+	_check(game.buy_hq("hq_centro"), "sede senza squadre")
+	game.sign_agreement("gym")
+	game.buy_machine("gym")
+	game.advance_day()
+	var report: Dictionary = game.last_delivery_report
+	_check(not report.is_empty() and int(report.get("day", 0)) == game.day,
+			"consuntivo esposto anche senza squadre (sede presente)")
+	var missed: Array = report.get("missed", [])
+	_check((report.get("stops", []) as Array).is_empty() and missed.size() == 1 \
+			and String(missed[0]["id"]) == "gym" and int(missed[0]["units"]) == 40 \
+			and String(missed[0]["reason"]) == game.MISS_REASON_NO_TEAM,
+			"senza squadre: cliente scoperto con ragione 'nessuna squadra operativa'")
+	_check(is_zero_approx(float(report.get("cost", -1.0))), "senza squadre: costo zero")
+	# Squadra pronta ma cassa insufficiente: 0 consegne reali, tutte le unità
+	# richieste scoperte con la ragione "cassa".
+	_check(game.manage_hq("buy_van") and game.manage_hq("hire"), "squadra pronta")
+	game.cash = 9.99
+	game.advance_day()
+	report = game.last_delivery_report
+	missed = report.get("missed", [])
+	_check((report.get("stops", []) as Array).is_empty() and missed.size() == 1 \
+			and int(missed[0]["units"]) == 40 and String(missed[0]["reason"]) == game.MISS_REASON_CASH,
+			"cassa insufficiente: unità richieste scoperte, ragione 'cassa'")
+	_check(is_zero_approx(float(report.get("cost", -1.0))), "cassa insufficiente: costo zero")
+	_check(int(game._location("gym")["machine"]["stock"]) == 0, "cassa insufficiente: nessuna scorta consegnata")
+	# Cassa esatta (10.00 = 40 × 0.25): il giro parte e il consuntivo è reale.
+	game.cash = 10.0
+	game.advance_day()
+	report = game.last_delivery_report
+	_check((report.get("stops", []) as Array).size() == 1 \
+			and (report.get("missed", []) as Array).is_empty() \
+			and is_equal_approx(float(report.get("cost", 0.0)), 10.0),
+			"con 10.00 esatti il giro parte: consuntivo 1 sosta, €10.00")
+	# Sede venduta: consuntivo svuotato subito e nei giorni senza sede.
+	_check(game.sell_hq("hq_centro"), "sede venduta")
+	_check((game.last_delivery_report as Dictionary).is_empty(), "vendita sede: consuntivo svuotato")
+	game.advance_day()
+	_check((game.last_delivery_report as Dictionary).is_empty(), "giorno senza sede: consuntivo vuoto")
 
 
 # --- Helper ----------------------------------------------------------------------
