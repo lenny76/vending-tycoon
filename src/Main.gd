@@ -14,7 +14,11 @@ const CareerRules := preload("res://src/core/CareerRules.gd")
 const COL_WARN := Color8(255, 142, 128)     # errori / blocchi (guasti)
 const COL_ALERT := Color8(255, 215, 120)    # avvisi (fondi, usura)
 const COL_OK := Color8(150, 220, 140)       # tutto a posto
-const COL_DIM := Color(1, 1, 1, 0.6)
+# Grigio secondario (v0.7.0, audit grafico P1-4): opaco #9AA3AD invece di
+# bianco al 60% — ≥ 4.5:1 (WCAG AA) sui fondali scuri del gioco (modal
+# #17181C, pannello #1A1F2A, barra top) restando più tenue del bianco
+# primario e degli accenti CTA (gerarchia visiva preservata).
+const COL_DIM := Color8(154, 163, 173)
 
 # --- Audio (v0.5.0): eventi, pool e impostazioni -----------------------------
 # Tre eventi di gioco hanno un suono proprio (WAV PCM già importati in
@@ -69,6 +73,7 @@ var rep_label: Label
 var seed_label: Label
 var log_label: RichTextLabel
 var guide_label: Label
+var guide_band: PanelContainer
 var save_notice: Label
 var price_save_timer: Timer
 var next_day: Button
@@ -119,6 +124,17 @@ var _volume_labels := {}
 
 # Riferimenti dell'HUD per il layout responsivo (v0.6.0).
 var hud_top_h: HBoxContainer
+# Top bar a due righe in portrait (v0.7.0): la banda scura, il VBox delle
+# due righe, la riga azioni e la VBox notices. I pulsanti del turno vengono
+# ri-parentati tra hud_top_h e hud_top_actions al cambio di orientamento
+# (vedi _apply_top_bar_layout: idempotente, niente duplicazione di nodi).
+var hud_top_band: PanelContainer
+var hud_top_v: VBoxContainer
+var hud_top_actions: HBoxContainer
+var hud_notices: VBoxContainer
+var btn_network: Button
+var btn_objectives: Button
+var btn_menu: Button
 var log_panel: PanelContainer
 var build_label: Label
 # Riferimenti del menu per il layout responsivo (v0.6.0).
@@ -128,11 +144,11 @@ var menu_contents: VBoxContainer
 
 
 # --- Helper puri responsivi (v0.6.0) -----------------------------------------
-# Size dell'UI in funzione del viewport REALE. Lo stretch del progetto
-# (canvas_items + aspect expand) rende il viewport portrait su un telefono in
-# verticale (es. 1100×2378): non si assume MAI la risoluzione base. Gli
-# helper sono PURI e statici — verificabili headless con size arbitrari
-# (vedi tools/test_interfaccia.gd).
+# Size dell'UI in funzione del viewport REALE. Lo stretch è DISABLED
+# (project.godot v0.7.0): il viewport coincide con la size della finestra,
+# quindi su un telefono in verticale è portrait (es. 430×930): non si assume
+# MAI la risoluzione base. Gli helper sono PURI e statici — verificabili
+# headless con size arbitrari (vedi tools/test_interfaccia.gd).
 
 # Portrait = viewport più alto che largo (stessa regola strict di CityMap:
 # il quadrato non è portrait).
@@ -158,6 +174,116 @@ static func responsive_detail_panel_size(vp_size: Vector2) -> Vector2:
 # di margine complessivo (16 per lato).
 static func responsive_menu_width(vp_size: Vector2) -> float:
 	return minf(280.0, vp_size.x - 32.0)
+
+
+# --- Target touch portrait (v0.7.0, audit P1-5) ------------------------------
+# In PORTRAIT i controlli interattivi della card menu, dei modal e dei
+# pannelli raggiungono un'altezza minima di 44 px (linea guida industry per
+# il dito); in LANDSCAPE il look e le size restano INVARIATI (mouse).
+# L'altezza si applica scansionando gli alberi live (menu, modal, pannello)
+# sia quando il layout viene applicato (resize) sia dopo ogni rebuild, così
+# i controlli costruiti DOPO una rotazione ricevono comunque la misura.
+const TOUCH_MIN_HEIGHT := 44.0
+# BaseButton copre Button; LineEdit/OptionButton/CheckBox/HSlider sono a loro
+# volta target touch (il seed input, il selettore prodotto, gli slider).
+const TOUCH_CLASSES := ["BaseButton", "LineEdit", "OptionButton", "CheckBox", "HSlider"]
+
+
+# Portrait → 44 px sui target dei tre alberi live; landscape → 0 (default di
+# tema: il desktop non cambia). Il valore è un custom_minimum_size: non
+# tocca larghezze né la logica dei controlli.
+func _apply_touch_heights(portrait: bool) -> void:
+	var h := TOUCH_MIN_HEIGHT if portrait else 0.0
+	for root in [menu_root, modal_panel, panel]:
+		if root == null:
+			continue
+		for cls in TOUCH_CLASSES:
+			for c in root.find_children("*", cls, true, false):
+				c.custom_minimum_size.y = h
+
+
+# Come sopra ma con la size REALE del viewport: si usa dopo i rebuild di
+# modal/pannello, che possono avvenire in qualsiasi momento (game.changed).
+func _refresh_touch_heights() -> void:
+	_apply_touch_heights(is_portrait_vp(get_viewport().get_visible_rect().size))
+
+
+# --- Top bar portrait a due righe (v0.7.0) ------------------------------------
+# In portrait (es. 430×930) la riga singola trabocca: il CTA viene tagliato
+# dal bordo destro e Rete/Obiettivi/Menu escono dal viewport (non
+# raggiungibili col dito). La banda scura passa a DUE righe — status sopra
+# (cassa/giorno/reputazione/seme), azioni sotto (Avanza giorno, Rete,
+# Obiettivi, Menu) — con i pulsanti azioni a ≥44 px (P1-5) e il CTA giallo
+# invariato. Le righe vivono in hud_top_v dentro la banda; i pulsanti sono
+# ri-parentati tra hud_top_h e hud_top_actions SOLO quando serve (guardia
+# sul parent: resize ripetuti nella stessa orientazione non duplicano né
+# ri-agganciano nodi, gli handler restano collegati una sola volta).
+# In landscape struttura e look restano INVARIATI (riga singola, banda 44).
+const TOP_ACTIONS_SEP := 6     # separazione tra i pulsanti della riga azioni
+const TOP_ROWS_SEP := 4        # separazione tra le due righe della banda
+const TOP_NOTICES_GAP := 2.0   # la VBox notices parte 2 px sotto la banda
+
+func _apply_top_bar_layout(portrait: bool) -> void:
+	var action_btns: Array[Button] = [next_day, btn_network, btn_objectives, btn_menu]
+	if portrait:
+		if hud_top_actions == null:
+			hud_top_actions = HBoxContainer.new()
+			hud_top_actions.add_theme_constant_override("separation", TOP_ACTIONS_SEP)
+			hud_top_actions.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			hud_top_v = VBoxContainer.new()
+			hud_top_v.add_theme_constant_override("separation", TOP_ROWS_SEP)
+			hud_top_v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		# Ri-parenting idempotente: Godot 4 VIETA add_child su un nodo che ha
+		# già un parent, quindi si stacca prima con remove_child; la guardia
+		# sul parent fa sì che resize ripetuti nella stessa orientazione non
+		# facciano nulla (niente duplicazioni, handler intatti).
+		if hud_top_h.get_parent() != hud_top_v:
+			if hud_top_h.get_parent() != null:
+				hud_top_h.get_parent().remove_child(hud_top_h)
+			hud_top_v.add_child(hud_top_h)
+		# Ordine fisso delle righe: status SOPRA, azioni SOTTO. Dopo un flip
+		# landscape il ri-inserimento di top_h arriverebbe in coda (righe
+		# inverse), quindi si forza l'indice 0.
+		if hud_top_v.get_child_count() > 1 and hud_top_v.get_child(0) != hud_top_h:
+			hud_top_v.move_child(hud_top_h, 0)
+		if hud_top_v.get_parent() != hud_top_band:
+			if hud_top_v.get_parent() != null:
+				hud_top_v.get_parent().remove_child(hud_top_v)
+			hud_top_band.add_child(hud_top_v)
+		# La riga azioni vive nel VBox, sotto la riga status.
+		if hud_top_actions.get_parent() != hud_top_v:
+			if hud_top_actions.get_parent() != null:
+				hud_top_actions.get_parent().remove_child(hud_top_actions)
+			hud_top_v.add_child(hud_top_actions)
+		for b: Button in action_btns:
+			if b.get_parent() != hud_top_actions:
+				if b.get_parent() != null:
+					b.get_parent().remove_child(b)
+				hud_top_actions.add_child(b)
+			b.custom_minimum_size.y = TOUCH_MIN_HEIGHT
+		# Banda alta ESATTamente le due righe (minimi reali dei contenuti,
+		# font già impostati da _layout_responsive PRIMA di questa chiamata):
+		# nessuno stretching verticale, i target restano 44 px.
+		var rows_h := hud_top_h.get_combined_minimum_size().y \
+				+ hud_top_actions.get_combined_minimum_size().y + TOP_ROWS_SEP
+		hud_top_band.offset_bottom = 8.0 + rows_h
+	else:
+		# Landscape invariato: le azioni tornano in hud_top_h (in coda, dopo
+		# lo spacer — ordine originale), la banda resta a riga singola.
+		for b: Button in action_btns:
+			if b.get_parent() != hud_top_h:
+				if b.get_parent() != null:
+					b.get_parent().remove_child(b)
+				hud_top_h.add_child(b)
+			b.custom_minimum_size.y = 0.0
+		if hud_top_v != null and hud_top_v.get_parent() != null:
+			hud_top_v.remove_child(hud_top_h)      # riga status fuori dal VBox
+			hud_top_band.add_child(hud_top_h)
+			hud_top_band.remove_child(hud_top_v)   # il VBox resta in memoria
+		hud_top_band.offset_bottom = 52.0
+	# La VBox notices (hint band + save) parte SEMPRE sotto la banda:
+	# y=54 in landscape (52+2), più in basso con la banda a due righe.
+	hud_notices.offset_top = hud_top_band.offset_bottom + TOP_NOTICES_GAP
 
 
 func _ready() -> void:
@@ -210,9 +336,9 @@ func _ready() -> void:
 	if vt_modal.is_empty() and OS.get_environment("VT_DEMO").is_empty():
 		_show_menu()
 	# Smoke test portrait (v0.6.0): con VT_SMOKE_PORTRAIT=1 la finestra viene
-	# portata in verticale (430×930 → viewport canvas portrait con lo stretch
-	# "expand") e il gioco si chiude da solo dopo ~5 s: verifica best-effort
-	# che l'adattamento portrait non produca errori di script.
+	# portata in verticale (430×930; stretch disattivato: viewport = finestra)
+	# e il gioco si chiude da solo dopo ~5 s: verifica best-effort che
+	# l'adattamento portrait non produca errori di script.
 	if OS.get_environment("VT_SMOKE_PORTRAIT") == "1":
 		get_window().size = Vector2i(430, 930)
 		var smoke_timer := get_tree().create_timer(5.0)
@@ -252,6 +378,7 @@ func _build_hud() -> void:
 	top.offset_bottom = 52.0
 	top.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(top)
+	hud_top_band = top
 
 	var top_h := HBoxContainer.new()
 	top_h.add_theme_constant_override("separation", 18)
@@ -269,7 +396,9 @@ func _build_hud() -> void:
 	# Seme di partita (v0.5.0): base deterministica dei layout di mappa
 	# alternativi. Etichetta discreta, aggiornata in _refresh().
 	seed_label = _label("", 13)
-	seed_label.modulate = Color(1, 1, 1, 0.55)
+	# "Seme: ..." è testo secondario (audit P1-4): grigio opaco COL_DIM,
+	# leggibile su qualsiasi fondale della barra top.
+	seed_label.modulate = COL_DIM
 	top_h.add_child(seed_label)
 
 	var spacer := Control.new()
@@ -280,33 +409,45 @@ func _build_hud() -> void:
 	next_day = Button.new()
 	next_day.text = "Avanza giorno  ▶"
 	next_day.add_theme_font_size_override("font_size", 15)
+	# CTA primario del turno (v0.7.0, audit P2-6): accento giallo come i CTA
+	# dei modal, testo scuro e varianti hover/pressed; lo stato disabilitato
+	# (finale di carriera) resta leggibile con COL_DIM su grigio scuro —
+	# il font_disabled_color di tema stava sotto AA (audit P1-4).
+	_style_top_cta(next_day)
 	# Handler dedicato (v0.5.0): prima della simulazione salva i flag guasto,
 	# dopo confronta per triggerare i suoni di guasto/incassi (vedi _on_next_day).
 	next_day.pressed.connect(_on_next_day)
 	top_h.add_child(next_day)
 
-	var network_button := Button.new()
-	network_button.text = "Rete"
-	network_button.pressed.connect(_show_network)
-	top_h.add_child(network_button)
+	# Secondari top-right (v0.7.0, audit P2-6): outline tenue e sfondo
+	# trasparente per la gerarchia — il CTA del turno resta l'unico accento.
+	# Riferimenti di membro: in portrait vivono nella riga azioni della top
+	# bar a due righe (ri-parenting in _apply_top_bar_layout).
+	btn_network = Button.new()
+	btn_network.text = "Rete"
+	_style_secondary(btn_network)
+	btn_network.pressed.connect(_show_network)
+	top_h.add_child(btn_network)
 
-	var objectives_button := Button.new()
-	objectives_button.text = "Obiettivi"
-	objectives_button.pressed.connect(_show_objectives)
-	top_h.add_child(objectives_button)
+	btn_objectives = Button.new()
+	btn_objectives.text = "Obiettivi"
+	_style_secondary(btn_objectives)
+	btn_objectives.pressed.connect(_show_objectives)
+	top_h.add_child(btn_objectives)
 
-	var menu_button := Button.new()
-	menu_button.text = "Menu"
-	menu_button.pressed.connect(_show_menu)
-	top_h.add_child(menu_button)
+	btn_menu = Button.new()
+	btn_menu.text = "Menu"
+	_style_secondary(btn_menu)
+	btn_menu.pressed.connect(_show_menu)
+	top_h.add_child(btn_menu)
 
-	var notices := VBoxContainer.new()
-	root.add_child(notices)
-	notices.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
-	notices.offset_left = 12.0
-	notices.offset_top = 54.0
-	notices.offset_right = -12.0
-	notices.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud_notices = VBoxContainer.new()
+	root.add_child(hud_notices)
+	hud_notices.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	hud_notices.offset_left = 12.0
+	hud_notices.offset_top = 54.0
+	hud_notices.offset_right = -12.0
+	hud_notices.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	guide_label = _label("", 15)
 	save_notice = _label("", 14)
 	for notice in [guide_label, save_notice]:
@@ -316,7 +457,27 @@ func _build_hud() -> void:
 		notice.add_theme_color_override("font_outline_color", Color.BLACK)
 		notice.add_theme_constant_override("outline_size", 5)
 		notice.hide()
-		notices.add_child(notice)
+	# Hint su banda opaca propria (v0.7.0, audit grafico P1-2): sopra la mappa
+	# le etichette dei quartieri trapassano il testo senza sfondo; la banda
+	# scura (#14161C, alpha pieno, padding 6×10, angoli leggeri) lo rende
+	# leggibile su qualsiasi fondale. Resta subito sotto la barra top (la VBox
+	# notices segue l'altezza della banda: y=54 in landscape, più in basso in
+	# portrait a due righe — vedi _apply_top_bar_layout); le etichette in
+	# mappa NON si toccano (CityMap fuori scope). La visibilità segue la
+	# label in _refresh.
+	guide_band = PanelContainer.new()
+	guide_band.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var band_sb := StyleBoxFlat.new()
+	band_sb.bg_color = Color8(20, 22, 28)
+	band_sb.set_corner_radius_all(3)
+	band_sb.content_margin_top = 6.0
+	band_sb.content_margin_bottom = 6.0
+	band_sb.content_margin_left = 10.0
+	band_sb.content_margin_right = 10.0
+	guide_band.add_theme_stylebox_override("panel", band_sb)
+	hud_notices.add_child(guide_band)
+	guide_band.add_child(guide_label)
+	hud_notices.add_child(save_notice)
 
 	# Registro eventi (in basso)
 	var log_panel := PanelContainer.new()
@@ -367,11 +528,11 @@ func _build_menu() -> void:
 	menu_root.hide()
 
 	# Scroll di sicurezza (v0.6.0): la card resta centrata e, se fosse più
-	# alta del viewport (con lo stretch corrente non accade — il viewport
-	# portrait è ≥ 1100×720 in unità canvas — ma in modo difensivo), diventa
-	# scrollabile verticalmente. L'altezza minima del CenterContainer viene
-	# alzata alla viewport in _layout_responsive: centratura quando la card
-	# è più corta, scroll quando è più alta.
+	# alta del viewport (non accade con le clamp correnti, ma in modo
+	# difensivo), diventa scrollabile verticalmente. In _layout_responsive la
+	# size minima del CenterContainer viene alzata alla viewport in ENTRAMBI
+	# gli assi (P1-1: senza x la card non si centrava): centratura quando la
+	# card è più corta, scroll quando è più alta.
 	menu_scroll = ScrollContainer.new()
 	menu_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	menu_root.add_child(menu_scroll)
@@ -391,6 +552,8 @@ func _build_menu() -> void:
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	contents.add_child(title)
 	menu_resume = Button.new()
+	# «Continua» disabilitato (nessun salvataggio) leggibile (audit P1-4).
+	menu_resume.add_theme_color_override("font_disabled_color", COL_DIM)
 	menu_resume.pressed.connect(_resume_game)
 	contents.add_child(menu_resume)
 	menu_new_game = Button.new()
@@ -465,9 +628,9 @@ func _build_menu() -> void:
 
 
 # --- Layout responsivo (v0.6.0) ----------------------------------------------
-# Adatta HUD, pannelli e card del menu alla size REALE del viewport: su un
-# telefono in verticale lo stretch (canvas_items + aspect expand) produce un
-# viewport portrait (es. 1100×2378), su desktop resta landscape. Chiamata
+# Adatta HUD, pannelli e card del menu alla size REALE del viewport: stretch
+# disattivato (v0.7.0), il viewport coincide con la finestra — portrait su un
+# telefono in verticale (es. 430×930), landscape su desktop. Chiamata
 # all'avvio e a ogni cambio di size del viewport (segnale size_changed:
 # evento del sistema, niente rifit a ogni frame → niente jitter).
 
@@ -495,24 +658,31 @@ func _layout_responsive(vp_size: Vector2) -> void:
 	panel.offset_right = ds.x / 2.0
 	panel.offset_bottom = ds.y / 2.0
 
-	# Menu: card clampata in larghezza; il CenterContainer non scende sotto
-	# l'altezza del viewport, così la card resta centrata e — se più alta —
-	# lo ScrollContainer esterno la rende scrollabile.
+	# Menu: card clampata in larghezza; il CenterContainer riempie il viewport
+	# in ENTRAMBE le dimensioni — dentro lo ScrollContainer non si espande da
+	# solo, senza custom_minimum_size.x la card restava incollata a sinistra
+	# (v0.7.0, audit grafico P1-1). Altezza al viewport: card centrata quando
+	# è più corta, scroll quando è più alta (ScrollContainer esterno).
 	menu_contents.custom_minimum_size.x = responsive_menu_width(vp_size)
+	menu_center.custom_minimum_size.x = vp_size.x
 	menu_center.custom_minimum_size.y = vp_size.y
 
 	# --- HUD -------------------------------------------------------------------
 	var portrait := is_portrait_vp(vp_size)
 	# Barra top: in portrait la label del seme sparisce (il seme è già nel
-	# menu) e font/spaziature si riducono: la barra non si taglia né si
-	# sovrappone e i pulsanti restano raggiungibili col dito. In landscape il
-	# look attuale resta invariato (font 20, separazione 18).
+	# menu) e font/spaziature si riducono; la banda passa poi a DUE righe
+	# (status + azioni) così niente viene tagliato e tutto resta raggiungibile
+	# col dito (vedi _apply_top_bar_layout). In landscape il look attuale
+	# resta invariato (riga singola, font 20, separazione 18).
 	seed_label.visible = not portrait
 	hud_top_h.add_theme_constant_override("separation", 10 if portrait else 18)
 	var stat_size := 16 if portrait else 20
 	cash_label.add_theme_font_size_override("font_size", stat_size)
 	day_label.add_theme_font_size_override("font_size", stat_size)
 	rep_label.add_theme_font_size_override("font_size", stat_size)
+	# Due righe in portrait / riga singola in landscape: i font sono già
+	# impostati, i minimi delle righe sono quelli giusti per la banda.
+	_apply_top_bar_layout(portrait)
 
 	# Registro eventi: in portrait meno righe e font più piccolo (la mappa
 	# resta visibile); in landscape invariato (font 13, altezza 70).
@@ -526,6 +696,10 @@ func _layout_responsive(vp_size: Vector2) -> void:
 	build_label.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT, Control.PRESET_MODE_MINSIZE, 8.0)
 	if portrait:
 		build_label.offset_bottom -= 66.0
+
+	# Target touch (v0.7.0, audit P1-5): in portrait card/menu, modal e
+	# pannello portati a ≥ 44 px; in landscape azzerati (desktop invariato).
+	_apply_touch_heights(portrait)
 
 
 func _show_menu() -> void:
@@ -616,7 +790,8 @@ func _build_panel() -> void:
 	panel.anchor_right = 0.5
 	panel.anchor_bottom = 0.5
 	# 420×600: ingombro contenuto anche nel viewport 1100×720 di base
-	# (stiramento "expand"): margini verticali ≥ 60 px per lato.
+	# (stretch disattivato: viewport = finestra): margini verticali ≥ 60 px
+	# per lato.
 	panel.offset_left = -210.0
 	panel.offset_top = -300.0
 	panel.offset_right = 210.0
@@ -744,7 +919,7 @@ func _rebuild_panel() -> void:
 
 	var pref := _label("Preferiti del luogo: %s (+%d%% domanda)" \
 			% [_preferred_names(loc), int((GameData.PREFERRED_BONUS - 1.0) * 100.0)], 12)
-	pref.modulate = Color(1, 1, 1, 0.55)
+	pref.modulate = COL_DIM
 	vbox.add_child(pref)
 
 	# UI macchina
@@ -752,6 +927,8 @@ func _rebuild_panel() -> void:
 		_build_machine_ui(vbox, loc, loc["machine"])
 	else:
 		vbox.add_child(_label("Nessun distributore in questa locazione.", 14))
+	# I controlli appena ricostruiti seguono la misura touch corrente (P1-5).
+	_refresh_touch_heights()
 
 
 # --- UI del distributore (pannello v0.4.1) ----------------------------------
@@ -1064,6 +1241,81 @@ func _style_cta(btn: Button, enabled: bool) -> void:
 		btn.add_theme_stylebox_override("disabled", sb)
 
 
+# Stile del CTA del turno («Avanza giorno», v0.7.0 audit P2-6): stesso
+# accento giallo dei CTA dei modal (_style_cta / MapData.COL["highlight"]),
+# testo scuro e varianti hover/pressed. Lo stylebox DISABILITATO viene
+# impostato insieme agli altri (a differenza di _style_cta): next_day passa
+# da abilitato a disabilitato in runtime (_refresh), quindi lo stato di
+# finale di carriera deve restare leggibile — COL_DIM su grigio scuro.
+func _style_top_cta(btn: Button) -> void:
+	var accent: Color = MapData.COL["highlight"]
+	var ink := Color(0.12, 0.10, 0.04)
+	btn.add_theme_color_override("font_color", ink)
+	btn.add_theme_color_override("font_hover_color", ink)
+	btn.add_theme_color_override("font_pressed_color", ink)
+	btn.add_theme_color_override("font_focus_color", ink)
+	btn.add_theme_color_override("font_disabled_color", COL_DIM)
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = accent
+	sb.border_width_left = 2
+	sb.border_width_right = 2
+	sb.border_width_top = 2
+	sb.border_width_bottom = 4
+	sb.border_color = accent.darkened(0.55)
+	sb.content_margin_left = 14.0
+	sb.content_margin_right = 14.0
+	sb.content_margin_top = 6.0
+	sb.content_margin_bottom = 6.0
+	btn.add_theme_stylebox_override("normal", sb)
+	var hover_sb := sb.duplicate()
+	hover_sb.bg_color = accent.lightened(0.12)
+	btn.add_theme_stylebox_override("hover", hover_sb)
+	var press_sb := sb.duplicate()
+	press_sb.bg_color = accent.darkened(0.10)
+	press_sb.border_width_bottom = 2
+	btn.add_theme_stylebox_override("pressed", press_sb)
+	var dis_sb := StyleBoxFlat.new()
+	dis_sb.bg_color = Color8(64, 70, 80)
+	dis_sb.border_width_left = 2
+	dis_sb.border_width_right = 2
+	dis_sb.border_width_top = 2
+	dis_sb.border_width_bottom = 4
+	dis_sb.border_color = Color(0.08, 0.09, 0.11)
+	dis_sb.content_margin_left = 14.0
+	dis_sb.content_margin_right = 14.0
+	dis_sb.content_margin_top = 6.0
+	dis_sb.content_margin_bottom = 6.0
+	btn.add_theme_stylebox_override("disabled", dis_sb)
+
+
+# Stile dei pulsanti SECONDARI (v0.7.0, audit P2-5/P2-6): outline tenue,
+# sfondo trasparente, testo di default — gerarchia chiara sotto il CTA
+# primario giallo. Niente giallo qui: il giallo resta l'accento del CTA
+# primario altrove (bando, rifornimento, «Avanza giorno»).
+func _style_secondary(btn: Button) -> void:
+	var edge := Color8(71, 83, 101)   # stesso bordo del pannello modal
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0, 0, 0, 0)
+	sb.set_border_width_all(1)
+	sb.border_color = edge
+	sb.set_corner_radius_all(3)
+	sb.content_margin_left = 14.0
+	sb.content_margin_right = 14.0
+	sb.content_margin_top = 6.0
+	sb.content_margin_bottom = 6.0
+	btn.add_theme_stylebox_override("normal", sb)
+	var hover_sb := sb.duplicate()
+	hover_sb.bg_color = Color(1, 1, 1, 0.06)
+	hover_sb.border_color = edge.lightened(0.25)
+	btn.add_theme_stylebox_override("hover", hover_sb)
+	var press_sb := sb.duplicate()
+	press_sb.bg_color = Color(1, 1, 1, 0.12)
+	btn.add_theme_stylebox_override("pressed", press_sb)
+	var focus_sb := sb.duplicate()
+	focus_sb.border_color = edge.lightened(0.40)
+	btn.add_theme_stylebox_override("focus", focus_sb)
+
+
 # Spiegazione del motivo per cui l'acquisto è possibile o bloccato.
 func _restock_explanation(broken: bool, missing: int, total: float) -> String:
 	if broken:
@@ -1096,7 +1348,9 @@ func _build_modal() -> void:
 
 	modal_backdrop = ColorRect.new()
 	modal_backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	modal_backdrop.color = Color(0, 0, 0, 0.55)
+	# Backdrop leggermente più scuro (v0.7.0, audit P1-3): 0.55 → 0.65 per un
+	# fondale più omogeneo dietro il pannello opaco.
+	modal_backdrop.color = Color(0, 0, 0, 0.65)
 	modal_backdrop.mouse_filter = Control.MOUSE_FILTER_STOP
 	modal_backdrop.gui_input.connect(_on_modal_backdrop_input)
 	modal_backdrop.visible = false
@@ -1115,6 +1369,21 @@ func _build_modal() -> void:
 	modal_panel.offset_top = -245.0
 	modal_panel.offset_right = 250.0
 	modal_panel.offset_bottom = 245.0
+	# Pannello OPACO (v0.7.0, audit grafico P1-3): il stylebox di tema è
+	# semitrasparente e faceva trapassare mappa e tratteggi; bg scuro pieno
+	# #17181C, bordo sottile coerente col pannello distributore, angoli
+	# leggeri. Margini contenenti: il contenuto del bando (~459 px) resta
+	# entro i 490 px di altezza (490−24−2 di bordo = 464).
+	var msb := StyleBoxFlat.new()
+	msb.bg_color = Color8(23, 24, 28)
+	msb.set_border_width_all(1)
+	msb.border_color = Color8(71, 83, 101)
+	msb.set_corner_radius_all(3)
+	msb.content_margin_top = 12.0
+	msb.content_margin_bottom = 12.0
+	msb.content_margin_left = 16.0
+	msb.content_margin_right = 16.0
+	modal_panel.add_theme_stylebox_override("panel", msb)
 	modal_panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	modal_panel.visible = false
 	layer.add_child(modal_panel)
@@ -1146,6 +1415,8 @@ func _on_district_clicked(loc_id: String) -> void:
 	modal_loc_id = loc_id
 	modal_backdrop.visible = true
 	modal_panel.visible = true
+	# Il modal appena costruito riceve la misura touch della size corrente (P1-5).
+	_refresh_touch_heights()
 
 
 func _new_modal_contents() -> VBoxContainer:
@@ -1207,6 +1478,7 @@ func _show_network() -> void:
 	modal_loc_id = ""
 	modal_backdrop.show()
 	modal_panel.show()
+	_refresh_touch_heights()
 
 
 func _network_alerts(loc: Dictionary) -> String:
@@ -1270,6 +1542,7 @@ func _show_objectives() -> void:
 	modal_loc_id = ""
 	modal_backdrop.show()
 	modal_panel.show()
+	_refresh_touch_heights()
 
 
 func _show_career_end() -> void:
@@ -1299,6 +1572,7 @@ func _show_career_end() -> void:
 	showing_career_end = true
 	modal_backdrop.show()
 	modal_panel.show()
+	_refresh_touch_heights()
 
 
 func _add_career_stats(contents: VBoxContainer) -> void:
@@ -1377,7 +1651,7 @@ func _build_bando_ui(vbox: VBoxContainer, loc: Dictionary) -> void:
 	vbox.add_child(rule_line)
 
 	var total_line := _label("", 12)
-	total_line.modulate = Color(1, 1, 1, 0.55)
+	total_line.modulate = COL_DIM
 	vbox.add_child(total_line)
 
 	var btn := Button.new()
@@ -1489,9 +1763,11 @@ func _build_rinnovo_ui(vbox: VBoxContainer, loc: Dictionary) -> void:
 	fee_line.modulate = MapData.COL["highlight"]
 	vbox.add_child(fee_line)
 
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 8)
-
+	# Azione primaria su riga propria (v0.7.0, audit P2-5): separazione chiara
+	# dalle azioni secondarie, che diventano bottoni REALI con outline tenue
+	# (niente giallo: il giallo resta il CTA primario altrove) su riga propria.
+	var renew_row := HBoxContainer.new()
+	renew_row.add_theme_constant_override("separation", 8)
 	var renew := Button.new()
 	renew.add_theme_font_size_override("font_size", 15)
 	renew.text = "🔄 Rinnova (€%.2f)" % fee
@@ -1500,22 +1776,28 @@ func _build_rinnovo_ui(vbox: VBoxContainer, loc: Dictionary) -> void:
 		game.renew_concession(lid)
 		_hide_modal()
 	)
-	row.add_child(renew)
+	renew_row.add_child(renew)
+	vbox.add_child(renew_row)
 
+	var actions_row := HBoxContainer.new()
+	actions_row.add_theme_constant_override("separation", 8)
 	var give_up := Button.new()
 	give_up.text = "Rinuncia"
+	give_up.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_style_secondary(give_up)
 	give_up.pressed.connect(func() -> void:
 		game.abandon_concession(lid)
 		_hide_modal()
 	)
-	row.add_child(give_up)
+	actions_row.add_child(give_up)
 
 	var close := Button.new()
 	close.text = "Chiudi"
+	close.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_style_secondary(close)
 	close.pressed.connect(_hide_modal)
-	row.add_child(close)
-
-	vbox.add_child(row)
+	actions_row.add_child(close)
+	vbox.add_child(actions_row)
 
 
 func _preferred_names(loc: Dictionary) -> String:
@@ -1572,6 +1854,8 @@ func _refresh() -> void:
 
 	guide_label.text = _first_day_hint()
 	guide_label.visible = not guide_label.text.is_empty()
+	# La banda segue la label: senza testo non resta una striscia vuota.
+	guide_band.visible = guide_label.visible
 	city_map.queue_redraw()
 
 

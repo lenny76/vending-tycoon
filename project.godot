@@ -5,8 +5,8 @@ config_version=5
 [application]
 
 config/name="Vending Tycoon"
-config/version="0.6.0"
-config/build_timestamp="23/12/2026 09:00 UTC"
+config/version="0.7.0"
+config/build_timestamp="23/12/2026 07:45 UTC"
 run/main_scene="res://src/Main.tscn"
 config/features=PackedStringArray("4.8", "GL Compatibility")
 
@@ -18,8 +18,13 @@ Game="*res://src/core/GameState.gd"
 
 window/size/viewport_width=1100
 window/size/viewport_height=720
-window/stretch/mode="canvas_items"
-window/stretch/aspect="expand"
+# Stretch DISABILITATO (v0.7.0): il viewport segue la finestra 1:1 (scala 1).
+# Motivo: con canvas_items+expand su un telefono verticale la scala uniforme
+# collassava a ~0.33 (UI illeggibile a 5-8 px, mappa landscape a banda con ~70%
+# dello schermo vuoto). A scala 1 le clamp responsive di Main.gd valutano i
+# pixel REALI dello schermo e l'interfaccia resta leggibile; il layout si adatta
+# via _apply_responsive_layout (Main) e fit_zoom (CityMap) alla size effettiva.
+window/stretch/mode="disabled"
 
 [rendering]
 

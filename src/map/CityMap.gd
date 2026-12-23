@@ -37,48 +37,46 @@ const DISTRICT_SIGN_FRAMES := {
 }
 const CITIZEN_SHEET := preload("res://assets/mappa/passanti.png")
 const CITIZEN_FRAME_SIZE := Vector2(8, 8)
-# Margine del fit in portrait: la larghezza mappa riempie il viewport ma non
-# lo tocca del tutto (0.98 ≈ 2% di respiro per lato, bordi non incollati).
-const PORTRAIT_FIT_MARGIN := 0.98
 
 # --- Helper puri di adattamento (v0.6.0) -------------------------------------
 # Funzioni STATICHE e PURE (nessuna dipendenza da nodi live): verificabili
-# headless con size arbitrari (vedi tools/test_interfaccia.gd). Il viewport
-# reale dipende dallo stretch (canvas_items + aspect expand): su un telefono
-# in verticale diventa portrait (es. 1100×2378), mai ASSUMERE la size base.
+# headless con size arbitrari (vedi tools/test_interfaccia.gd). Lo stretch è
+# DISABLED (project.godot): il viewport coincide con la size della finestra,
+# quindi su un telefono in verticale è portrait (es. 430×930) — mai ASSUMERE
+# la size base.
 
 # Portrait = viewport più alto che largo. Regola strict: il quadrato (h == w)
-# non è portrait — con lo stretch "expand" la size quadrata si verifica in
-# headless e va trattata come landscape (fit 0.92 invariato).
+# non è portrait — in headless la size di default è quadrata (1100×1100) e va
+# trattata come landscape (fit 0.92 invariato).
 static func is_portrait(vp_size: Vector2) -> bool:
 	return vp_size.y > vp_size.x
 
 
-# Zoom di FIT in portrait: l'INTERA larghezza della mappa (WORLD_W) riempie
-# il viewport, con margine piccolissimo (PORTRAIT_FIT_MARGIN). Su viewport
-# molto stretti il valore può essere < ZOOM_MIN (0.6): il clamp dello zoom
-# manuale non deve bloccare il fit (vedi effective_zoom_min e _zoom_at).
-static func portrait_fit_zoom(vp_size: Vector2) -> float:
-	return vp_size.x / float(MapData.WORLD_W) * PORTRAIT_FIT_MARGIN
+# Zoom COVER in portrait: la mappa riempie il viewport in ENTRAMBE le
+# dimensioni (max dei due rapporti: quello che comanda è l'asse "carente").
+# Niente margini, niente strisce di vuoto sopra/sotto: l'esplorazione avviene
+# con pan (drag) e zoom-in (vedi effective_zoom_min).
+static func portrait_cover_zoom(vp_size: Vector2) -> float:
+	return maxf(vp_size.x / float(MapData.WORLD_W), vp_size.y / float(MapData.WORLD_H))
 
 
-# Zoom di fit per qualsiasi orientamento: portrait = riempimento in larghezza;
-# landscape = INVARIATO (min dei due assi × 0.92), come prima della v0.6.0.
+# Zoom di fit per qualsiasi orientamento: portrait = COVER (la mappa riempie
+# tutto il viewport); landscape = INVARIATO (min dei due assi × 0.92), come
+# prima della v0.6.0.
 static func fit_zoom(vp_size: Vector2) -> float:
 	if is_portrait(vp_size):
-		return portrait_fit_zoom(vp_size)
+		return portrait_cover_zoom(vp_size)
 	return minf(vp_size.x / float(MapData.WORLD_W), vp_size.y / float(MapData.WORLD_H)) * 0.92
 
 
 # Limite INFERIORE dello zoom manuale (rotellina): in landscape resta ZOOM_MIN
-# (comportamento desktop invariato); in portrait scende al fit quando il fit
-# lo richiede, così il viewport portrait viene sempre "riempiuto" e lo zoom
-# manuale non può risalire oltre ZOOM_MIN impedendo il fit. Lo zoom manuale
-# non può invece scendere SOTTO il fit (la mappa non si rimpicciolisce più
-# del necessario: niente barre laterali enormi).
+# (comportamento desktop invariato); in portrait vale il COVER
+# (portrait_cover_zoom): lo zoom manuale minimo È il full-screen, quindi non
+# si può zoomare OUT sotto il viewport e il vuoto non appare mai. Lo zoom
+# manuale può solo salire (esplorazione più ravvicinata della mappa).
 static func effective_zoom_min(vp_size: Vector2) -> float:
 	if is_portrait(vp_size):
-		return minf(ZOOM_MIN, portrait_fit_zoom(vp_size))
+		return portrait_cover_zoom(vp_size)
 	return ZOOM_MIN
 
 
@@ -281,8 +279,9 @@ func _fit_camera() -> void:
 	var vp := get_viewport().get_visible_rect().size
 	if vp.x <= 0 or vp.y <= 0:
 		return
-	# Portrait (mobile verticale): la larghezza mappa riempie il viewport
-	# (vedi fit_zoom / portrait_fit_zoom), niente barre laterali nere.
+	# Portrait (mobile verticale): la mappa riempie TUTTO il viewport in
+	# ENTRAMBE le dimensioni (cover, vedi fit_zoom / portrait_cover_zoom):
+	# niente strisce di vuoto sopra/sotto, esplorazione con pan e zoom-in.
 	# Landscape: fit invariato (min dei due assi × 0.92).
 	var zoom := fit_zoom(vp)
 	camera.zoom = Vector2(zoom, zoom)
@@ -368,8 +367,8 @@ func _unhandled_input(event: InputEvent) -> void:
 func _zoom_at(s: Vector2, factor: float) -> void:
 	var before := _screen_to_world(s)
 	# Limite inferiore adattivo (vedi effective_zoom_min): in landscape resta
-	# ZOOM_MIN; in portrait scende al fit quando serve, così il fit completo
-	# non viene mai "bloccato" sopra ZOOM_MIN.
+	# ZOOM_MIN; in portrait vale il COVER, così lo zoom-out non può mai
+	# mostrare vuoto sotto il full-screen.
 	var zmin := effective_zoom_min(get_viewport().get_visible_rect().size)
 	var nz := clampf(camera.zoom.x * factor, zmin, ZOOM_MAX)
 	camera.zoom = Vector2(nz, nz)
@@ -458,8 +457,12 @@ func _draw_district(d: Dictionary) -> void:
 	var bld := Rect2(lot.position + Vector2(inset, inset), lot.size - Vector2(inset * 2.0, inset * 2.0))
 	draw_rect(bld, col.darkened(0.18))
 	draw_rect(bld, col.darkened(0.55), false, 2.0)
-	# Finestre (punti spenti/accesi deterministici)
-	var step := 12.0
+	# Finestre (punti spenti/accesi deterministici). v0.7.0 (audit P2-3):
+	# pattern calmato — contrasto più tenue su accese/spente e periodo più
+	# largo (12 → 14 px) così la texture non scintilla e non compete con le
+	# etichette; hash immutato e i bordi lotto/edificio restano i separatori
+	# principali.
+	var step := 14.0
 	var idx := 0
 	var y := bld.position.y + 8.0
 	while y < bld.end.y - 8.0:
@@ -467,7 +470,7 @@ func _draw_district(d: Dictionary) -> void:
 		while x < bld.end.x - 8.0:
 			idx += 1
 			var lit := (idx * 7 + int(d["id"].hash())) % 5 != 0
-			var wc := col.lightened(0.25) if lit else col.darkened(0.45)
+			var wc := col.lightened(0.15) if lit else col.darkened(0.32)
 			draw_rect(Rect2(x, y, 4.0, 4.0), wc)
 			x += step
 		y += step
@@ -515,13 +518,23 @@ func _draw_machine(pad: Rect2, m: Dictionary) -> void:
 	draw_rect(Rect2(top_left + Vector2(1, 25), Vector2(30, 12)), Color(0.05, 0.08, 0.12, 0.85))
 	draw_texture_rect_region(MACHINE_SHEET, Rect2(top_left, MACHINE_FRAME_SIZE), source)
 
+	# Chip di identità prodotto (v0.7.0, audit P2-2): a scala di gioco lo
+	# sprite 32×32 non rende distinguibile il prodotto e la barra scorte
+	# (4 px) è troppo sottile. Quadrato pieno 6×6 con bordo scuro 1 px
+	# (8×8 complessivo) nell'angolo in alto dello sprite: colore
+	# MapData.PRODUCT_COL, stile 8-bit top-down. Nessuna modifica a sheet,
+	# frame (0/1/2) e logica di scorte/guasti.
+	var pcol: Color = MapData.PRODUCT_COL.get(m["product_id"], MapData.COL["machine_g"])
+	var chip := Rect2(top_left + Vector2(24.0, 0.0), Vector2(8.0, 8.0))
+	draw_rect(chip, Color8(18, 20, 26))
+	draw_rect(chip.grow(-1.0), pcol)
+
 	var frac := clampf(float(m["stock"]) / float(GameData.MACHINE_CAPACITY), 0.0, 1.0)
 	var bar := Rect2(top_left + Vector2(3, 32), Vector2(26, 4))
 	draw_rect(bar, Color8(41, 52, 65))
 	if frac > 0.0:
-		var product_color: Color = MapData.PRODUCT_COL.get(m["product_id"], MapData.COL["machine_g"]).lightened(0.28)
 		bar.size.x = maxf(1.0, floorf(bar.size.x * frac))
-		draw_rect(bar, product_color)
+		draw_rect(bar, pcol.lightened(0.28))
 
 
 func _draw_machine_alert(d: Dictionary) -> void:

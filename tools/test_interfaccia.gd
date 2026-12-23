@@ -22,7 +22,7 @@ extends SceneTree
 #       e annullamento che lascia tutto invariato.
 #  5. Obiettivi e finale di sconfitta (blocco dell'avanzamento giorno).
 #  6. Layout responsivo (v0.6.0): helper PURI portrait/landscape con size
-#     arbitrari (fit della mappa: portrait riempie la larghezza, landscape
+#     arbitrari (fit della mappa: portrait full-screen COVER, landscape
 #     resta min(assi)×0.92; clamp modal/pannello/menu), clamp applicato con
 #     size fittizie e adattamento live al resize del viewport (best effort:
 #     il DisplayServer headless applica il cambio di size del Window).
@@ -60,15 +60,16 @@ func _run() -> void:
 	if MainApp.is_portrait_vp(Vector2(400, 800)) != CityMapScript.is_portrait(Vector2(400, 800)):
 		_finish("is_portrait_vp e is_portrait devono condividere la stessa regola.")
 		return
-	# Fit portrait: l'intera larghezza mappa riempie il viewport (margine
-	# 0.98): lo zoom atteso è > 0.9 × vp.x/WORLD_W e esattamente vp.x/WORLD_W × 0.98.
-	var pz := CityMapScript.portrait_fit_zoom(Vector2(400, 800))
-	if not pz > 0.9 * 400.0 / float(MapData.WORLD_W):
-		_finish("Il fit portrait non riempie la larghezza del viewport (zoom %.4f)." % pz)
+	# Fit portrait COVER: la mappa riempie il viewport in ENTRAMBE le
+	# dimensioni (max dei due rapporti). Su 400×800: max(400/1024, 800/640)
+	# = 1.25; la mappa deve coprire entrambi gli assi (niente vuoto).
+	var pz := CityMapScript.portrait_cover_zoom(Vector2(400, 800))
+	if not is_equal_approx(pz, maxf(400.0 / float(MapData.WORLD_W), 800.0 / float(MapData.WORLD_H))):
+		_finish("Il cover portrait deve valere max(vp.x/WORLD_W, vp.y/WORLD_H) (atteso %.4f, trovato %.4f)." \
+				% [maxf(400.0 / float(MapData.WORLD_W), 800.0 / float(MapData.WORLD_H)), pz])
 		return
-	if not is_equal_approx(pz, 400.0 / float(MapData.WORLD_W) * 0.98):
-		_finish("Il fit portrait deve valere vp.x/WORLD_W × 0.98 (atteso %.4f, trovato %.4f)." \
-				% [400.0 / float(MapData.WORLD_W) * 0.98, pz])
+	if not pz * float(MapData.WORLD_W) >= 400.0 or not pz * float(MapData.WORLD_H) >= 800.0:
+		_finish("Il cover portrait deve coprire ENTRAMBE le dimensioni del viewport (zoom %.4f)." % pz)
 		return
 	# Fit landscape INVARIATO: min dei due assi × 0.92 (comportamento desktop).
 	var lz := CityMapScript.fit_zoom(Vector2(1100, 720))
@@ -76,21 +77,30 @@ func _run() -> void:
 		_finish("Il fit landscape 1100×720 deve restare min(assi) × 0.92 (atteso %.4f, trovato %.4f)." \
 				% [0.92 * minf(1100.0 / float(MapData.WORLD_W), 720.0 / float(MapData.WORLD_H)), lz])
 		return
-	# In portrait il fit deve riempire la larghezza di un viewport tipicamente
-	# mobile (1100×2379 = 430×930 con lo stretch "expand").
-	if not CityMapScript.fit_zoom(Vector2(1100, 2379)) * float(MapData.WORLD_W) > 0.9 * 1100.0:
-		_finish("Il fit portrait 1100×2379 non riempie la larghezza della mappa.")
+	# In portrait il fit è il COVER anche su un viewport tipicamente mobile
+	# (1100×2379 = 430×930 con lo stretch disattivato): la mappa deve coprire
+	# ENTRAMBE le dimensioni.
+	var cover_mobile := CityMapScript.portrait_cover_zoom(Vector2(1100, 2379))
+	if not is_equal_approx(cover_mobile, maxf(1100.0 / float(MapData.WORLD_W), 2379.0 / float(MapData.WORLD_H))):
+		_finish("Il cover portrait 1100×2379 deve valere max(vp.x/WORLD_W, vp.y/WORLD_H) (atteso %.4f, trovato %.4f)." \
+				% [maxf(1100.0 / float(MapData.WORLD_W), 2379.0 / float(MapData.WORLD_H)), cover_mobile])
 		return
-	# Zoom manuale: in landscape il minimo resta ZOOM_MIN; in portrait scende
-	# al fit quando il fit lo richiede (viewport molto stretti), altrimenti no.
+	if not CityMapScript.fit_zoom(Vector2(1100, 2379)) * float(MapData.WORLD_W) >= 1100.0 \
+			or not CityMapScript.fit_zoom(Vector2(1100, 2379)) * float(MapData.WORLD_H) >= 2379.0:
+		_finish("Il fit portrait 1100×2379 non copre ENTRAMBE le dimensioni (cover %.4f)." % cover_mobile)
+		return
+	# Zoom manuale: in landscape il minimo resta ZOOM_MIN; in portrait vale il
+	# COVER (non si può zoomare OUT sotto il full-screen: il vuoto non appare
+	# mai). 400×800 → cover 1.25; 1100×2379 → max(1100/1024, 2379/640).
 	if not is_equal_approx(CityMapScript.effective_zoom_min(Vector2(1100, 720)), CityMapScript.ZOOM_MIN):
 		_finish("In landscape lo zoom manuale deve mantenere ZOOM_MIN.")
 		return
-	if not is_equal_approx(CityMapScript.effective_zoom_min(Vector2(1100, 2379)), CityMapScript.ZOOM_MIN):
-		_finish("Su portrait largo (fit > ZOOM_MIN) il minimo manuale resta ZOOM_MIN.")
+	if not is_equal_approx(CityMapScript.effective_zoom_min(Vector2(1100, 2379)), cover_mobile):
+		_finish("In portrait lo zoom manuale minimo deve valere il cover (%.4f)." % cover_mobile)
 		return
-	if not is_equal_approx(CityMapScript.effective_zoom_min(Vector2(400, 800)), pz):
-		_finish("Su portrait stretto il minimo manuale deve scendere al fit (%.4f)." % pz)
+	if not is_equal_approx(CityMapScript.effective_zoom_min(Vector2(400, 800)), 1.25):
+		_finish("Su 400×800 lo zoom manuale minimo deve valere il cover 1.25 (trovato %.4f)." \
+				% CityMapScript.effective_zoom_min(Vector2(400, 800)))
 		return
 	# Clamp dei pannelli (MainApp): 500×490 su desktop largo, vp−16 su viewport stretti.
 	var ms_desktop := MainApp.responsive_panel_size(Vector2(1920, 1080))
@@ -122,6 +132,12 @@ func _run() -> void:
 		_finish("La card del menu su 200×720 deve clampare a 168 (vp−32).")
 		return
 
+	# Finestra headless: di default il Window è minimo (64×64). Con lo stretch
+	# disattivato (v0.7.0) la viewport rispecchierebbe quella size e il menu non
+	# sarebbe cliccabile: imposto una size desktop realistica prima di caricare la
+	# scena (il DisplayServer headless applica il resize del Window).
+	root.size = Vector2i(1100, 720)
+	await process_frame
 	change_scene_to_file("res://src/Main.tscn")
 	await scene_changed
 	await process_frame
@@ -486,7 +502,7 @@ func _run() -> void:
 	await process_frame
 	var size_dopo: Vector2 = vp.get_visible_rect().size
 	if size_dopo != size_prima and CityMapScript.is_portrait(size_dopo):
-		# La camera deve aver rifittato sulla nuova size portrait (fit = larghezza mappa).
+		# La camera deve aver rifittato sulla nuova size portrait (fit = cover).
 		if not is_equal_approx(map.camera.zoom.x, CityMapScript.fit_zoom(size_dopo)):
 			_finish("Dopo il resize portrait la camera non ha rifittato la mappa (zoom %.4f)." % map.camera.zoom.x)
 			return

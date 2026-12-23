@@ -2,6 +2,26 @@
 
 Le novità e le correzioni rilevanti per chi gioca vengono raccolte sotto **In sviluppo** fino al prossimo rilascio. Al rilascio, le voci passano in una sezione con numero di versione e data.
 
+## 0.7.0 — 2026-12-23
+
+### Correzioni
+
+- **Smartphone verticale: interfaccia interamente leggibile.** La vista portrait non riduce più l'intera UI a ~39% (testi di 5–8 px): a schermo verticale l'interfaccia si renderizza a dimensione reale, con HUD compatto e pannelli leggibili.
+- **Mappa a schermo intero in verticale**: la mappa riempie lo schermo (zoom «cover» con trascinamento/pan), eliminando la banda centrale con grandi vuoti sopra e sotto.
+- **Card del menu centrata**: era agganciata al bordo sinistro e, su smartphone verticale, tagliata dal margine.
+- **La hint del primo giorno non collide più con le etichette dei quartieri**: sta su una banda scura propria, subito sotto la barra superiore, leggibile su qualsiasi fondale.
+- **I pannelli dei bandi e dei rinnovi sono opachi**: la mappa non trapassa più dietro il testo; il fondale è più scuro e omogeneo.
+- **Testi secondari leggibili (criteri WCAG AA)**: «Seme: …», le descrizioni dei pannelli e i pulsanti disabilitati passano da grigi quasi invisibili a un grigio con contrasto sufficiente, mantenendo la gerarchia visiva.
+
+### Modifiche
+
+- **Target touch ≥44 px in verticale**: i pulsanti della card del menu e le azioni dei pannelli/modali si premono comodamente col dito.
+- **Top bar su smartphone verticale su due righe**: status in alto, azioni («Avanza giorno», Rete, Obiettivi, Menu) sotto — nessuna azione tagliata o fuori schermo, come non accadeva prima su desktop.
+- **«Avanza giorno» in evidenza come azione principale del turno**, con accento cromatico; le azioni secondarie (Rete, Obiettivi, Menu) hanno un contorno più tenue.
+- **I distributori in mappa mostrano l'identità del prodotto**: un chip colorato per prodotto permette di distinguere le macchine a colpo d'occhio.
+- **Texture dei quartieri più calma**: il pattern delle finestre non scintilla più e non compete con le etichette; i bordi dei lotti restano i separatori principali.
+- **Modal di rinnovo: «Rinuncia» e «Chiudi» diventano pulsanti reali** su riga propria, con stile coerente al tema.
+
 ## 0.6.0 — 2026-12-23
 
 ### Aggiunte
