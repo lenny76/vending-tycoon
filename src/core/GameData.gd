@@ -53,6 +53,8 @@ const HQ_SITES := {
 	"hq_quartiere": {"name": "Deposito di quartiere", "price": 400.0, "upkeep": 8.0, "vehicles": 2},
 	"hq_periferia": {"name": "Capannone periferico", "price": 480.0, "upkeep": 6.0, "vehicles": 3},
 }
+# Unità consegnabili per veicolo in un giro giornaliero (capienza furgone).
+const VEHICLE_CAPACITY := 40
 
 static func weekday(on_day: int) -> String:
 	return WEEKDAYS[posmod(on_day - 1, WEEKDAYS.size())]

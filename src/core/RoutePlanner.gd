@@ -1,0 +1,308 @@
+class_name RoutePlanner
+extends RefCounted
+
+# Costruisce un config per DeliveryTrial a partire dalla mappa reale (layout v1/v2)
+# e dallo stato partita. Modulo puro/deterministico: nessun nodo, nessun autoload.
+#
+# Contratto API:
+#   static func build_config(layout: Dictionary, game: Node, options: Dictionary = {}) -> Dictionary
+#     -> config passabile a DeliveryTrial.new(config)
+#     -> oppure {"error": "messaggio in italiano"} se manca sede / nessun cliente servibile
+#   options: start, end, load (capacita' totale veicoli; se omesso usa vehicle_capacity),
+#            priority.
+#
+#   static func vehicle_capacity(site_id: String) -> int  # vehicles * VEHICLE_CAPACITY
+#
+# Formato config prodotto (compatibile con DeliveryTrial):
+#   depot: id sede (String)
+#   start/end/load/priority: opzionali (DeliveryTrial applica i default)
+#   roads: Array di [a, b, minuti, km] - grafo derivato dalle celle strada reali
+#   clients: Array di {id, node, name, stock, price, demand, peak?}
+#   points: Dictionary node_id(String) -> Vector2 in coordinate TILE (x,y) sulla mappa,
+#           per depot, clienti e celle strada "x,y" (geometria reale; DeliveryTrial
+#           lo ignora, utile al disegno; si legga con point_for_node()).
+#
+# Grafo stradale: celle tile 4-connesse ricavate da layout["roads"] (Rect2 in tile).
+# Nodo cella = "x,y", peso arco = 1 tile. Depot/cliente agganciati al nodo strada
+# piu' vicino al loro punto di accesso (centro pad distretto per i clienti, centro
+# rect lotto sede per il depot). La distanza tile viene convertita in minuti/km con
+# costanti esplicite (mappa 128x80 = citta' compatta, ~1 tile = 45 m).
+const MIN_PER_TILE := 0.45
+const KM_PER_TILE := 0.045
+# Numero di vendite periodiche nel turno DeliveryTrial (08:00..10:00 ogni 15 min).
+const TRIAL_SALES_TICKS := 9
+
+# Capacita' totale del parco veicoli per la sede (veicoli * capacita' furgone).
+static func vehicle_capacity(site_id: String) -> int:
+	var site: Dictionary = GameData.HQ_SITES.get(String(site_id), {})
+	return maxi(0, int(site.get("vehicles", 0))) * int(GameData.VEHICLE_CAPACITY)
+
+
+# Costruisce il config DeliveryTrial dalla mappa e dallo stato partita.
+# game: nodo GameState (usa hq_site_id e locations). options: start/end/load/priority.
+static func build_config(layout: Dictionary, game: Node, options: Dictionary = {}) -> Dictionary:
+	if game == null:
+		return {"error": "Stato partita non disponibile."}
+	var hq_site_id := String(game.get("hq_site_id"))
+	if hq_site_id.is_empty():
+		return {"error": "Nessuna sede acquistata: compra una sede per pianificare le consegne."}
+	if typeof(layout) != TYPE_DICTIONARY:
+		return {"error": "Mappa non disponibile."}
+	var hq_sites: Array = layout.get("hq_sites", [])
+	var hq_rect := _hq_rect(hq_site_id, hq_sites)
+	if hq_rect.size == Vector2.ZERO:
+		return {"error": "Sede '%s' non presente nella mappa corrente." % hq_site_id}
+
+	var road_graph := _build_road_graph(layout)
+	if road_graph["nodes"].is_empty():
+		return {"error": "La mappa non contiene strade utilizzabili."}
+
+	var depot_point := _rect_center(hq_rect)
+	var depot_node := _attach_point(hq_site_id, depot_point, road_graph)
+	if depot_node.is_empty():
+		return {"error": "La sede non e' collegata alla rete stradale."}
+
+	var clients: Array = []
+	var points := {depot_node: depot_point}
+	var used_nodes := {depot_node: true}
+	# Coordinate di ogni cella strada, così il tracciato (route) può essere
+	# disegnato punto per punto senza ricominciare dalla geometria.
+	for key in road_graph["nodes"].keys():
+		var xy := _parse_cell(String(key))
+		points[String(key)] = Vector2(float(xy.x) + 0.5, float(xy.y) + 0.5)
+	var order: Array = []
+	for loc in game.get("locations"):
+		if typeof(loc) == TYPE_DICTIONARY:
+			order.append(loc)
+	# Determinismo: ordina per id.
+	order.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return String(a.get("id", "")) < String(b.get("id", ""))
+	)
+
+	for loc in order:
+		var entry := _client_from_location(loc, layout, road_graph, used_nodes)
+		if entry.is_empty():
+			continue
+		clients.append(entry["client"])
+		points[String(entry["node"])] = entry["point"]
+		used_nodes[String(entry["node"])] = true
+
+	if clients.is_empty():
+		return {"error": "Nessun distributore servibile: installa una macchina funzionante in una concessione attiva."}
+
+	var config := {
+		"depot": depot_node,
+		"roads": road_graph["roads"],
+		"clients": clients,
+		"points": points,
+	}
+	# Carico: opzione esplicita, altrimenti capacita' totale veicoli della sede.
+	var load := int(options.get("load", vehicle_capacity(hq_site_id)))
+	if load > 0:
+		config["load"] = load
+	if options.has("start"):
+		config["start"] = int(options["start"])
+	if options.has("end"):
+		config["end"] = int(options["end"])
+	var priority := String(options.get("priority", ""))
+	if not priority.is_empty():
+		config["priority"] = priority
+	return config
+
+
+static func _hq_rect(site_id: String, hq_sites: Array) -> Rect2:
+	for item in hq_sites:
+		if typeof(item) != TYPE_DICTIONARY:
+			continue
+		var site: Dictionary = item
+		if String(site.get("id", "")) == site_id and typeof(site.get("rect", null)) == TYPE_RECT2:
+			return site["rect"]
+	return Rect2()
+
+
+static func _client_from_location(loc: Dictionary, layout: Dictionary, road_graph: Dictionary, used_nodes: Dictionary) -> Dictionary:
+	var id := String(loc.get("id", ""))
+	if id.is_empty() or not bool(loc.get("unlocked", false)):
+		return {}
+	var machine_v: Variant = loc.get("machine", null)
+	if typeof(machine_v) != TYPE_DICTIONARY or machine_v == null:
+		return {}
+	var machine: Dictionary = machine_v
+	if bool(machine.get("broken", false)):
+		return {}
+	var c_v: Variant = loc.get("concessione", null)
+	if typeof(c_v) == TYPE_DICTIONARY:
+		var c: Dictionary = c_v
+		# Concessione scaduta/sospesa non e' servibile.
+		if not bool(c.get("attiva", false)) or bool(c.get("scaduta", false)):
+			return {}
+
+	var district := _district_by_id(id, layout)
+	if district.is_empty():
+		return {}
+	var pad: Rect2 = MapData.pad_for_in(layout, district)
+	var point := _rect_center(pad)
+	var node := _attach_point(id, point, road_graph, used_nodes)
+	if node.is_empty():
+		return {}
+
+	var stock := clampi(int(machine.get("stock", 0)), 0, GameData.MACHINE_CAPACITY)
+	var product_id := String(machine.get("product_id", ""))
+	var prod := GameData.product_by_id(product_id)
+	var price := float(machine.get("price", prod.get("price", 0.0)))
+	var demand := _estimate_demand(loc, product_id, price)
+	var client := {
+		"id": id,
+		"node": node,
+		"name": String(loc.get("name", id)),
+		"stock": stock,
+		"price": price,
+		"demand": demand,
+	}
+	return {"client": client, "node": node, "point": point}
+
+# Stima deterministica della domanda per ogni vendita periodica di DeliveryTrial.
+# Riusa i fattori di bilanciamento di GameState (senza reputazione/usura, quindi
+# pura e riproducibile) e comprime la domanda giornaliera nel turno di 2 ore:
+#   daily = traffic * ritmo_settimanale * appeal_prodotto * elasticita_prezzo
+#           * CONVERSION * (PREFERRED_BONUS se prodotto preferito)
+#   demand = clamp(round(daily / TRIAL_SALES_TICKS), 1, MACHINE_CAPACITY)
+# Valori tipici (stazione/caffe', 120 passaggi): ~4 unita' per tick, in linea
+# con i default di DeliveryTrial, cosi' le consegne risultano utili e sensate.
+static func _estimate_demand(loc: Dictionary, product_id: String, price: float) -> int:
+	var prod := GameData.product_by_id(product_id)
+	var appeal := float(prod.get("appeal", 1.0))
+	var list_price := float(prod.get("price", price))
+	var price_factor := 1.0
+	if price > 0.01 and list_price > 0.01:
+		price_factor = clampf(pow(list_price / price, GameData.ELASTICITY), 0.2, 2.5)
+	var daily := float(loc.get("traffic", 0)) * _avg_rhythm(loc) * appeal * price_factor * GameData.CONVERSION
+	var preferred: Array = loc.get("preferiti", [])
+	if not product_id.is_empty() and preferred.has(product_id):
+		daily *= GameData.PREFERRED_BONUS
+	return clampi(int(round(daily / float(TRIAL_SALES_TICKS))), 1, GameData.MACHINE_CAPACITY)
+
+
+static func _avg_rhythm(loc: Dictionary) -> float:
+	var ritmo_v: Variant = loc.get("ritmo", [])
+	if typeof(ritmo_v) != TYPE_ARRAY:
+		return 1.0
+	var ritmo: Array = ritmo_v
+	if ritmo.size() < 3:
+		return 1.0
+	# Media ponderata su settimana: 5 feriali + sabato + domenica.
+	return (float(ritmo[0]) * 5.0 + float(ritmo[1]) + float(ritmo[2])) / 7.0
+
+
+static func _district_by_id(id: String, layout: Dictionary) -> Dictionary:
+	var districts: Array = layout.get("districts", [])
+	for item in districts:
+		if typeof(item) != TYPE_DICTIONARY:
+			continue
+		var d: Dictionary = item
+		if String(d.get("id", "")) == id:
+			return d
+	return {}
+
+
+static func _rect_center(rect: Rect2) -> Vector2:
+	return rect.position + rect.size * 0.5
+
+
+# Ritorna la posizione mappa (tile) di un nodo cliente/depot dal config generato.
+# Utile al disegno senza cambiare DeliveryTrial.
+static func point_for_node(config: Dictionary, node_id: String) -> Vector2:
+	var points_v: Variant = config.get("points", {})
+	if typeof(points_v) != TYPE_DICTIONARY:
+		return Vector2.ZERO
+	var points: Dictionary = points_v
+	var p: Variant = points.get(node_id, Vector2.ZERO)
+	return p if typeof(p) == TYPE_VECTOR2 else Vector2.ZERO
+
+# --- Grafo stradale -----------------------------------------------------------
+
+# Costruisce un grafo 4-connesso sulle celle tile appartenenti a una qualsiasi
+# road rect del layout. Ogni cella e' un nodo "x,y"; ogni adiacenza ortogonale
+# vale 1 tile. Ritorna {nodes: Dictionary cella->true, roads: Array [a,b,min,km]}.
+static func _build_road_graph(layout: Dictionary) -> Dictionary:
+	var nodes := {}
+	var roads_arr: Array = layout.get("roads", [])
+	for rv in roads_arr:
+		if typeof(rv) != TYPE_RECT2:
+			continue
+		var rect: Rect2 = rv
+		var x0 := int(rect.position.x)
+		var y0 := int(rect.position.y)
+		var x1 := int(rect.end.x)
+		var y1 := int(rect.end.y)
+		for y in range(y0, y1):
+			for x in range(x0, x1):
+				nodes[_cell_key(x, y)] = true
+	# Archi 4-connessi (solo verso destra e basso per evitare duplicati).
+	var edges: Array = []
+	var keys := nodes.keys()
+	keys.sort() # determinismo
+	for key in keys:
+		var xy := _parse_cell(String(key))
+		var x := int(xy.x)
+		var y := int(xy.y)
+		for dir in [Vector2i(1, 0), Vector2i(0, 1)]:
+			var nk := _cell_key(x + dir.x, y + dir.y)
+			if nodes.has(nk):
+				edges.append([String(key), nk, _minutes(1.0), _km(1.0)])
+	return {"nodes": nodes, "roads": edges}
+
+
+# Collega un punto (depot/cliente) al nodo strada piu' vicino. Aggiunge
+# l'arco di accesso in road_graph["roads"] e restituisce l'id nodo del punto.
+# Il nodo punto non viene inserito in nodes (non serve per la 4-connessione).
+static func _attach_point(id: String, point: Vector2, road_graph: Dictionary, used_nodes: Dictionary = {}) -> String:
+	var nodes: Dictionary = road_graph["nodes"]
+	if nodes.is_empty():
+		return ""
+	var best_key := ""
+	var best_dist := INF
+	var keys := nodes.keys()
+	keys.sort()
+	for key in keys:
+		var xy := _parse_cell(String(key))
+		var cell_center := Vector2(float(xy.x) + 0.5, float(xy.y) + 0.5)
+		var d := cell_center.distance_to(point)
+		# A parita' di distanza preferisce la chiave minore (determinismo, gia' garantito da sort).
+		if d < best_dist:
+			best_dist = d
+			best_key = String(key)
+	if best_key.is_empty():
+		return ""
+	# Se il punto coincide con una cella gia' usata (raro), riusa il nodo cella.
+	var node_id := String(id)
+	if used_nodes.has(node_id):
+		# non dovrebbe accadere: id unici per costruzione
+		node_id = "%s@%s" % [id, best_key]
+	# Arco di accesso: distanza euclidea in tile dal centro pad al centro cella strada.
+	var best_xy := _parse_cell(best_key)
+	var road_center := Vector2(float(best_xy.x) + 0.5, float(best_xy.y) + 0.5)
+	var dist_tiles := point.distance_to(road_center)
+	# Evita arco a costo zero (stesso punto): minimo 0.25 tile di "manovra".
+	var effective := maxf(dist_tiles, 0.25)
+	road_graph["roads"].append([node_id, best_key, _minutes(effective), _km(effective)])
+	return node_id
+
+
+static func _cell_key(x: int, y: int) -> String:
+	return "%d,%d" % [x, y]
+
+
+static func _parse_cell(key: String) -> Vector2i:
+	var parts := key.split(",")
+	if parts.size() != 2:
+		return Vector2i.ZERO
+	return Vector2i(int(parts[0]), int(parts[1]))
+
+
+static func _minutes(tiles: float) -> int:
+	return maxi(1, int(round(tiles * MIN_PER_TILE)))
+
+
+static func _km(tiles: float) -> float:
+	return snappedf(tiles * KM_PER_TILE, 0.01)

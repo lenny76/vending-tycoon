@@ -11,6 +11,8 @@ const MACHINE_FRAME_SIZE := Vector2(32, 32)
 const CareerRules := preload("res://src/core/CareerRules.gd")
 const DeliveryLab := preload("res://src/DeliveryLab.gd")
 const CityRhythm := preload("res://src/core/CityRhythm.gd")
+const DeliveryTrial := preload("res://src/core/DeliveryTrial.gd")
+const RoutePlanner := preload("res://src/core/RoutePlanner.gd")
 const CityActivity := preload("res://src/CityActivity.gd")
 
 # Accenti del pannello (stessa palette 8-bit della mappa).
@@ -89,6 +91,13 @@ var _city_clock_minute := -1
 var _city_phase := -1
 var _city_activity_day := -1
 var _city_hotspots := ""
+# Percorso del furgone disegnato sulla mappa (ricostruito al cambio giorno/sede).
+var _delivery_visual_day := -1
+var _delivery_visual_hq := ""
+var _delivery_visual_config: Dictionary = {}
+var _delivery_visual_points: Array = []
+var _delivery_visual_start := DeliveryTrial.START
+var _delivery_visual_end := DeliveryTrial.END
 const AUTO_DAY_SECONDS := 20.0
 var _auto_running := false
 var _auto_elapsed := 0.0
@@ -700,6 +709,13 @@ func _open_delivery_lab() -> void:
 	_delivery_lab = DeliveryLab.new()
 	_delivery_lab.closed.connect(_close_delivery_lab)
 	menu_root.add_child(_delivery_lab)
+	var layout: Dictionary = {}
+	if city_map != null and "_layout" in city_map:
+		var l = city_map._layout
+		if l is Dictionary:
+			layout = l
+	if _delivery_lab.has_method("setup"):
+		_delivery_lab.setup(game, layout)
 
 
 func _close_delivery_lab() -> void:
@@ -1535,14 +1551,15 @@ func _show_hq_site(site_id: String, confirm_sale := false) -> void:
 	contents.add_child(_label(String(offer["name"]), 22))
 	var status := "La tua sede" if bool(offer["owned"]) else "Lotto edificabile · acquisto e costruzione"
 	contents.add_child(_label(status, 16))
-	var details := _label("Acquisto: €%.2f\nMantenimento: €%.2f al giorno\nPosti predisposti per i furgoni: %d" \
-			% [offer["price"], offer["upkeep"], offer["vehicles"]], 16)
+	var capacity := RoutePlanner.vehicle_capacity(site_id)
+	var details := _label("Acquisto: €%.2f\nMantenimento: €%.2f al giorno\nFurgoni: %d · Capienza del giro: %d unità" \
+			% [offer["price"], offer["upkeep"], offer["vehicles"], capacity], 16)
 	details.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	contents.add_child(details)
 
-	var note := "La sede è facoltativa: continui a rifornire a mano. I furgoni non sono ancora disponibili nella carriera."
+	var note := "La sede è facoltativa: puoi continuare a rifornire a mano. Con la sede, ogni mattina i furgoni partono da qui e riforniscono automaticamente i distributori lungo le strade della città."
 	if confirm_sale:
-		note = "Vendendo la sede recuperi €%.2f e non paghi più il mantenimento. I distributori e i contratti restano tuoi." % offer["resale"]
+		note = "Vendendo la sede recuperi €%.2f, non paghi più il mantenimento e i giri automatici si fermano. I distributori e i contratti restano tuoi." % offer["resale"]
 	elif not bool(offer["owned"]) and not String(game.hq_site_id).is_empty():
 		note = "Possiedi già una sede. Per cambiare lotto devi prima vendere quella attuale."
 	elif not bool(offer["owned"]) and game.cash < float(offer["price"]):
@@ -2182,8 +2199,10 @@ func _sync_city_clock(force: bool = false) -> void:
 	city_clock_band.visible = enabled
 	city_activity_layer.show_activity(enabled)
 	if not enabled:
+		city_map.clear_delivery()
 		return
 	var minute := CityRhythm.minute_at(_auto_elapsed / AUTO_DAY_SECONDS)
+	_sync_delivery_visual(minute)
 	var phase := CityRhythm.phase_at(minute)
 	var forecast_day := int(game.day) + 1
 	if force or forecast_day != _city_activity_day or phase != _city_phase:
@@ -2204,6 +2223,60 @@ func _sync_city_clock(force: bool = false) -> void:
 		city_clock_label.text = "%02d:%02d · %s · %s%s" % [
 			minute / 60, minute % 60, CityRhythm.PHASES[phase], _city_hotspots, "" if _auto_running else " · In pausa",
 		]
+
+
+# Aggiorna il percorso e la posizione del furgone sulla mappa durante la
+# giornata in corso. Il tracciato si calcola una volta al giorno (o quando
+# cambia la sede), così il clock non ricostruisce il grafo a ogni frame.
+func _sync_delivery_visual(minute: int) -> void:
+	if String(game.hq_site_id).is_empty() or int(game.world_version) != GameData.CURRENT_WORLD:
+		_delivery_visual_config = {}
+		_delivery_visual_points = []
+		_delivery_visual_day = -1
+		_delivery_visual_hq = ""
+		city_map.clear_delivery()
+		return
+	if _delivery_visual_day != int(game.day) or _delivery_visual_hq != String(game.hq_site_id):
+		_delivery_visual_day = int(game.day)
+		_delivery_visual_hq = String(game.hq_site_id)
+		_delivery_visual_config = game.delivery_config()
+		_delivery_visual_points = _delivery_polyline(_delivery_visual_config)
+		_delivery_visual_start = int(_delivery_visual_config.get("start", DeliveryTrial.START))
+		_delivery_visual_end = int(_delivery_visual_config.get("end", DeliveryTrial.END))
+	if _delivery_visual_points.is_empty():
+		city_map.clear_delivery()
+		return
+	var span := maxi(1, _delivery_visual_end - _delivery_visual_start)
+	var fraction := clampf(float(minute - _delivery_visual_start) / float(span), 0.0, 1.0)
+	city_map.set_delivery_path(_delivery_visual_points, fraction)
+
+
+# Converte il giro previsto (sede -> fermate -> rientro) in una polilinea di
+# coordinate TILE per CityMap, usando le coordinate reali del config.
+func _delivery_polyline(config: Dictionary) -> Array:
+	if config.has("error") or not config.has("points"):
+		return []
+	var coords: Dictionary = config["points"]
+	var depot := String(config.get("depot", ""))
+	var nodes: Array = [depot]
+	var trial := DeliveryTrial.new(config)
+	trial.advance_to(trial.limit)
+	for stop in trial.report()["stops"]:
+		for leg in stop["route"]:
+			var a := String(leg[0])
+			var b := String(leg[1])
+			if a != String(nodes.back()):
+				nodes.append(a)
+			nodes.append(b)
+	var last := String(nodes.back())
+	var back := DeliveryTrial._path(last, depot, config.get("roads", []))
+	for leg in back["legs"]:
+		nodes.append(String(leg[1]))
+	var out: Array = []
+	for id in nodes:
+		if coords.has(id):
+			out.append(coords[id] as Vector2)
+	return out
 
 
 # Flag `broken` dei distributori, allineato all'ordine di game.locations.

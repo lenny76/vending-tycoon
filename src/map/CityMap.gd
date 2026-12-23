@@ -138,6 +138,14 @@ var _layout: Dictionary = {}
 var _layout_seed := -1
 var _layout_wv := 1
 
+# Furgone delle consegne: copia difensiva dei punti del percorso in pixel
+# mondo (convertiti da TILE), lunghezze cumulative dei segmenti e avanzamento
+# normalizzato in [0, 1]. È pura vista: nessuna dipendenza dall'economia.
+var _delivery_points: Array[Vector2] = []
+var _delivery_lengths: Array[float] = []
+var _delivery_total_len := 0.0
+var _delivery_progress := 0.0
+
 # pan
 var _dragging := false
 var _moved := false
@@ -202,6 +210,88 @@ func _rebuild_layout() -> void:
 
 func _on_game_changed() -> void:
 	_rebuild_layout()
+
+
+# --- Furgone delle consegne: API pubblica -----------------------------------
+# La mappa riceve il percorso già risolto in coordinate TILE (centro strade /
+# nodi del grafo reale) e un avanzamento normalizzato [0, 1] ricavato dai
+# minuti di consegna. Metodi idempotenti e null-safe: prima del _ready (_fx
+# ancora assente) o con array vuoto/invalido il furgone resta nascosto.
+
+# Imposta (o sostituisce) il percorso del furgone e il suo avanzamento.
+# `points` è un Array[Vector2] in coordinate TILE, con almeno 2 punti validi;
+# ne viene fatta una copia in pixel mondo e `progress_minutes` viene normalizzato
+# in [0, 1]. Percorsi vuoti, con un solo punto o degeneri nascondono il furgone.
+func set_delivery_path(points: Array, progress_minutes: float = 0.0) -> void:
+	_clear_delivery_state()
+	if points != null and points.size() >= 2:
+		var t := float(MapData.TILE)
+		var pts: Array[Vector2] = []
+		for p in points:
+			if typeof(p) != TYPE_VECTOR2:
+				continue
+			var px: Vector2 = (p as Vector2) * t
+			if not pts.is_empty() and px.distance_to(pts.back()) < 0.001:
+				continue  # punti consecutivi uguali: nessun segmento nullo
+			pts.append(px)
+		if pts.size() >= 2:
+			var lengths: Array[float] = [0.0]
+			var total := 0.0
+			for i in range(1, pts.size()):
+				total += pts[i - 1].distance_to(pts[i])
+				lengths.append(total)
+			if total > 0.001:
+				_delivery_points = pts
+				_delivery_lengths = lengths
+				_delivery_total_len = total
+				_delivery_progress = clampf(progress_minutes, 0.0, 1.0)
+	_request_fx_redraw()
+
+
+# Aggiorna solo l'avanzamento lungo il percorso attivo (normalizzato in [0, 1]).
+func update_delivery(progress_minutes: float) -> void:
+	var p := clampf(progress_minutes, 0.0, 1.0)
+	if is_equal_approx(p, _delivery_progress):
+		return
+	_delivery_progress = p
+	_request_fx_redraw()
+
+
+# Nasconde il furgone e il suo percorso.
+func clear_delivery() -> void:
+	if _delivery_points.is_empty() and is_equal_approx(_delivery_progress, 0.0):
+		return
+	_clear_delivery_state()
+	_request_fx_redraw()
+
+
+func _clear_delivery_state() -> void:
+	_delivery_points.clear()
+	_delivery_lengths.clear()
+	_delivery_total_len = 0.0
+	_delivery_progress = 0.0
+
+
+func _request_fx_redraw() -> void:
+	if _fx != null and is_instance_valid(_fx):
+		_fx.queue_redraw()
+
+
+# Posizione interpolata lungo la polilinea alla distanza cumulata `dist` (px).
+func _delivery_point_at(dist: float) -> Vector2:
+	var n := _delivery_points.size()
+	if n == 0:
+		return Vector2.ZERO
+	if n == 1 or _delivery_total_len <= 0.0:
+		return _delivery_points[0]
+	var d := clampf(dist, 0.0, _delivery_total_len)
+	for i in range(n - 1):
+		var end_d: float = _delivery_lengths[i + 1]
+		if d <= end_d or i == n - 2:
+			var span := end_d - _delivery_lengths[i]
+			var t := 0.0 if span <= 0.0 else (d - _delivery_lengths[i]) / span
+			return _delivery_points[i].lerp(_delivery_points[i + 1], clampf(t, 0.0, 1.0))
+	return _delivery_points[n - 1]
 
 
 # --- Cittadini (passanti che camminano solo sulle strade) -------------------
@@ -666,12 +756,14 @@ func _draw_car(c: CanvasItem, p: Vector2, col: Color) -> void:
 func _draw_district(c: CanvasItem, d: Dictionary) -> void:
 	var lot := _tile_rect(d["rect"])
 	var col: Color = d["color"]
-	# Lotto (base scura)
-	c.draw_rect(lot, col.darkened(0.62))
-	c.draw_rect(lot, col.darkened(0.30), false, 2.0)
-	# Edificio centrale con griglia di finestre
-	var inset := 10.0
-	var bld := Rect2(lot.position + Vector2(inset, inset), lot.size - Vector2(inset * 2.0, inset * 2.0))
+	# Il terreno resta cliccabile per intero, ma nella città nuova è
+	# uno sfondo neutro: non deve sembrare parte del tetto.
+	var ground: Color = MapData.COL["ground"]
+	c.draw_rect(lot, ground.lerp(col, 0.12) if _layout_wv == 2 else col.darkened(0.62))
+	c.draw_rect(lot, ground.darkened(0.25) if _layout_wv == 2 else col.darkened(0.30), false, 2.0)
+	var bld := lot.grow(-10.0)
+	if _layout_wv == 2:
+		bld = compact_footprint(lot, String(d["id"]))
 	if _layout_wv == 2:
 		# Ombra proiettata coerente (offset 4 px in basso a destra).
 		c.draw_rect(Rect2(bld.position + Vector2(4.0, 4.0), bld.size), Color(0, 0, 0, 0.22))
@@ -696,6 +788,20 @@ func _draw_district(c: CanvasItem, d: Dictionary) -> void:
 		y += step
 	if _layout_wv == 2:
 		_draw_district_facade(c, d, lot, bld, col)
+
+
+# Coordinate in pixel mondo. Il tetto occupa al massimo il 30% del lotto;
+# il resto resta leggibile come cortile, arretramento e spazio per il pad.
+static func compact_footprint(lot: Rect2, id: String) -> Rect2:
+	var proportions := Vector2(0.48, 0.48)
+	match id:
+		"park", "gym", "hq_centro":
+			proportions = Vector2(0.38, 0.44)
+		"station", "stadium", "mall", "factory", "hq_periferia":
+			proportions = Vector2(0.58, 0.50)
+	var size := (lot.size * proportions).min(Vector2(160, 64)).floor()
+	var center := lot.get_center() + Vector2(0, lot.size.y * 0.08)
+	return Rect2((center - size / 2.0).floor(), size)
 
 
 # Direzioni verso la strada che serve il lotto (dove cade il pad): i
@@ -903,6 +1009,8 @@ func _draw_fx_content(c: CanvasItem) -> void:
 	# Hover
 	if not _hover.is_empty():
 		c.draw_rect(_tile_rect(_hover["rect"]), MapData.COL["highlight"], false, 3.0)
+	# Furgone e percorso delle consegne (sempre visibile, anche a zoom città)
+	_draw_delivery(c)
 
 
 # Riflessi dell'acqua v2: tratti chiari che derivano lentamente lungo il
@@ -1014,10 +1122,10 @@ func _draw_district_label(c: CanvasItem, d: Dictionary) -> void:
 	var expired := not locked and bool(loc["concessione"]["scaduta"])
 	if locked:
 		# Overlay scuro + lucchetto
-		c.draw_rect(lot, MapData.COL["locked"])
+		c.draw_rect(compact_footprint(lot, String(d["id"])) if _layout_wv == 2 else lot, MapData.COL["locked"])
 	elif expired:
 		# Concessione scaduta: overlay rosso, distributore sospeso
-		c.draw_rect(lot, Color8(150, 40, 30, 120))
+		c.draw_rect(compact_footprint(lot, String(d["id"])) if _layout_wv == 2 else lot, Color8(150, 40, 30, 120))
 	var label_font := 13
 	if _layout_wv == 2:
 		label_font = clampi(ceili(12.0 / camera.zoom.x), 12, 42)
@@ -1138,7 +1246,7 @@ func _draw_hq_site(c: CanvasItem, site: Dictionary, owned: bool) -> void:
 	var sid := String(site["id"])
 	var accent: Color = HQ_COLS.get(sid, MapData.COL["highlight"])
 	if owned:
-		_draw_hq_building(c, lot, accent)
+		_draw_hq_building(c, lot, sid, accent)
 	else:
 		_draw_hq_available(c, lot, accent)
 	_draw_hq_label(c, lot, sid, accent, owned)
@@ -1166,8 +1274,10 @@ func _draw_hq_available(c: CanvasItem, lot: Rect2, accent: Color) -> void:
 
 # Capannone posseduto: ombra 4px, corpo grigio con nervature verticali ogni
 # 12px e porta garage 24×4 sul lato rivolto alla strada di servizio.
-func _draw_hq_building(c: CanvasItem, lot: Rect2, accent: Color) -> void:
-	var body := lot.grow(-12.0)
+func _draw_hq_building(c: CanvasItem, lot: Rect2, id: String, accent: Color) -> void:
+	c.draw_rect(lot.grow(-2.0), Color8(47, 53, 56))
+	c.draw_rect(lot.grow(-2.0), accent.darkened(0.65), false, 1.0)
+	var body := compact_footprint(lot, id)
 	c.draw_rect(Rect2(body.position + Vector2(4, 4), body.size), Color(0.05, 0.08, 0.12, 0.22))
 	c.draw_rect(body, Color8(96, 100, 110))
 	c.draw_rect(body, Color8(70, 74, 84), false, 1.0)
@@ -1243,11 +1353,83 @@ func _draw_dashed_border(c: CanvasItem, r: Rect2, col: Color, dash_px: float, ga
 		y += dash_px + gap_px
 
 
-# Furgone 8-bit dentro un cartello 24×24 (punto = centro del cartello): corpo
-# bianco 12×8, cabina colorata, finestrino blu, ruote scure.
-func _draw_van(c: CanvasItem, p: Vector2, accent: Color) -> void:
-	c.draw_rect(Rect2(p + Vector2(-8.0, -4.0), Vector2(12.0, 8.0)), Color8(240, 240, 235))
-	c.draw_rect(Rect2(p + Vector2(4.0, -3.0), Vector2(4.0, 7.0)), accent)
-	c.draw_rect(Rect2(p + Vector2(4.0, -2.0), Vector2(3.0, 3.0)), Color8(120, 170, 220))
-	c.draw_rect(Rect2(p + Vector2(-6.0, 4.0), Vector2(3.0, 2.0)), Color8(40, 42, 48))
-	c.draw_rect(Rect2(p + Vector2(3.0, 4.0), Vector2(3.0, 2.0)), Color8(40, 42, 48))
+# Furgone 8-bit (punto = centro): corpo bianco 12×8, cabina colorata,
+# finestrino blu, ruote scure. `scale` ingrandisce il veicolo a zoom basso
+# senza alterare i cartelli 24×24 dei lotti sede (che usano il default 1.0).
+func _draw_van(c: CanvasItem, p: Vector2, accent: Color, scale: float = 1.0) -> void:
+	var s := maxf(scale, 0.1)
+	c.draw_rect(Rect2(p + Vector2(-8.0, -4.0) * s, Vector2(12.0, 8.0) * s), Color8(240, 240, 235))
+	c.draw_rect(Rect2(p + Vector2(4.0, -3.0) * s, Vector2(4.0, 7.0) * s), accent)
+	c.draw_rect(Rect2(p + Vector2(4.0, -2.0) * s, Vector2(3.0, 3.0) * s), Color8(120, 170, 220))
+	c.draw_rect(Rect2(p + Vector2(-6.0, 4.0) * s, Vector2(3.0, 2.0) * s), Color8(40, 42, 48))
+	c.draw_rect(Rect2(p + Vector2(3.0, 4.0) * s, Vector2(3.0, 2.0) * s), Color8(40, 42, 48))
+
+
+# --- Furgone delle consegne: disegno nel layer fx ----------------------------
+# Percorso tratteggiato giallo (tratto già fatto più tenue, resto luminoso con
+# contorno scuro) + furgone interpolato lungo la polilinea. Nessuna guard di
+# zoom: il percorso resta leggibile anche nella vista città.
+
+func _draw_delivery(c: CanvasItem) -> void:
+	if _delivery_points.size() < 2 or _delivery_total_len <= 0.0:
+		return
+	var done := _delivery_progress * _delivery_total_len
+	var zoom := maxf(camera.zoom.x, 0.1) if camera != null else 1.0
+	var dash := 8.0
+	var gap := 6.0
+	var width := clampf(2.4 / zoom, 2.0, 3.2)
+	var passed := Color(MapData.COL["highlight"].r, MapData.COL["highlight"].g,
+			MapData.COL["highlight"].b, 0.32)
+	# Tratto già percorso: giallo tenue.
+	_draw_dashed_polyline(c, 0.0, done, passed, dash, gap, width)
+	# Tratto restante: ombra scura + giallo vivo, ben distinguibile sull'asfalto.
+	if done < _delivery_total_len:
+		_draw_dashed_polyline(c, done, _delivery_total_len, Color(0.05, 0.08, 0.12, 0.45),
+				dash, gap, width + 2.0)
+		_draw_dashed_polyline(c, done, _delivery_total_len, MapData.COL["highlight"],
+				dash, gap, width)
+	# Furgone: leggermente più grande a zoom basso, accento dalla palette HQ.
+	var pos := _delivery_point_at(done)
+	var vs := clampf(1.0 / zoom, 1.0, 1.6)
+	var accent := _delivery_accent()
+	c.draw_rect(Rect2(pos + Vector2(2.0, 3.0) * vs, Vector2(16.0, 8.0) * vs),
+			Color(0.05, 0.08, 0.12, 0.55))
+	_draw_van(c, pos, accent, vs)
+
+
+# Accento del furgone: colore del lotto sede posseduto (palette HQ), con
+# fallback sull'oro del lotto centrale, coerente con la tratteggiatura gialla.
+func _delivery_accent() -> Color:
+	var sid := ""
+	if game != null and game.get("hq_site_id") != null:
+		sid = String(game.get("hq_site_id"))
+	return HQ_COLS.get(sid, HQ_COLS["hq_centro"])
+
+
+# Tratteggio 8-bit lungo la polilinea, limitato alle distanze cumulative
+# [from_dist, to_dist] (px). I dash sono ancorati all'inizio del percorso e
+# vengono tagliati agli angoli: il tratto segue sempre le strade reali.
+func _draw_dashed_polyline(c: CanvasItem, from_dist: float, to_dist: float,
+		col: Color, dash_px: float, gap_px: float, thick: float) -> void:
+	if to_dist <= from_dist or _delivery_points.size() < 2:
+		return
+	var period := dash_px + gap_px
+	var seg_start_dist := 0.0
+	for i in range(_delivery_points.size() - 1):
+		var seg_end_dist: float = _delivery_lengths[i + 1]
+		var span := seg_end_dist - seg_start_dist
+		if span > 0.0 and seg_end_dist >= from_dist and seg_start_dist <= to_dist:
+			var a: Vector2 = _delivery_points[i]
+			var b: Vector2 = _delivery_points[i + 1]
+			var lo := maxf(from_dist, seg_start_dist)
+			var hi := minf(to_dist, seg_end_dist)
+			var d := floorf(lo / period) * period
+			while d < hi:
+				var ds := maxf(d, lo)
+				var de := minf(d + dash_px, hi)
+				if de > ds:
+					var t0 := (ds - seg_start_dist) / span
+					var t1 := (de - seg_start_dist) / span
+					c.draw_line(a.lerp(b, t0), a.lerp(b, t1), col, thick, true)
+				d += period
+		seg_start_dist = seg_end_dist

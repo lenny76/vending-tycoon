@@ -52,6 +52,8 @@ signal save_failed(error: Error)
 const MAX_LOG_LINES := 60
 const CareerRules := preload("res://src/core/CareerRules.gd")
 const CityRhythm := preload("res://src/core/CityRhythm.gd")
+const DeliveryTrial := preload("res://src/core/DeliveryTrial.gd")
+const RoutePlanner := preload("res://src/core/RoutePlanner.gd")
 # Finestra mobile di location_finances: ultimi N giorni, giorno corrente incluso.
 const FINANCE_WINDOW_DAYS := 7
 const HQ_FINANCE_ID := "@sede"
@@ -620,6 +622,33 @@ func hq_cost_7d() -> float:
 	return float(location_finances(HQ_FINANCE_ID)["maintenance"])
 
 
+# Costo del carburante dei giri automatici negli ultimi 7 giorni (voce
+# "scorte" del conto sede: non è mantenimento, ma è costo operativo).
+func hq_delivery_cost_7d() -> float:
+	return float(location_finances(HQ_FINANCE_ID)["stock_cost"])
+
+
+# Config del giro automatico del giorno, pronto per DeliveryTrial.new().
+# Ritorna {"error": ...} se non c'è una sede o nessun distributore servibile.
+func delivery_config(options: Dictionary = {}) -> Dictionary:
+	if hq_site_id.is_empty() or world_version != GameData.CURRENT_WORLD:
+		return {"error": "Nessuna sede acquistata nella città espansa."}
+	var opts := options.duplicate()
+	if not opts.has("load"):
+		opts["load"] = RoutePlanner.vehicle_capacity(hq_site_id)
+	return RoutePlanner.build_config(MapData.layout_for_seed(seed, world_version), self, opts)
+
+
+# Esegue il giro di consegne senza toccare la carriera (previsione/UI/test).
+func simulate_delivery(options: Dictionary = {}) -> Dictionary:
+	var config := delivery_config(options)
+	if config.has("error"):
+		return config
+	var trial := DeliveryTrial.new(config)
+	trial.advance_to(trial.limit)
+	return trial.report()
+
+
 func buy_machine(location_id: String) -> void:
 	var loc := _location(location_id)
 	if loc.is_empty() or not loc["unlocked"] or loc["machine"] != null:
@@ -716,10 +745,66 @@ func repair(location_id: String) -> void:
 
 # --- Simulazione del giorno ------------------------------------------------
 
+# Costo totale delle consegne automatiche del giorno corrente (scorte +
+# carburante), usato solo nel riepilogo del giorno.
+var _day_delivery_cost := 0.0
+
+
+# Giro automatico del mattino: il furgone parte dalla sede acquistata,
+# percorre le strade della mappa e rifornisce i distributori attivi.
+# Applica solo scorte e costi; le vendite restano quelle di _simulate_machine.
+func _auto_deliver() -> void:
+	_day_delivery_cost = 0.0
+	if hq_site_id.is_empty() or world_version != GameData.CURRENT_WORLD:
+		return
+	var report := simulate_delivery()
+	if report.has("error"):
+		return
+	var deliveries: Array[Dictionary] = []
+	var travel := float(report["travel_cost"])
+	var total_cost := travel
+	for stop in report["stops"]:
+		var loc := _location(String(stop["id"]))
+		if loc.is_empty() or loc["machine"] == null:
+			continue
+		if day > int(loc["concessione"]["scade_al"]):
+			continue
+		var m: Dictionary = loc["machine"]
+		var units := mini(int(stop["units"]), GameData.MACHINE_CAPACITY - int(m["stock"]))
+		if units <= 0:
+			continue
+		var prod := GameData.product_by_id(String(m["product_id"]))
+		var cost := float(units) * float(prod["cost"])
+		deliveries.append({"loc": loc, "units": units, "cost": cost})
+		total_cost += cost
+	if deliveries.is_empty():
+		return
+	total_cost = _round2(total_cost)
+	if _round2(cash) < total_cost:
+		_log("⚠ Consegne sospese: servono €%.2f per scorte e carburante." % total_cost)
+		return
+	for delivery in deliveries:
+		var loc: Dictionary = delivery["loc"]
+		var units: int = delivery["units"]
+		var cost: float = delivery["cost"]
+		loc["machine"]["stock"] = int(loc["machine"]["stock"]) + units
+		var rec := _finance_record(String(loc["id"]))
+		rec["stock_cost"] = float(rec["stock_cost"]) + cost
+		_log("🚚 Consegna automatica a %s: +%d unità (-€%.2f)." % [loc["name"], units, cost])
+	if travel > 0.0:
+		var hq_rec := _finance_record(HQ_FINANCE_ID)
+		hq_rec["stock_cost"] = float(hq_rec["stock_cost"]) + travel
+	cash -= total_cost
+	_day_delivery_cost = total_cost
+
+
 func advance_day() -> void:
 	if career_result == "won" or career_result == "lost":
 		return
 	day += 1
+	# Il giro automatico parte dalla sede al mattino, prima delle vendite:
+	# le scorte consegnate oggi sono disponibili per la giornata.
+	_auto_deliver()
 	var revenue := 0.0
 	var canone_total := 0.0
 	for loc in locations:
@@ -778,8 +863,10 @@ func advance_day() -> void:
 		hq_record["maintenance"] = hq_cost
 	_prune_finanze()
 	var hq_line := " · sede €%.2f" % hq_cost if hq_cost > 0.0 else ""
+	if _day_delivery_cost > 0.0:
+		hq_line += " · consegne €%.2f" % _day_delivery_cost
 	_log("— Giorno %d: incassi €%.2f · canoni €%.2f%s · variazione %+.2f € · saldo €%.2f —" \
-			% [day, revenue, canone_total, hq_line, revenue - canone_total - hq_cost, cash])
+			% [day, revenue, canone_total, hq_line, revenue - canone_total - hq_cost - _day_delivery_cost, cash])
 	if _session_active and career_result == "active":
 		_update_career()
 	changed.emit()

@@ -8,7 +8,7 @@ const REQUIRED_DAYS := 3
 
 static func objectives(game: Node) -> Dictionary:
 	var machines := 0
-	var margin := -float(game.hq_cost_7d())
+	var margin := -float(game.hq_cost_7d()) - float(game.hq_delivery_cost_7d())
 	for loc in game.locations:
 		var finances: Dictionary = game.location_finances(loc["id"])
 		margin += float(finances["net"])

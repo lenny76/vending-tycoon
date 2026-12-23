@@ -2,10 +2,16 @@
 
 Le novità e le correzioni rilevanti per chi gioca vengono raccolte sotto **In sviluppo** fino al prossimo rilascio. Al rilascio, le voci passano in una sezione con numero di versione e data.
 
+## 0.8.2 - 2026-12-23
+
+- **Edifici più piccoli sulla mappa:** i tetti occupano meno di un terzo del terreno; sedi e strutture lasciano visibile il cortile, senza ridurre l'area cliccabile.
+
+- **Consegne automatiche collegate alla mappa:** con una sede acquistata, ogni mattina un giro parte dal tuo deposito, percorre le strade reali della città e rifornisce i distributori attivi nei limiti della capienza dei veicoli. Scorte e carburante entrano nel bilancio della giornata.
+
 ## 0.8.1 - 2026-12-23
 
 - **Isolati e lotti più piccoli:** le strutture occupano lotti compatti, separati da edifici decorativi e aree non edificate.
-- **Prima sede acquistabile:** tre lotti con prezzi, mantenimento e spazi diversi. La sede è facoltativa e non abilita ancora i rifornimenti automatici; il costo fisso è visibile nella vista Rete.
+- **Prima sede acquistabile:** tre lotti con prezzi, mantenimento e spazi diversi. In questa versione i rifornimenti erano ancora manuali.
 
 ## 0.8.0 - 2026-12-23
 

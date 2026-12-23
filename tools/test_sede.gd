@@ -2,6 +2,7 @@ extends SceneTree
 
 const MAIN := preload("res://src/Main.tscn")
 const Rules := preload("res://src/core/CareerRules.gd")
+const MapView := preload("res://src/map/CityMap.gd")
 var _failures := 0
 
 
@@ -23,11 +24,18 @@ func _run() -> void:
 	var camera = map.camera
 	var sites: Array = map._layout.get("hq_sites", [])
 	_check(sites.size() == GameData.HQ_SITES.size(), "tre lotti sede visibili nella mappa attiva")
+	for candidate in sites + map._layout["districts"]:
+		var tiles: Rect2 = candidate["rect"]
+		var bounds := Rect2(tiles.position * MapData.TILE, tiles.size * MapData.TILE)
+		var roof := MapView.compact_footprint(bounds, String(candidate["id"]))
+		_check(bounds.encloses(roof) and roof.has_area() and roof.get_area() <= bounds.get_area() * 0.30,
+				"edificio compatto nel lotto: " + String(candidate["id"]))
 	for candidate in sites:
 		var id := String(candidate["id"])
 		_check(GameData.HQ_SITES.has(id), "lotto con offerta: " + id)
 		var lot: Rect2 = candidate["rect"]
-		var world := lot.get_center() * float(MapData.TILE)
+		# Anche il terreno libero vicino al bordo apre il lotto.
+		var world := (lot.position + Vector2(1.0, 1.0)) * float(MapData.TILE)
 		camera.position = world
 		map._clamp_camera()
 		map._handle_click(root.get_visible_rect().size / 2.0 + (world - camera.position) * camera.zoom.x)
