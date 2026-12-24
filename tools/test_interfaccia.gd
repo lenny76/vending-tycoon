@@ -385,8 +385,8 @@ func _run() -> void:
 	if machine.is_empty():
 		_finish("I clic sulla mappa non hanno piazzato il distributore alla Stazione.")
 		return
-	# Issue #12: il pannello può contenere più OptionButton (selettore slot);
-	# il catalogo prodotti si riconosce dal numero di voci.
+	# Issue #12: il pannello può contenere più OptionButton (catalogo prodotti
+	# e priorità consegne); il catalogo si riconosce dal numero di voci.
 	var prod_opt := _product_option_of(app)
 	if prod_opt == null:
 		_finish("Il distributore non mostra il catalogo dei prodotti.")
@@ -1163,19 +1163,21 @@ func _run() -> void:
 		_finish("A k=max la CTA di installazione deve sparire (issue #12).")
 		return
 
-	# Selettore slot: una voce per macchina installata, con prodotto/scorte/stato.
-	var slot_opt: OptionButton = null
-	for node in app.panel.find_children("*", "OptionButton", true, false):
-		var opt_node := node as OptionButton
-		if opt_node.item_count == 2 and opt_node.get_item_text(0).begins_with("Slot 1"):
-			slot_opt = opt_node
-			break
-	if slot_opt == null or not slot_opt.get_item_text(1).begins_with("Slot 2"):
-		_finish("Con 2 distributori il pannello deve mostrare il selettore degli slot (issue #12).")
+	# Selettore slot a pulsanti (issue #12, UX): un pulsante per macchina
+	# installata (meta «slot_tab», testo con prodotto e scorte), niente
+	# dropdown OptionButton: un clic seleziona lo slot e ricostruisce.
+	var slot_tabs: Array[Button] = []
+	for node in app.panel.find_children("*", "Button", true, false):
+		var btn_node := node as Button
+		if btn_node.has_meta("slot_tab"):
+			slot_tabs.append(btn_node)
+	if slot_tabs.size() != 2:
+		_finish("Con 2 distributori il pannello deve mostrare 2 pulsanti slot (issue #12).")
 		return
-	slot_opt.select(1)
-	if app._selected_slot != 1:
-		slot_opt.item_selected.emit(1)
+	if not ("pz" in slot_tabs[0].text) or not ("pz" in slot_tabs[1].text):
+		_finish("I pulsanti slot devono riassumere prodotto e scorte (issue #12).")
+		return
+	slot_tabs[1].pressed.emit()
 	if app._selected_slot != 1:
 		_finish("Selezionare lo slot 2 deve portare il pannello su quello slot (issue #12).")
 		return
@@ -1379,8 +1381,8 @@ func _modal_fit_error(app) -> String:
 
 
 # Selettore del catalogo prodotti (issue #12): l'OptionButton con una voce
-# per prodotto di GameData. Il selettore slot ne ha meno (una per macchina)
-# e la priorità consegne una fissa: il catalogo si riconosce dal conteggio.
+# per prodotto di GameData. La priorità consegne ne ha meno (tre voci): il
+# catalogo si riconosce dal conteggio.
 func _product_option_of(app) -> OptionButton:
 	for node in app.panel.find_children("*", "OptionButton", true, false):
 		var opt := node as OptionButton

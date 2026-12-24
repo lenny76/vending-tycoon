@@ -23,6 +23,7 @@ Le novità e le correzioni rilevanti per chi gioca vengono raccolte sotto **In s
 - **Grafica flat moderno (in arrivo):** guida palette, tiles e resto dell'integrazione della mappa; la città diventa "flat con profondità" (ombrature morbide, palette moderna armonizzata).
 - **Città viva (in arrivo):** LED di stato sui distributori, pop-up vendite, acqua animata, ciclo giorno/notte, folla che segue il ritmo città, nuvole/pioggia.
 - **Bancarotta (issue #20):** la cassa non può andare in negativo. Tutte le operazioni che riducono la cassa (acquisto distribore, rifornimento scorte, riparazione, canone di bando/accordo/rinnovo, sede, magazzino, furgoni/operatori) sono bloccate quando i fondi sono insufficienti; il giorno non applica i debiti (canoni/sede) se la cassa non bastano; se la cassa resta a zero la partita viene dichiarata bancarotta (is_bankrupt()).
+- **Selettore distributore a pulsanti (issue #12, UX):** nel pannello del lotto, con più distributori installati, una fila di pulsanti (uno per macchina: prodotto e scorte, «GUASTO» in rosso se rotta, bordo d'accento su quello selezionato) sostituisce il dropdown: un clic seleziona lo slot, senza popup largo che usciva dal pannello a destra. Con più di 2 macchine i pulsanti si spezzano in file da 2; i testi di preferiti e scorte vanno a capo da soli, niente più sbordamenti laterali.
 
 ## 0.9 - 2026-12-24
 

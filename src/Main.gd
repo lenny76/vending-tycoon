@@ -1309,28 +1309,11 @@ func _rebuild_panel() -> void:
 	head_stats.modulate = MapData.COL["highlight"]
 	vbox.add_child(head_stats)
 
-	# Selettore slot (issue #12): compare solo con più distributori installati;
-	# ogni voce riassume prodotto, scorte e stato della macchina.
+	# Selettore slot (issue #12, UX): una fila di pulsanti — uno per macchina —
+	# al posto del dropdown OptionButton (un clic seleziona, nessun popup largo
+	# che può uscire dal pannello a destra). Compare solo con più distributori.
 	if k > 1:
-		var slot_row := HBoxContainer.new()
-		slot_row.add_theme_constant_override("separation", 8)
-		slot_row.add_child(_label("Slot:", 14))
-		var slot_opt := OptionButton.new()
-		slot_opt.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-		for i in range(k):
-			var sm: Dictionary = game.machine_at(lid, i)
-			var sprod := GameData.product_by_id(String(sm["product_id"]))
-			slot_opt.add_item("Slot %d · %s · %d pezzi · %s" % [
-				i + 1, String(sprod.get("name", "?")), int(sm["stock"]),
-				"Guasto" if bool(sm["broken"]) else "Funzionante"], i)
-		slot_opt.select(_selected_slot)
-		slot_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		slot_opt.item_selected.connect(func(idx: int) -> void:
-			_selected_slot = idx
-			_rebuild_panel()
-		)
-		slot_row.add_child(slot_opt)
-		vbox.add_child(slot_row)
+		_build_slot_tabs(vbox, lid, k)
 
 	# Info locazione + concessione
 	var c: Dictionary = loc["concessione"]
@@ -1361,6 +1344,7 @@ func _rebuild_panel() -> void:
 
 	var pref := _label("Preferiti del luogo: %s (+%d%% domanda)" \
 			% [_preferred_names(loc), int((GameData.PREFERRED_BONUS - 1.0) * 100.0)], 12)
+	pref.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	pref.modulate = COL_DIM
 	vbox.add_child(pref)
 
@@ -1377,6 +1361,56 @@ func _rebuild_panel() -> void:
 		_build_slot_actions_ui(vbox, loc, k, max_k)
 	# I controlli appena ricostruiti seguono la misura touch corrente (P1-5).
 	_refresh_touch_heights()
+
+
+# Selettore distributore a pulsanti (issue #12, UX): un pulsante per macchina
+# installata, invece del dropdown OptionButton — un clic seleziona lo slot e
+# ricostruisce il pannello, senza popup largo che può uscire dal pannello a
+# destra. Ogni pulsante riassume prodotto e scorte (e «GUASTO» se la macchina
+# è rotta); lo slot selezionato ha il bordo d'accento. Con più di 2 macchine i
+# pulsanti si spezzano in file da 2 per restare entro la larghezza del
+# pannello (420 px di base). I pulsanti hanno la meta «slot_tab» per i test.
+func _build_slot_tabs(vbox: VBoxContainer, lid: String, k: int) -> void:
+	var per_row := 2 if k > 2 else k
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 6)
+	for i in range(k):
+		var sm: Dictionary = game.machine_at(lid, i)
+		var sprod := GameData.product_by_id(String(sm["product_id"]))
+		var btn := Button.new()
+		btn.text = "%s · %d pz" % [String(sprod.get("name", "?")), int(sm["stock"])]
+		if bool(sm["broken"]):
+			btn.text += " · GUASTO"
+			btn.add_theme_color_override("font_color", COL_WARN)
+		btn.add_theme_font_size_override("font_size", 13)
+		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		btn.tooltip_text = "Distributore %d di %d — clicca per selezionarlo" % [i + 1, k]
+		btn.set_meta("slot_tab", true)
+		if i == _selected_slot:
+			var sb := StyleBoxFlat.new()
+			sb.bg_color = Color(1, 1, 1, 0.08)
+			sb.set_border_width_all(2)
+			sb.border_color = MapData.COL["highlight"]
+			sb.set_corner_radius_all(3)
+			sb.content_margin_left = 14.0
+			sb.content_margin_right = 14.0
+			sb.content_margin_top = 6.0
+			sb.content_margin_bottom = 6.0
+			btn.add_theme_stylebox_override("normal", sb)
+		else:
+			_style_secondary(btn)
+		btn.pressed.connect(_on_slot_tab_pressed.bind(i))
+		row.add_child(btn)
+		if i < k - 1 and (i + 1) % per_row == 0:
+			vbox.add_child(row)
+			row = HBoxContainer.new()
+			row.add_theme_constant_override("separation", 6)
+	vbox.add_child(row)
+
+
+func _on_slot_tab_pressed(slot: int) -> void:
+	_selected_slot = slot
+	_rebuild_panel()
 
 
 # Domanda stimata della locazione (issue #12): una riga per prodotto con
@@ -1537,14 +1571,18 @@ func _build_machine_ui(vbox: VBoxContainer, loc: Dictionary, m: Dictionary, slot
 		units_txt += " · da comprare: %d" % missing
 	else:
 		units_txt += " · pieno, niente da comprare"
-	vbox.add_child(_label(units_txt, 13))
+	var units_label := _label(units_txt, 13)
+	units_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	vbox.add_child(units_label)
 
 	var cost_txt := "Costo unitario €%.2f" % unit_cost
 	if missing > 0:
 		cost_txt += " · totale €%.2f" % total
 	else:
 		cost_txt += " · nessuna unità da comprare"
-	vbox.add_child(_label(cost_txt, 13))
+	var cost_label := _label(cost_txt, 13)
+	cost_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	vbox.add_child(cost_label)
 
 	# CTA prominente: acquisto a riempimento completo.
 	var restock_btn := Button.new()
