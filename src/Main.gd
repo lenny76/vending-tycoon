@@ -2034,7 +2034,9 @@ func _show_hq_site(site_id: String, confirm_sale := false) -> void:
 	var contents := _new_modal_contents()
 	contents.add_child(_label(String(offer["name"]), 20))
 	var status := "La tua sede" if bool(offer["owned"]) else "Lotto edificabile · acquisto e costruzione"
-	contents.add_child(_label(status, 15))
+	var status_label := _label(status, 15)
+	status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	contents.add_child(status_label)
 	# Dati in una sola riga compatta (issue #7).
 	var details := _label("Acquisto €%.2f · Sede €%.2f/g · Posti: %d furgoni, %d operatori, %d distributori" \
 			% [offer["price"], offer["upkeep"], offer["vehicles"], offer["staff"], offer["storage"]], 14)
@@ -2454,7 +2456,9 @@ func _build_bando_ui(vbox: VBoxContainer, loc: Dictionary) -> void:
 	var range_min := snappedf(canone_base * GameData.RIVAL_MIN, 0.5)
 	var range_max := snappedf(canone_base * GameData.RIVAL_MAX, 0.5)
 
-	vbox.add_child(_label("Bando pubblico — %s" % loc["name"], 20))
+	var bando_title := _label("Bando pubblico — %s" % loc["name"], 20)
+	bando_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	vbox.add_child(bando_title)
 	_add_contract_capacity(vbox, lid)
 
 	# Dati del bando uniti in una sola riga compatta (issue #7), con i posti
@@ -2469,10 +2473,12 @@ func _build_bando_ui(vbox: VBoxContainer, loc: Dictionary) -> void:
 	# Avviso di requisito solo quando non è soddisfatto (issue #7).
 	if rep_now < rep_min:
 		var rep_line := _label("Reputazione insufficiente: serve ≥ %d (attuale %d)" % [rep_min, rep_now], 13)
+		rep_line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		rep_line.modulate = Color(1, 0.5, 0.5)
 		vbox.add_child(rep_line)
 
 	var rival_line := _label("Offerta del concorrente: tra €%.2f e €%.2f/giorno" % [range_min, range_max], 15)
+	rival_line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	rival_line.modulate = MapData.COL["highlight"]
 	vbox.add_child(rival_line)
 
@@ -2540,7 +2546,9 @@ func _build_accordo_ui(vbox: VBoxContainer, loc: Dictionary) -> void:
 	var patto := float(loc["patto"])
 	var durata := int(loc["durata"])
 
-	vbox.add_child(_label("Accordo diretto — %s" % loc["name"], 20))
+	var accordo_title := _label("Accordo diretto — %s" % loc["name"], 20)
+	accordo_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	vbox.add_child(accordo_title)
 	_add_contract_capacity(vbox, lid)
 
 	# Dati dell'accordo uniti in una sola riga compatta (issue #7), con i posti
@@ -2585,7 +2593,9 @@ func _build_rinnovo_ui(vbox: VBoxContainer, loc: Dictionary) -> void:
 	var deadline: int = int(c["scade_al"]) + GameData.GRACE_DAYS
 	var left: int = deadline - game.day
 
-	vbox.add_child(_label("Concessione scaduta — %s" % loc["name"], 20))
+	var rinnovo_title := _label("Concessione scaduta — %s" % loc["name"], 20)
+	rinnovo_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	vbox.add_child(rinnovo_title)
 
 	var info1 := _label("Incassi e canoni sospesi fino al rinnovo.", 14)
 	info1.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART

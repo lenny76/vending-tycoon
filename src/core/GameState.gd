@@ -93,6 +93,9 @@ const MISS_REASON_CASH := "cassa insufficiente per acquistare le scorte"
 # partenza di una nuova partita).
 var cash := GameData.STARTING_CASH
 var day := 1
+# Bancarotta (issue #20): il saldo non può andare in negativo;
+# se la cassa resta a 0 (o inferiore) la partita è dichiarata bancarotta.
+var bankrupt := false
 var reputation := 50.0
 
 # Seme di partita (v0.5.0): genera layout di mappa alternativi in modo
@@ -171,6 +174,10 @@ func has_saved_game() -> bool:
 # genera uno casuale in [1, 2000000000]; se fornito viene usato con clamp
 # difensivo in [0, 2147483647]. In caso di scrittura fallita anche il seme
 # viene ripristinato al valore precedente, come le altre variabili.
+func is_bankrupt() -> bool:
+	return bankrupt or cash <= 0.0
+
+
 func start_new_game(seed: int = 0) -> Error:
 	var previous_cash := cash
 	var previous_day := day
@@ -328,6 +335,7 @@ func _apply_loaded_snapshot(snapshot: Dictionary) -> void:
 
 
 func _reset_state() -> void:
+	bankrupt = false
 	cash = GameData.STARTING_CASH
 	day = 1
 	reputation = 50.0
@@ -1306,12 +1314,16 @@ func _auto_deliver() -> void:
 
 
 func advance_day() -> void:
+	if bankrupt:
+		_log("Bancarotta: la partita è terminata.")
+		return
 	day += 1
 	# Il giro automatico parte dalla sede al mattino, prima delle vendite:
 	# le scorte consegnate oggi sono disponibili per la giornata.
 	_auto_deliver()
 	var revenue := 0.0
 	var canone_total := 0.0
+	var rent_locs: Array = []
 	for loc in locations:
 		if not loc["unlocked"]:
 			continue
@@ -1345,8 +1357,8 @@ func advance_day() -> void:
 		if String(loc["tipo"]) == "pubblico":
 			canone_total += float(c["canone"])
 			# Canone giornaliero: assegnato al giorno (costo ricorrente).
-			var rent_rec := _finance_record(String(loc["id"]))
-			rent_rec["rent"] = float(rent_rec["rent"]) + float(c["canone"])
+			# Registrato solo se il canone viene pagato (vedi dopo la validazione).
+			rent_locs.append(loc)
 		if machine_count(String(loc["id"])) > 0:
 			var day_revenue := _simulate_location(loc)
 			revenue += day_revenue
@@ -1359,18 +1371,32 @@ func advance_day() -> void:
 			_log("Concessione scaduta: %s. Rinnova entro il giorno %d." \
 					% [loc["name"], scade_al + GameData.GRACE_DAYS])
 	cash += revenue
-	cash -= canone_total
+	# Debiti del giorno (canoni + manutenzione sede): se i fondi non bastano,
+	# non si applicano (la cassa non può andare in negativo - bancarotta).
+	var out_total := canone_total
 	var hq_cost := hq_daily_cost()
 	if hq_cost > 0.0:
-		cash -= hq_cost
-		var hq_record := _finance_record(HQ_FINANCE_ID)
-		hq_record["maintenance"] = hq_cost
+		out_total += hq_cost
+	if out_total > 0.0 and cash < out_total:
+		_log("Bancarotta: fondi insufficienti per canoni e sede (cassa %s, servono %s)." % [cash, out_total])
+	else:
+		cash -= out_total
+		for rent_loc in rent_locs:
+			var rent_rec := _finance_record(String(rent_loc["id"]))
+			rent_rec["rent"] = float(rent_rec["rent"]) + float(rent_loc["concessione"]["canone"])
+		if hq_cost > 0.0:
+			var hq_record := _finance_record(HQ_FINANCE_ID)
+			hq_record["maintenance"] = hq_cost
 	_prune_finanze()
 	var hq_line := " · sede €%.2f" % hq_cost if hq_cost > 0.0 else ""
 	if _day_delivery_cost > 0.0:
 		hq_line += " · consegne €%.2f" % _day_delivery_cost
 	_log("— Giorno %d: incassi €%.2f · canoni €%.2f%s · variazione %+.2f € · saldo €%.2f —" \
 			% [day, revenue, canone_total, hq_line, revenue - canone_total - hq_cost - _day_delivery_cost, cash])
+	# Bancarotta: se la cassa resta a zero, la partita è dichiarata bancarotta.
+	if cash <= 0.0:
+		bankrupt = true
+		_log("Bancarotta: la cassa è a zero — la partita è terminata.")
 	changed.emit()
 
 

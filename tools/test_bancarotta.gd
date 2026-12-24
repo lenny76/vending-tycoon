@@ -1,0 +1,142 @@
+extends SceneTree
+
+# ---------------------------------------------------------------------------
+# Test headless della bancarotta (issue #20): la cassa non può andare in
+# negativo e le azioni con fondi insufficienti vengono bloccate.
+# Eseguire con:
+#   godot --headless --path . -s tools/test_bancarotta.gd
+# ---------------------------------------------------------------------------
+
+var _failures := 0
+var _instances: Array = []
+var _save_path := ""
+
+
+func _init() -> void:
+	_save_path = "user://test_bancarotta_%d.json" % OS.get_process_id()
+	SaveSystem.save_path = _save_path
+	_cleanup_files()
+	_test_fondi_insufficienti()
+	_test_giorno_con_debiti_soppressi()
+	_test_cassa_never_negative()
+	_test_bancarotta_a_zero()
+	_cleanup_files()
+	print("=== Fine test: %d fallimenti ===" % _failures)
+	quit(1 if _failures > 0 else 0)
+
+
+# --- Helpers ----------------------------------------------------------------
+
+func _check(cond: bool, msg: String) -> void:
+	if cond:
+		print("OK: " + msg)
+	else:
+		_failures += 1
+		push_error(msg)
+
+
+func _new_game():
+	var g = load("res://src/core/GameState.gd").new()
+	g.world_version = GameData.CURRENT_WORLD
+	g.call("_ready")
+	_instances.append(g)
+	return g
+
+
+func _unlock(g, id: String) -> void:
+	g.reputation = 100.0
+	var def: Dictionary = GameData.location_def(id)
+	if String(def["tipo"]) == "pubblico":
+		g.submit_bid(id, g.rival_bid(id))
+	else:
+		g.sign_agreement(id)
+
+
+func _cleanup_files() -> void:
+	for suffix in ["", ".bak", ".tmp"]:
+		var path: String = _save_path + String(suffix)
+		if FileAccess.file_exists(path):
+			DirAccess.remove_absolute(path)
+
+
+# --- 1. Azioni con fondi insufficienti ---------------------------------------
+
+func _test_fondi_insufficienti() -> void:
+	print("-- Fondi insufficienti: azioni bloccate, cassa invariata --")
+	var g = _new_game()
+	_unlock(g, "park")
+	g.cash = 10.0
+	_check(g.buy_machine("park") == false, "buy_machine rifiutato con cassa 10")
+	_check(g.cash == 10.0, "cassa invariata (10)")
+
+	g.cash = GameData.STARTING_CASH
+	_check(g.buy_machine("park") == true, "buy_machine ok (cassa 1200)")
+	var loc: Dictionary = g._location("park")
+	var slot: int = 0
+	# Rifornimento: costo = (capacita - scorte) * 0.25 = 40 * 0.25 = 10
+	g.cash = 5.0
+	g.restock("park", slot)
+	_check(g.cash == 5.0, "restock rifiutato, cassa invariata (5)")
+	_check(int(loc["machines"][slot]["stock"]) == 0, "stock invariato")
+
+	# Riparazione: REPAIR_COST = 40 > 5
+	loc["machines"][slot]["broken"] = true
+	g.cash = 5.0
+	g.repair("park", slot)
+	_check(g.cash == 5.0, "repair rifiutato, cassa invariata (5)")
+	_check(bool(loc["machines"][slot]["broken"]), "macchina ancora rotta")
+
+	# Accordo privato con patto > cassa (office patto = 450)
+	_unlock(g, "office")
+	var loc_office: Dictionary = g._location("office")
+	var patto: float = float(loc_office["patto"])
+	g.cash = patto - 1.0
+	g.sign_agreement("office")
+	_check(g.cash == patto - 1.0, "sign_agreement rifiutato, cassa invariata")
+
+
+# --- 2. Giorno con debiti (canoni/sede) sospesi ------------------------------
+
+func _test_giorno_con_debiti_soppressi() -> void:
+	print("-- Giorno con debiti sospesi: nessun addebito che azzera la cassa --")
+	var g = _new_game()
+	_unlock(g, "park")
+	# La concessione attiva di park ha un canone > 0; con cassa a zero il
+	# giorno non può pagarlo e la cassa resta a zero (mai negativa).
+	g.cash = 0.0
+	g.advance_day()
+	_check(g.cash >= 0.0, "cassa non negativa con debiti sospesi")
+	_check(g.cash == 0.0, "cassa resta a zero (debito non applicato)")
+
+
+# --- 3. La cassa resta non negativa in una sequenza normale ----------------
+
+func _test_cassa_never_negative() -> void:
+	print("-- Sequenza normale: cassa sempre >= 0 --")
+	var g = _new_game()
+	_unlock(g, "park")
+	_check(g.buy_machine("park") == true, "macchina acquistata")
+	g.restock("park", 0)
+	for i in range(5):
+		g.advance_day()
+		if g.cash < 0.0:
+			_check(false, "cassa negativa dopo giorno %d" % (i + 1))
+			return
+	_check(g.cash >= 0.0, "cassa non negativa dopo 5 giorni")
+	_check(not g.is_bankrupt(), "nessuna bancarotta con cassa sufficiente")
+
+
+# --- 4. Cassa a zero: bancarotta dichiarata -------------------------------
+
+func _test_bancarotta_a_zero() -> void:
+	print("-- Cassa a zero: bancarotta --")
+	var g = _new_game()
+	g.cash = 0.0
+	var day_before: int = int(g.day)
+	g.advance_day()
+	_check(int(g.day) == day_before + 1, "giorno avanza anche con cassa a zero")
+	_check(g.cash >= 0.0, "cassa resta a zero (mai negativa)")
+	_check(bool(g.is_bankrupt()), "bancarotta dichiarata con cassa a zero")
+	var day_after: int = int(g.day)
+	g.advance_day()
+	_check(int(g.day) == day_after, "giorno non avanza dopo la bancarotta")

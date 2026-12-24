@@ -22,6 +22,7 @@ Le novità e le correzioni rilevanti per chi gioca vengono raccolte sotto **In s
 - **Nuovi asset città viva (creati):** LED di stato sui distributori (`assets/prototipi/led_stato.png`: attivo/scariche basse/guasto), popup fluttuante «+€» (`assets/ui/popup_plus_euro.png`) e acqua animata con riflessi in movimento (`assets/mappa/acqua_moderno.png`, 4 frame). L'integrazione di questi asset nel rendering è ancora da fare (issue #18).
 - **Grafica flat moderno (in arrivo):** guida palette, tiles e resto dell'integrazione della mappa; la città diventa "flat con profondità" (ombrature morbide, palette moderna armonizzata).
 - **Città viva (in arrivo):** LED di stato sui distributori, pop-up vendite, acqua animata, ciclo giorno/notte, folla che segue il ritmo città, nuvole/pioggia.
+- **Bancarotta (issue #20):** la cassa non può andare in negativo. Tutte le operazioni che riducono la cassa (acquisto distribore, rifornimento scorte, riparazione, canone di bando/accordo/rinnovo, sede, magazzino, furgoni/operatori) sono bloccate quando i fondi sono insufficienti; il giorno non applica i debiti (canoni/sede) se la cassa non bastano; se la cassa resta a zero la partita viene dichiarata bancarotta (is_bankrupt()).
 
 ## 0.9 - 2026-12-24
 
