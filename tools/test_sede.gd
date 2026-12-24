@@ -160,7 +160,8 @@ func _run() -> void:
 					and is_equal_approx(game.cash, full_cash + GameData.MACHINE_WAREHOUSE_RESALE),
 					"la rivendita di una macchina inutilizzata restituisce il valore dichiarato")
 			var cash_before_sale := float(game.cash)
-			var site_resale := 330.0 * GameData.HQ_RESALE_FRACTION + GameData.VEHICLE_RESALE + GameData.MACHINE_WAREHOUSE_RESALE
+			var site_resale := float(GameData.HQ_SITES["hq_centro"]["price"]) * GameData.HQ_RESALE_FRACTION \
+					+ GameData.VEHICLE_RESALE + GameData.MACHINE_WAREHOUSE_RESALE
 			_check(game.sell_hq("hq_centro") and game.hq_machines == 0
 					and is_equal_approx(game.cash, cash_before_sale + site_resale)
 					and game._location("office")["machine"] != null,
@@ -186,11 +187,14 @@ func _check_starter_budget(game: Node) -> void:
 	game.sign_agreement("gym")
 	_check(game.manage_warehouse("buy"), "il budget paga il primo distributore dopo l'accordo")
 	game.buy_machine("gym")
-	_check(game._location("gym")["machine"] != null and is_equal_approx(game.cash, 205.0),
-			"distributore installato e €205 disponibili prima del giro")
+	# 1200 − sede 180 − furgone 180 − operatore 25 − patto Palestra 210 − distributore 250 = 355.
+	_check(game._location("gym")["machine"] != null and is_equal_approx(game.cash, 355.0),
+			"distributore installato e €355 disponibili prima del giro")
 	game.advance_day()
+	# 355 − scorte 10 − (sede 9 + furgone 4 + stipendio 14) = 318, più le
+	# vendite del giorno (€17): la cassa resta sopra il minimo 318.
 	_check(is_equal_approx(float(game.location_finances("gym")["stock_cost"]), 10.0)
-			and is_equal_approx(game.hq_cost_7d(), 29.0) and game.cash >= 166.0,
+			and is_equal_approx(game.hq_cost_7d(), 27.0) and game.cash >= 318.0,
 			"il budget copre rifornimento automatico d'acqua e costi del primo giorno")
 
 

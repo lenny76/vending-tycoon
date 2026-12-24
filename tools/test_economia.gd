@@ -117,13 +117,12 @@ func _test_stazione_sola() -> void:
 			"giorno 1: cassa = 1200 - sede €%.0f - distributore al magazzino €%.0f - canone €%.2f - rifornimento caffè" \
 			% [float(GameData.HQ_SITES["hq_centro"]["price"]), GameData.MACHINE_COST, float(res["canone"])])
 	_check(float(res["min_cash"]) >= 0.0, "cassa mai negativa (min €%.2f)" % float(res["min_cash"]))
-	# Issue #21: l'apertura ora richiede sede (€330) + distributore al
-	# magazzino (€250) più l'upkeep giornaliero della sede: la stazione sola
-	# non ripaga l'intero capitale iniziale in 30 giorni (cassa giorno 30
-	# €1048 < €1200), ma resta in crescita netta dopo i costi di apertura.
-	_check(float(res["cash_day30"]) > float(res["cash_at"][1]), \
-			"giorno 30: cassa €%.2f in crescita rispetto al giorno 1 (€%.2f) dopo sede e magazzino" \
-			% [float(res["cash_day30"]), float(res["cash_at"][1])])
+	# Issue #21: con il ritocco del Garage centrale (€180 e €9/giorno, da
+	# GameData.HQ_SITES) la Stazione sola, pur pagando sede + distributore
+	# al magazzino, ripaga il capitale iniziale entro i 30 giorni del bando.
+	_check(float(res["cash_day30"]) > GameData.STARTING_CASH, \
+			"giorno 30: cassa €%.2f > capitale iniziale €%.0f (dopo sede e magazzino)" \
+			% [float(res["cash_day30"]), GameData.STARTING_CASH])
 	var f: Dictionary = res["finances"]
 	_check(float(f["revenue"]) > 0.0, "finestra 7 gg: incassi €%.2f" % float(f["revenue"]))
 	_check(is_equal_approx(float(f["rent"]), float(res["canone"]) * 7.0), \
@@ -144,8 +143,8 @@ func _test_stazione_sola() -> void:
 func _sim_stazione_sola() -> Dictionary:
 	var g = _new_game()
 	# Issue #21: i distributori si piazzano SOLO dal magazzino della sede.
-	# Flusso reale dell'apertura: acquisto sede hq_centro (€330), acquisto
-	# del distributore al magazzino (€250), installazione gratuita.
+	# Flusso reale dell'apertura: acquisto sede hq_centro (prezzo da GameData),
+	# acquisto del distributore al magazzino (€250), installazione gratuita.
 	g.world_version = GameData.CURRENT_WORLD  # abilita la sede nel mondo corrente
 	g.buy_hq("hq_centro")
 	g.manage_warehouse("buy")
@@ -248,8 +247,9 @@ func _test_stazione_palestra() -> void:
 
 func _sim_stazione_palestra() -> Dictionary:
 	var g = _new_game()
-	# Issue #21: apertura con il flusso reale — sede hq_centro (€330) e
-	# distributore acquistato al magazzino (€250), installazione gratuita.
+	# Issue #21: apertura con il flusso reale — sede hq_centro (prezzo da
+	# GameData) e distributore acquistato al magazzino (€250), installazione
+	# gratuita.
 	g.world_version = GameData.CURRENT_WORLD  # abilita la sede nel mondo corrente
 	g.buy_hq("hq_centro")
 	g.manage_warehouse("buy")

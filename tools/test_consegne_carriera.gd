@@ -34,6 +34,10 @@ extends SceneTree
 # principale/.tmp/.bak (il backup di test non tocca i dati del giocatore).
 
 var _failures := 0
+# Prezzo e mantenimento del Garage centrale: da GameData (ritocco issue #21),
+# non più cablati nei test.
+var hq_price := float(GameData.HQ_SITES["hq_centro"]["price"])
+var hq_upkeep := float(GameData.HQ_SITES["hq_centro"]["upkeep"])
 
 
 func _initialize() -> void:
@@ -69,9 +73,11 @@ func _sede_senza_squadre(game) -> void:
 	_check(not game.manage_hq("hire"), "senza sede non si assumono operatori")
 	_check(is_zero_approx(game.hq_daily_cost()), "senza sede nessun costo giornaliero")
 	_check(game.buy_hq("hq_centro"), "sede acquistata")
-	_check(is_equal_approx(game.cash, GameData.STARTING_CASH - 330.0), "acquisto sede addebitato 330.00")
+	_check(is_equal_approx(game.cash, GameData.STARTING_CASH - hq_price),
+			"acquisto sede addebitato %.2f" % hq_price)
 	_check(game.hq_vehicles == 0 and game.hq_staff == 0, "sede senza furgoni né operatori")
-	_check(is_equal_approx(game.hq_daily_cost(), 11.0), "mantenimento base della sede 11.00/giorno")
+	_check(is_equal_approx(game.hq_daily_cost(), hq_upkeep),
+			"mantenimento base della sede %.2f/giorno" % hq_upkeep)
 	# Distributore attivo ma senza squadre: capacità zero e nessun rifornimento.
 	game.cash = 2000.0
 	game.sign_agreement("gym")
@@ -88,7 +94,8 @@ func _sede_senza_squadre(game) -> void:
 	var deliveries_before := _count_log(game, "Consegna automatica")
 	var stock_cost_before := float(game.location_finances("gym")["stock_cost"])
 	game.advance_day()
-	_check(is_equal_approx(game.hq_cost_7d(), 11.0), "giorno 2: mantenimento sede addebitato 11.00")
+	_check(is_equal_approx(game.hq_cost_7d(), hq_upkeep),
+			"giorno 2: mantenimento sede addebitato %.2f" % hq_upkeep)
 	_check(_count_log(game, "Consegna automatica") == deliveries_before, "senza squadre il giorno non consegna")
 	_check(is_equal_approx(float(game.location_finances("gym")["stock_cost"]), stock_cost_before),
 			"senza squadre nessuna scorta addebitata")
@@ -100,7 +107,7 @@ func _furgone_senza_operatore(game) -> void:
 	game.cash = 2000.0
 	_check(game.manage_hq("buy_van"), "furgone acquistato")
 	_check(game.hq_vehicles == 1 and game.hq_staff == 0, "un furgone, nessun operatore")
-	_check(is_equal_approx(game.hq_daily_cost(), 11.0 + GameData.VEHICLE_UPKEEP),
+	_check(is_equal_approx(game.hq_daily_cost(), hq_upkeep + GameData.VEHICLE_UPKEEP),
 			"costo giornaliero con un furgone: mantenimento + furgone")
 	var cap: Dictionary = game.delivery_capacity(game.day)
 	_check(int(cap["teams"]) == 0, "il furgone senza operatore non forma squadre")
@@ -110,7 +117,7 @@ func _furgone_senza_operatore(game) -> void:
 	game.advance_day()
 	_check(_count_log(game, "Consegna automatica") == deliveries_before,
 			"un furgone senza operatore non consegna")
-	_check(is_equal_approx(game.hq_cost_7d() - hq_cost_before, 11.0 + GameData.VEHICLE_UPKEEP),
+	_check(is_equal_approx(game.hq_cost_7d() - hq_cost_before, hq_upkeep + GameData.VEHICLE_UPKEEP),
 			"giorno 3: addebitato mantenimento + furgone")
 
 
@@ -128,7 +135,7 @@ func _acquisti_e_stipendi(game) -> void:
 	_check(game.hq_staff == 1 and is_equal_approx(game.cash, cash_before - GameData.STAFF_HIRE_COST),
 			"costo di assunzione addebitato 25.00")
 	_check(not game.manage_hq("hire"), "limite del lotto: un solo operatore")
-	_check(is_equal_approx(game.hq_daily_cost(), 11.0 + GameData.VEHICLE_UPKEEP + GameData.STAFF_WAGE),
+	_check(is_equal_approx(game.hq_daily_cost(), hq_upkeep + GameData.VEHICLE_UPKEEP + GameData.STAFF_WAGE),
 			"costo giornaliero: mantenimento + furgone + stipendio")
 	_check(game.manage_hq("sell_van"), "furgone venduto")
 	_check(game.hq_vehicles == 0 and is_equal_approx(game.cash, cash_before - GameData.STAFF_HIRE_COST + GameData.VEHICLE_RESALE),
@@ -273,8 +280,10 @@ func _salvataggio_e_vendita(game) -> void:
 	_check(game.sell_hq("hq_centro"), "sede venduta")
 	_check(game.hq_site_id.is_empty() and game.hq_vehicles == 0 and game.hq_staff == 0,
 			"vendita: sede e contatori azzerati")
-	var expected := snappedf(330.0 * GameData.HQ_RESALE_FRACTION, 0.01) + GameData.VEHICLE_RESALE
-	_check(is_equal_approx(game.cash, cash_before + expected), "rivendita sede: 357.00 (70% + furgone)")
+	var expected := snappedf(float(GameData.HQ_SITES["hq_centro"]["price"]) * GameData.HQ_RESALE_FRACTION, 0.01) \
+			+ GameData.VEHICLE_RESALE
+	_check(is_equal_approx(game.cash, cash_before + expected),
+			"rivendita sede: %.2f (70%% + furgone)" % expected)
 	_check(is_zero_approx(game.hq_daily_cost()), "sede venduta: nessun costo giornaliero")
 	var cap: Dictionary = game.delivery_capacity(game.day)
 	_check(int(cap["teams"]) == 0 and (cap["stops"] as Array).is_empty(),
