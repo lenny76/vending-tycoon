@@ -1,7 +1,6 @@
 extends SceneTree
 
 const Trial := preload("res://src/core/DeliveryTrial.gd")
-const Lab := preload("res://src/DeliveryLab.gd")
 var failed := 0
 
 
@@ -34,22 +33,6 @@ func _run() -> void:
 	changed.advance_to(Trial.END)
 	_check(changed.delivered.has("gym") and not fast.delivered.has("gym"), "la nuova priorità modifica la tappa successiva")
 
-	var game = root.get_node("Game")
-	var baseline: Dictionary = game._build_snapshot()
-	var lab := Lab.new()
-	root.add_child(lab)
-	_check(not lab.running, "laboratorio avviato in pausa")
-	_check(lab._forecast.report() == fast.report(), "la previsione visiva coincide con il rapporto effettivo")
-	lab._process(2.0)
-	_check(lab.trial.minute == Trial.START, "in pausa il tempo non avanza")
-	lab._play.pressed.emit()
-	lab._process(2.0)
-	_check(lab.trial.minute == Trial.START + 6, "il tempo avanza durante la riproduzione")
-	lab._finish.pressed.emit()
-	_check(lab.trial.events == fast.events and not lab.running, "il riepilogo usa lo stesso simulatore")
-	_check(game._build_snapshot() == baseline, "il laboratorio non altera la carriera")
-	lab.queue_free()
-	await process_frame
 	quit(1 if failed else 0)
 
 

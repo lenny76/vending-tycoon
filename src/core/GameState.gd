@@ -18,6 +18,16 @@ extends Node
 # cursore prezzo, che non emette "changed"). In caso di errore di scrittura
 # viene emesso save_failed(error); il salvataggio precedente resta intatto.
 #
+# Slot manuale (checkpoint esplicito, separato dall'autosave):
+# has_manual_save()/save_manual_game()/load_manual_game() usano un percorso
+# dedicato (SaveSystem.manual_save_path) e non toccano mai l'autosave,
+# salvo il ripristino: load_manual_game() valida lo snapshot, lo copia in
+# modo atomico sullo slot autosave e solo DOPO applica lo stato in memoria,
+# emettendo "changed" una volta (come load_saved_game). In caso di errore
+# di scrittura manuale l'errore è solo riportato: save_failed resta
+# riservato ai fallimenti dell'autosave. Una nuova partita preserva lo slot
+# manuale.
+#
 # Economia (v0.3.0): storico finanziario mobile per locazione (ultimi 7
 # giorni). location_finances(id) riporta il margine OPERATIVO della
 # locazione: contano solo rifornimenti e riparazioni (attribuiti al giorno
@@ -231,7 +241,72 @@ func load_saved_game() -> Error:
 	var err: Error = result["error"]
 	if err != OK:
 		return err
+	_apply_loaded_snapshot(result["snapshot"])
+	return OK
+
+
+# Salvataggio esplicito (usato dalla UI, es. a fine modifica del cursore
+# prezzo). Prima di start/load è un no-op che ritorna OK: non c'è ancora
+# una sessione da persistere.
+func save_game() -> Error:
+	if not _session_active:
+		return OK
+	return _persist()
+
+
+func _persist() -> Error:
+	var err := SaveSystem.write_snapshot(_build_snapshot())
+	if err != OK:
+		save_failed.emit(err)
+	return err
+
+
+# --- Slot manuale (checkpoint esplicito, separato dall'autosave) --------------
+
+# True se esiste uno slot manuale (principale o backup): la UI lo usa per
+# abilitare il pulsante di caricamento, anche senza sessione attiva.
+func has_manual_save() -> bool:
+	return SaveSystem.manual_save_exists()
+
+
+# Persiste lo snapshot della sessione attiva nello slot manuale SENZA toccare
+# l'autosave (e viceversa): scrittura atomica, se fallisce lo slot manuale
+# precedente resta intatto. Prima di start/load è un no-op che ritorna OK
+# (nessuna sessione da persistere, come save_game). L'errore di scrittura è
+# solo riportato come valore di ritorno: save_failed resta riservato ai
+# fallimenti dell'autosave.
+func save_manual_game() -> Error:
+	if not _session_active:
+		return OK
+	return SaveSystem.write_manual_snapshot(_build_snapshot())
+
+
+# Riprende la partita dallo slot manuale: valida prima di toccare memoria e
+# autosave; la copia atomica sullo slot autosave avviene PRIMA di applicare
+# lo snapshot. Applica come load_saved_game ed emette "changed" una volta.
+# In caso di errore lo stato corrente, lo slot manuale e l'autosave
+# precedente restano intatti (nessuna partita o slot perso).
+func load_manual_game() -> Error:
+	var result: Dictionary = SaveSystem.load_manual_snapshot()
+	var err: Error = result["error"]
+	if err != OK:
+		return err
 	var snapshot: Dictionary = result["snapshot"]
+	# Copia atomica sull'autosave prima di mutare la memoria: se la scrittura
+	# fallisce, memoria e slot manuale restano intatti e l'errore è solo
+	# riportato (niente save_failed: riservato all'autosave).
+	var copy_err := SaveSystem.write_snapshot(snapshot)
+	if copy_err != OK:
+		return copy_err
+	_apply_loaded_snapshot(snapshot)
+	return OK
+
+
+# Applica uno snapshot già validato alla memoria di gioco e notifica la UI:
+# usato da load_saved_game e load_manual_game. Emette "changed" UNA volta
+# con l'autosave sospeso, così il file appena scritto/copiato non viene
+# riscritto subito, e abilita la sessione (autosave) come start/load.
+func _apply_loaded_snapshot(snapshot: Dictionary) -> void:
 	day = int(snapshot["day"])
 	cash = float(snapshot["cash"])
 	reputation = clampf(float(snapshot["reputation"]), 0.0, 100.0)
@@ -257,23 +332,6 @@ func load_saved_game() -> Error:
 	_autosave_suspended = true
 	changed.emit()
 	_autosave_suspended = false
-	return OK
-
-
-# Salvataggio esplicito (usato dalla UI, es. a fine modifica del cursore
-# prezzo). Prima di start/load è un no-op che ritorna OK: non c'è ancora
-# una sessione da persistere.
-func save_game() -> Error:
-	if not _session_active:
-		return OK
-	return _persist()
-
-
-func _persist() -> Error:
-	var err := SaveSystem.write_snapshot(_build_snapshot())
-	if err != OK:
-		save_failed.emit(err)
-	return err
 
 
 func _reset_state() -> void:

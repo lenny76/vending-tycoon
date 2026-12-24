@@ -1,0 +1,122 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="144" height="144" viewBox="0 0 144 144">
+  <title>Vending Tycoon — tessuto urbano zenitale</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <rect id="Casa_in_cotto___Ombra" data-name="Casa in cotto / Ombra" x="13" y="10" width="28" height="30" fill="#162b36" opacity="0.6"/>
+    <rect id="Casa_in_cotto___Sagoma" data-name="Casa in cotto / Sagoma" x="10" y="7" width="28" height="30" fill="#353c43"/>
+    <rect id="Casa_in_cotto___Tetto" data-name="Casa in cotto / Tetto" x="12" y="9" width="24" height="26" fill="#b37461"/>
+    <rect id="Casa_in_cotto___Luce" data-name="Casa in cotto / Luce" x="12" y="9" width="24" height="2" fill="#dfaa83"/>
+    <rect id="Casa_in_cotto___Falda_chiara" data-name="Casa in cotto / Falda chiara" x="13" y="10" width="22" height="13" fill="#dfaa83"/>
+    <rect id="Casa_in_cotto___Colmo" data-name="Casa in cotto / Colmo" x="13" y="24" width="22" height="2" fill="#795451"/>
+    <rect id="Casa_in_cotto___Camino" data-name="Casa in cotto / Camino" x="16" y="13" width="5" height="7" fill="#795451"/>
+    <rect id="Casa_in_cotto___Comignolo" data-name="Casa in cotto / Comignolo" x="17" y="13" width="3" height="2" fill="#dfaa83"/>
+    <rect id="Casa_in_cotto___Ingresso" data-name="Casa in cotto / Ingresso" x="20" y="32" width="8" height="7" fill="#795451"/>
+    <rect id="Casa_in_cotto___Soglia" data-name="Casa in cotto / Soglia" x="21" y="34" width="6" height="2" fill="#dfaa83"/>
+    <rect id="Casa_con_tetto_verde___Ombra" data-name="Casa con tetto verde / Ombra" x="61" y="10" width="28" height="30" fill="#162b36" opacity="0.6"/>
+    <rect id="Casa_con_tetto_verde___Sagoma" data-name="Casa con tetto verde / Sagoma" x="58" y="7" width="28" height="30" fill="#353c43"/>
+    <rect id="Casa_con_tetto_verde___Tetto" data-name="Casa con tetto verde / Tetto" x="60" y="9" width="24" height="26" fill="#6f9280"/>
+    <rect id="Casa_con_tetto_verde___Luce" data-name="Casa con tetto verde / Luce" x="60" y="9" width="24" height="2" fill="#acd0a6"/>
+    <rect id="Casa_con_tetto_verde___Falda_chiara" data-name="Casa con tetto verde / Falda chiara" x="61" y="10" width="22" height="13" fill="#acd0a6"/>
+    <rect id="Casa_con_tetto_verde___Colmo" data-name="Casa con tetto verde / Colmo" x="61" y="24" width="22" height="2" fill="#46695c"/>
+    <rect id="Casa_con_tetto_verde___Camino" data-name="Casa con tetto verde / Camino" x="64" y="13" width="5" height="7" fill="#46695c"/>
+    <rect id="Casa_con_tetto_verde___Comignolo" data-name="Casa con tetto verde / Comignolo" x="65" y="13" width="3" height="2" fill="#acd0a6"/>
+    <rect id="Casa_con_tetto_verde___Ingresso" data-name="Casa con tetto verde / Ingresso" x="68" y="32" width="8" height="7" fill="#46695c"/>
+    <rect id="Casa_con_tetto_verde___Soglia" data-name="Casa con tetto verde / Soglia" x="69" y="34" width="6" height="2" fill="#acd0a6"/>
+    <rect id="Casa_in_ardesia___Ombra" data-name="Casa in ardesia / Ombra" x="109" y="10" width="28" height="30" fill="#162b36" opacity="0.6"/>
+    <rect id="Casa_in_ardesia___Sagoma" data-name="Casa in ardesia / Sagoma" x="106" y="7" width="28" height="30" fill="#353c43"/>
+    <rect id="Casa_in_ardesia___Tetto" data-name="Casa in ardesia / Tetto" x="108" y="9" width="24" height="26" fill="#72879d"/>
+    <rect id="Casa_in_ardesia___Luce" data-name="Casa in ardesia / Luce" x="108" y="9" width="24" height="2" fill="#a6bbce"/>
+    <rect id="Casa_in_ardesia___Falda_chiara" data-name="Casa in ardesia / Falda chiara" x="109" y="10" width="22" height="13" fill="#a6bbce"/>
+    <rect id="Casa_in_ardesia___Colmo" data-name="Casa in ardesia / Colmo" x="109" y="24" width="22" height="2" fill="#475971"/>
+    <rect id="Casa_in_ardesia___Camino" data-name="Casa in ardesia / Camino" x="112" y="13" width="5" height="7" fill="#475971"/>
+    <rect id="Casa_in_ardesia___Comignolo" data-name="Casa in ardesia / Comignolo" x="113" y="13" width="3" height="2" fill="#a6bbce"/>
+    <rect id="Casa_in_ardesia___Ingresso" data-name="Casa in ardesia / Ingresso" x="116" y="32" width="8" height="7" fill="#475971"/>
+    <rect id="Casa_in_ardesia___Soglia" data-name="Casa in ardesia / Soglia" x="117" y="34" width="6" height="2" fill="#a6bbce"/>
+    <rect id="Bottega___Ombra" data-name="Bottega / Ombra" x="7" y="60" width="40" height="29" fill="#162b36" opacity="0.6"/>
+    <rect id="Bottega___Sagoma" data-name="Bottega / Sagoma" x="4" y="57" width="40" height="29" fill="#353c43"/>
+    <rect id="Bottega___Tetto" data-name="Bottega / Tetto" x="6" y="59" width="36" height="25" fill="#bf9863"/>
+    <rect id="Bottega___Luce" data-name="Bottega / Luce" x="6" y="59" width="36" height="2" fill="#f6d69a"/>
+    <rect id="Bottega___Lucernario" data-name="Bottega / Lucernario" x="10" y="63" width="28" height="9" fill="#6f5051"/>
+    <rect id="Bottega___Vetro" data-name="Bottega / Vetro" x="12" y="65" width="24" height="3" fill="#f6d69a"/>
+    <rect id="Bottega___Tenda" data-name="Bottega / Tenda" x="9" y="78" width="5" height="7" fill="#f6d69a"/>
+    <rect id="Bottega___Tenda-2" data-name="Bottega / Tenda" x="14" y="78" width="5" height="7" fill="#bf9863"/>
+    <rect id="Bottega___Tenda-3" data-name="Bottega / Tenda" x="19" y="78" width="5" height="7" fill="#f6d69a"/>
+    <rect id="Bottega___Tenda-4" data-name="Bottega / Tenda" x="24" y="78" width="5" height="7" fill="#bf9863"/>
+    <rect id="Bottega___Tenda-5" data-name="Bottega / Tenda" x="29" y="78" width="5" height="7" fill="#f6d69a"/>
+    <rect id="Bottega___Tenda-6" data-name="Bottega / Tenda" x="34" y="78" width="5" height="7" fill="#bf9863"/>
+    <rect id="Bottega___Impianto" data-name="Bottega / Impianto" x="15" y="74" width="10" height="5" fill="#6f5051"/>
+    <rect id="Bottega___Griglia" data-name="Bottega / Griglia" x="17" y="75" width="6" height="2" fill="#f6d69a"/>
+    <rect id="Portico_commerciale___Ombra" data-name="Portico commerciale / Ombra" x="55" y="60" width="40" height="29" fill="#162b36" opacity="0.6"/>
+    <rect id="Portico_commerciale___Sagoma" data-name="Portico commerciale / Sagoma" x="52" y="57" width="40" height="29" fill="#353c43"/>
+    <rect id="Portico_commerciale___Tetto" data-name="Portico commerciale / Tetto" x="54" y="59" width="36" height="25" fill="#777b9c"/>
+    <rect id="Portico_commerciale___Luce" data-name="Portico commerciale / Luce" x="54" y="59" width="36" height="2" fill="#babee1"/>
+    <rect id="Portico_commerciale___Lucernario" data-name="Portico commerciale / Lucernario" x="58" y="63" width="28" height="9" fill="#515979"/>
+    <rect id="Portico_commerciale___Vetro" data-name="Portico commerciale / Vetro" x="60" y="65" width="24" height="3" fill="#babee1"/>
+    <rect id="Portico_commerciale___Tenda" data-name="Portico commerciale / Tenda" x="57" y="78" width="5" height="7" fill="#babee1"/>
+    <rect id="Portico_commerciale___Tenda-2" data-name="Portico commerciale / Tenda" x="62" y="78" width="5" height="7" fill="#777b9c"/>
+    <rect id="Portico_commerciale___Tenda-3" data-name="Portico commerciale / Tenda" x="67" y="78" width="5" height="7" fill="#babee1"/>
+    <rect id="Portico_commerciale___Tenda-4" data-name="Portico commerciale / Tenda" x="72" y="78" width="5" height="7" fill="#777b9c"/>
+    <rect id="Portico_commerciale___Tenda-5" data-name="Portico commerciale / Tenda" x="77" y="78" width="5" height="7" fill="#babee1"/>
+    <rect id="Portico_commerciale___Tenda-6" data-name="Portico commerciale / Tenda" x="82" y="78" width="5" height="7" fill="#777b9c"/>
+    <rect id="Portico_commerciale___Impianto" data-name="Portico commerciale / Impianto" x="63" y="74" width="10" height="5" fill="#515979"/>
+    <rect id="Portico_commerciale___Griglia" data-name="Portico commerciale / Griglia" x="65" y="75" width="6" height="2" fill="#babee1"/>
+    <rect id="Piccolo_mercato___Ombra" data-name="Piccolo mercato / Ombra" x="103" y="60" width="40" height="29" fill="#162b36" opacity="0.6"/>
+    <rect id="Piccolo_mercato___Sagoma" data-name="Piccolo mercato / Sagoma" x="100" y="57" width="40" height="29" fill="#353c43"/>
+    <rect id="Piccolo_mercato___Tetto" data-name="Piccolo mercato / Tetto" x="102" y="59" width="36" height="25" fill="#649c91"/>
+    <rect id="Piccolo_mercato___Luce" data-name="Piccolo mercato / Luce" x="102" y="59" width="36" height="2" fill="#bae2c4"/>
+    <rect id="Piccolo_mercato___Lucernario" data-name="Piccolo mercato / Lucernario" x="106" y="63" width="28" height="9" fill="#3d6670"/>
+    <rect id="Piccolo_mercato___Vetro" data-name="Piccolo mercato / Vetro" x="108" y="65" width="24" height="3" fill="#bae2c4"/>
+    <rect id="Piccolo_mercato___Tenda" data-name="Piccolo mercato / Tenda" x="105" y="78" width="5" height="7" fill="#bae2c4"/>
+    <rect id="Piccolo_mercato___Tenda-2" data-name="Piccolo mercato / Tenda" x="110" y="78" width="5" height="7" fill="#649c91"/>
+    <rect id="Piccolo_mercato___Tenda-3" data-name="Piccolo mercato / Tenda" x="115" y="78" width="5" height="7" fill="#bae2c4"/>
+    <rect id="Piccolo_mercato___Tenda-4" data-name="Piccolo mercato / Tenda" x="120" y="78" width="5" height="7" fill="#649c91"/>
+    <rect id="Piccolo_mercato___Tenda-5" data-name="Piccolo mercato / Tenda" x="125" y="78" width="5" height="7" fill="#bae2c4"/>
+    <rect id="Piccolo_mercato___Tenda-6" data-name="Piccolo mercato / Tenda" x="130" y="78" width="5" height="7" fill="#649c91"/>
+    <rect id="Piccolo_mercato___Impianto" data-name="Piccolo mercato / Impianto" x="111" y="74" width="10" height="5" fill="#3d6670"/>
+    <rect id="Piccolo_mercato___Griglia" data-name="Piccolo mercato / Griglia" x="113" y="75" width="6" height="2" fill="#bae2c4"/>
+    <rect id="Magazzino_logistico___Ombra" data-name="Magazzino logistico / Ombra" x="7" y="104" width="40" height="37" fill="#162b36" opacity="0.6"/>
+    <rect id="Magazzino_logistico___Sagoma" data-name="Magazzino logistico / Sagoma" x="4" y="101" width="40" height="37" fill="#353c43"/>
+    <rect id="Magazzino_logistico___Tetto" data-name="Magazzino logistico / Tetto" x="6" y="103" width="36" height="33" fill="#8b98a0"/>
+    <rect id="Magazzino_logistico___Luce" data-name="Magazzino logistico / Luce" x="6" y="103" width="36" height="2" fill="#bacbd0"/>
+    <rect id="Magazzino_logistico___Lamiera" data-name="Magazzino logistico / Lamiera" x="12" y="108" width="2" height="19" fill="#526371"/>
+    <rect id="Magazzino_logistico___Lamiera-2" data-name="Magazzino logistico / Lamiera" x="20" y="108" width="2" height="19" fill="#526371"/>
+    <rect id="Magazzino_logistico___Lamiera-3" data-name="Magazzino logistico / Lamiera" x="28" y="108" width="2" height="19" fill="#526371"/>
+    <rect id="Magazzino_logistico___Lamiera-4" data-name="Magazzino logistico / Lamiera" x="36" y="108" width="2" height="19" fill="#526371"/>
+    <rect id="Magazzino_logistico___Baia" data-name="Magazzino logistico / Baia" x="10" y="128" width="7" height="7" fill="#526371"/>
+    <rect id="Magazzino_logistico___Serranda" data-name="Magazzino logistico / Serranda" x="11" y="130" width="5" height="3" fill="#bacbd0"/>
+    <rect id="Magazzino_logistico___Baia-2" data-name="Magazzino logistico / Baia" x="21" y="128" width="7" height="7" fill="#526371"/>
+    <rect id="Magazzino_logistico___Serranda-2" data-name="Magazzino logistico / Serranda" x="22" y="130" width="5" height="3" fill="#bacbd0"/>
+    <rect id="Magazzino_logistico___Baia-3" data-name="Magazzino logistico / Baia" x="32" y="128" width="7" height="7" fill="#526371"/>
+    <rect id="Magazzino_logistico___Serranda-3" data-name="Magazzino logistico / Serranda" x="33" y="130" width="5" height="3" fill="#bacbd0"/>
+    <rect id="Officina___Ombra" data-name="Officina / Ombra" x="55" y="104" width="40" height="37" fill="#162b36" opacity="0.6"/>
+    <rect id="Officina___Sagoma" data-name="Officina / Sagoma" x="52" y="101" width="40" height="37" fill="#353c43"/>
+    <rect id="Officina___Tetto" data-name="Officina / Tetto" x="54" y="103" width="36" height="33" fill="#7d8798"/>
+    <rect id="Officina___Luce" data-name="Officina / Luce" x="54" y="103" width="36" height="2" fill="#d2b37d"/>
+    <rect id="Officina___Lamiera" data-name="Officina / Lamiera" x="60" y="108" width="2" height="19" fill="#4c566a"/>
+    <rect id="Officina___Lamiera-2" data-name="Officina / Lamiera" x="68" y="108" width="2" height="19" fill="#4c566a"/>
+    <rect id="Officina___Lamiera-3" data-name="Officina / Lamiera" x="76" y="108" width="2" height="19" fill="#4c566a"/>
+    <rect id="Officina___Lamiera-4" data-name="Officina / Lamiera" x="84" y="108" width="2" height="19" fill="#4c566a"/>
+    <rect id="Officina___Baia" data-name="Officina / Baia" x="58" y="128" width="7" height="7" fill="#4c566a"/>
+    <rect id="Officina___Serranda" data-name="Officina / Serranda" x="59" y="130" width="5" height="3" fill="#d2b37d"/>
+    <rect id="Officina___Baia-2" data-name="Officina / Baia" x="69" y="128" width="7" height="7" fill="#4c566a"/>
+    <rect id="Officina___Serranda-2" data-name="Officina / Serranda" x="70" y="130" width="5" height="3" fill="#d2b37d"/>
+    <rect id="Officina___Baia-3" data-name="Officina / Baia" x="80" y="128" width="7" height="7" fill="#4c566a"/>
+    <rect id="Officina___Serranda-3" data-name="Officina / Serranda" x="81" y="130" width="5" height="3" fill="#d2b37d"/>
+    <rect id="Reparto_industriale___Ombra" data-name="Reparto industriale / Ombra" x="103" y="104" width="40" height="37" fill="#162b36" opacity="0.6"/>
+    <rect id="Reparto_industriale___Sagoma" data-name="Reparto industriale / Sagoma" x="100" y="101" width="40" height="37" fill="#353c43"/>
+    <rect id="Reparto_industriale___Tetto" data-name="Reparto industriale / Tetto" x="102" y="103" width="36" height="33" fill="#827d8d"/>
+    <rect id="Reparto_industriale___Luce" data-name="Reparto industriale / Luce" x="102" y="103" width="36" height="2" fill="#beafac"/>
+    <rect id="Reparto_industriale___Lamiera" data-name="Reparto industriale / Lamiera" x="108" y="108" width="2" height="19" fill="#574d61"/>
+    <rect id="Reparto_industriale___Lamiera-2" data-name="Reparto industriale / Lamiera" x="116" y="108" width="2" height="19" fill="#574d61"/>
+    <rect id="Reparto_industriale___Lamiera-3" data-name="Reparto industriale / Lamiera" x="124" y="108" width="2" height="19" fill="#574d61"/>
+    <rect id="Reparto_industriale___Lamiera-4" data-name="Reparto industriale / Lamiera" x="132" y="108" width="2" height="19" fill="#574d61"/>
+    <rect id="Reparto_industriale___Baia" data-name="Reparto industriale / Baia" x="106" y="128" width="7" height="7" fill="#574d61"/>
+    <rect id="Reparto_industriale___Serranda" data-name="Reparto industriale / Serranda" x="107" y="130" width="5" height="3" fill="#beafac"/>
+    <rect id="Reparto_industriale___Baia-2" data-name="Reparto industriale / Baia" x="117" y="128" width="7" height="7" fill="#574d61"/>
+    <rect id="Reparto_industriale___Serranda-2" data-name="Reparto industriale / Serranda" x="118" y="130" width="5" height="3" fill="#beafac"/>
+    <rect id="Reparto_industriale___Baia-3" data-name="Reparto industriale / Baia" x="128" y="128" width="7" height="7" fill="#574d61"/>
+    <rect id="Reparto_industriale___Serranda-3" data-name="Reparto industriale / Serranda" x="129" y="130" width="5" height="3" fill="#beafac"/>
+    <rect id="Reparto_industriale___Fumaiolo" data-name="Reparto industriale / Fumaiolo" x="124" y="107" width="10" height="10" fill="#6b555c"/>
+    <rect id="Reparto_industriale___Corona" data-name="Reparto industriale / Corona" x="126" y="109" width="6" height="6" fill="#d4ad99"/>
+  </g>
+</svg>

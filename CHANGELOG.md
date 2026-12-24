@@ -2,6 +2,14 @@
 
 Le novità e le correzioni rilevanti per chi gioca vengono raccolte sotto **In sviluppo** fino al prossimo rilascio. Al rilascio, le voci passano in una sezione con numero di versione e data.
 
+## 0.9 - 2026-12-24
+
+- **Salvataggio manuale:** salva una copia separata dall’autosalvataggio e ricaricala dal menu con conferma. La copia manuale resta disponibile anche se inizi una nuova partita.
+- **Quartieri riconoscibili dall’alto:** case e giardini a ovest, negozi con vetrine e marciapiedi al centro, capannoni con baie di carico nel sud-est. Le piazze verdi separano le zone.
+- **Testi web leggibili su mobile:** l’interfaccia usa la dimensione logica dello schermo anche sui display 2×/3×. I modali mantengono caratteri e pulsanti della dimensione prevista.
+- **Menu più semplice:** rimossa la prova del giro di consegne. Le consegne della partita si gestiscono dalla sede; il simulatore stradale resta uno strumento interno.
+- **Impostazioni audio:** i volumi sono in una schermata dedicata, disponibile anche dal menu durante la partita.
+
 ## 0.8.5 - 2026-12-23
 
 - **Navigazione e UI mobile:** pizzica o usa +/− per ingrandire; la minimappa mostra la vista e permette di spostarla. Testi più grandi, schede scorrevoli a quasi tutta altezza e pulsanti mappa adatti al tocco.

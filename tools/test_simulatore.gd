@@ -3,6 +3,7 @@ extends SceneTree
 const MAIN := preload("res://src/Main.tscn")
 const Rhythm := preload("res://src/core/CityRhythm.gd")
 var _path := "user://test_simulatore_%d.json" % OS.get_process_id()
+var _manual_path := "user://test_simulatore_manuale_%d.json" % OS.get_process_id()
 
 var failed := 0
 
@@ -13,7 +14,9 @@ func _initialize() -> void:
 
 func _run() -> void:
 	var original := SaveSystem.save_path
+	var original_manual := SaveSystem.manual_save_path
 	SaveSystem.save_path = _path
+	SaveSystem.manual_save_path = _manual_path
 	_clean()
 	var app: MainApp = MAIN.instantiate()
 	root.add_child(app)
@@ -159,6 +162,7 @@ func _run() -> void:
 	_check(map.camera_world_view().size.x > zoom_view.size.x, "pulsante − mostra più mappa")
 	app.map_zoom_reset.pressed.emit()
 	_check(map.camera.position.is_equal_approx(Vector2(1024, 640)), "Centra ripristina la vista iniziale")
+	_test_manual_save(app, game)
 	app._layout_responsive(Vector2(390, 844))
 	_check(app.guide_label.get_theme_font_size("font_size") >= 18 \
 			and app.log_label.get_theme_font_size("normal_font_size") >= 15, "testi HUD più grandi in verticale")
@@ -169,9 +173,37 @@ func _run() -> void:
 			"schede mobile a quasi tutta altezza, senza uscire dallo schermo")
 	_clean()
 	SaveSystem.save_path = original
+	SaveSystem.manual_save_path = original_manual
 	app.queue_free()
 	await process_frame
 	quit(1 if failed else 0)
+
+
+func _test_manual_save(app: MainApp, game: Node) -> void:
+	var saved_day := int(game.day)
+	var saved_cash := float(game.cash)
+	app.btn_menu.pressed.emit()
+	_check(app.menu_save_game.is_visible_in_tree() and app.menu_load_manual.disabled,
+			"il menu di gioco offre Salva e segnala lo slot manuale vuoto")
+	app.menu_save_game.pressed.emit()
+	_check(game.has_manual_save() and not app.menu_load_manual.disabled, "Salva crea uno slot manuale caricabile")
+	app.menu_save_game.pressed.emit()
+	_check(app.checkpoint_prompt.visible, "sovrascrivere uno slot manuale richiede conferma")
+	app.checkpoint_cancel.pressed.emit()
+	app.menu_resume.pressed.emit()
+	game.cash += 10.0
+	_check(game.save_game() == OK, "l'autosalvataggio prosegue dopo la copia manuale")
+	app.btn_menu.pressed.emit()
+	app.menu_load_manual.pressed.emit()
+	_check(app.checkpoint_prompt.visible and is_equal_approx(float(game.cash), saved_cash + 10.0),
+			"Carica richiede conferma e non modifica subito la partita")
+	app.checkpoint_cancel.pressed.emit()
+	_check(app.menu_contents.visible and is_equal_approx(float(game.cash), saved_cash + 10.0),
+			"Annulla lascia intatti i progressi")
+	app.menu_load_manual.pressed.emit()
+	app.checkpoint_confirm.pressed.emit()
+	_check(app.playing and not app.menu_root.visible and int(game.day) == saved_day
+			and is_equal_approx(float(game.cash), saved_cash), "la copia manuale riprende dalla giornata e dalla cassa salvate")
 
 
 func _check(condition: bool, message: String) -> void:
@@ -183,6 +215,7 @@ func _check(condition: bool, message: String) -> void:
 
 
 func _clean() -> void:
-	for ext in ["", ".bak", ".tmp"]:
-		if FileAccess.file_exists(_path + ext):
-			DirAccess.remove_absolute(ProjectSettings.globalize_path(_path + ext))
+	for save_file in [_path, _manual_path]:
+		for ext in ["", ".bak", ".tmp"]:
+			if FileAccess.file_exists(save_file + ext):
+				DirAccess.remove_absolute(ProjectSettings.globalize_path(save_file + ext))

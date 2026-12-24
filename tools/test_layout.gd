@@ -2,7 +2,8 @@ extends SceneTree
 
 # ---------------------------------------------------------------------------
 # Test headless della generazione deterministica dei layout di mappa (v0.5.0)
-# e della città espansa 128×80 (v0.8.0, world_version 2).
+# e della città espansa 128×80 (v0.8.0, world_version 2; dalla v0.8.5 con la
+# classificazione a zone dei blocchi urbani).
 # Eseguire con:
 #   godot --headless --path . -s tools/test_layout.gd
 # Esce con codice 1 se qualche asserzione fallisce.
@@ -42,6 +43,16 @@ extends SceneTree
 # 11. Validatore v2 negativo: layout manomatti segnalati in italiano.
 # 12. I layout v1 non contengono MAI gli id della città espansa né la chiave
 #     'hq_sites' (i lotti sede esistono solo dalla versione del mondo 2).
+# 13. Zone dei blocchi urbani v2 (v0.8.5): block_zone_v2 classifica ogni
+#     BLOCKS_V2 con una chiave di BLOCK_ZONES_V2 (residential/commercial/
+#     industrial/green); gruppi posizionali contigui e FISSI (nessuna
+#     assegnazione casuale, stesso esito per ogni seme) — residenziale ovest/
+#     nord-ovest, commerciale attorno ai viali centrali, industriale sud-est/
+#     Fabbrica, verde nei cuscinetti tra i gruppi; ≥4 blocchi per zona
+#     principale.
+# 14. Snapshot di geometria (byte per byte): v1 (ROADS + 6 lotti legacy) e v2
+#     (24 blocchi, 24 lotti, fiume, ponti, viali, 3 lotti sede) invariati
+#     dall'introduzione delle zone.
 # ---------------------------------------------------------------------------
 
 var _failures := 0
@@ -60,6 +71,8 @@ func _init() -> void:
 	_test_v2_determinismo()
 	_test_v2_validita_50_semi()
 	_test_v2_validatore_negativo()
+	_test_v2_zone_blocchi()
+	_test_geometria_snapshot()
 	_test_v1_nuovi_id_assenti()
 	print("=== Fine test: %d fallimenti ===" % _failures)
 	quit(1 if _failures > 0 else 0)
@@ -517,6 +530,234 @@ func _test_v2_validatore_negativo() -> void:
 	var l20 := MapData.expanded_layout()
 	l20["hq_sites"][1]["rect"] = l20["hq_sites"][0]["rect"]
 	_check(_has_error(l20, "sovrapposti"), "v2: due lotti sede sovrapposti: errore di sovrapposizione")
+
+
+func _test_v2_zone_blocchi() -> void:
+	print("-- v2: zone dei blocchi urbani (block_zone_v2) --")
+	var blocks: Array = MapData.BLOCKS_V2
+	_check(blocks.size() == 24, "24 blocchi da classificare (trovati %d)" % blocks.size())
+	# Chiavi ammesse: esattamente le quattro zone, nessuna altra.
+	var zone_keys := {}
+	for k in MapData.BLOCK_ZONES_V2:
+		zone_keys[String(k)] = true
+	_check(zone_keys.size() == 4 and zone_keys.has("residential") \
+			and zone_keys.has("commercial") and zone_keys.has("industrial") \
+			and zone_keys.has("green"),
+			"BLOCK_ZONES_V2 = {residential, commercial, industrial, green}")
+	# Ogni blocco riceve una chiave valida.
+	var invalid_keys := 0
+	for blk in blocks:
+		if not zone_keys.has(MapData.block_zone_v2(blk)):
+			invalid_keys += 1
+	_check(invalid_keys == 0, "ogni blocco riceve una chiave valida (%d non valide)" % invalid_keys)
+	# Assegnazione attesa, blocco per blocco (gruppi posizionali fissi: i
+	# 6 residential ovest/nord-ovest, i 9 commerciali centrali, i 6 industriali
+	# sud-est/Fabbrica, i 3 verdi cuscinetto).
+	var expected_zones := ["residential", "residential", "commercial", "commercial", "commercial", "commercial",
+			"residential", "green", "commercial", "commercial", "commercial", "commercial",
+			"residential", "green", "commercial", "industrial", "industrial", "industrial",
+			"residential", "residential", "green", "industrial", "industrial", "industrial"]
+	_check(expected_zones.size() == blocks.size(), "tabella zone: 24 voci")
+	var mismatch := 0
+	for i in range(blocks.size()):
+		var blk: Rect2 = blocks[i]
+		var got := MapData.block_zone_v2(blk)
+		if got != expected_zones[i]:
+			mismatch += 1
+			if mismatch <= 5:
+				print("  FAIL  blocco %d %s: attesa '%s', ottenuta '%s'" \
+						% [i, str(blk), expected_zones[i], got])
+	_check(mismatch == 0, "assegnazione posizionale attesa per tutti i 24 blocchi (%d differenze)" % mismatch)
+	# Conteggi: almeno 4 blocchi per zona principale, qualche verde, somma 24.
+	var counts := {}
+	for blk in blocks:
+		var z := MapData.block_zone_v2(blk)
+		counts[z] = int(counts.get(z, 0)) + 1
+	var n_res := int(counts.get("residential", 0))
+	var n_com := int(counts.get("commercial", 0))
+	var n_ind := int(counts.get("industrial", 0))
+	var n_green := int(counts.get("green", 0))
+	_check(n_res >= 4, "residenziale ≥ 4 blocchi (trovati %d)" % n_res)
+	_check(n_com >= 4, "commerciale ≥ 4 blocchi (trovati %d)" % n_com)
+	_check(n_ind >= 4, "industriale ≥ 4 blocchi (trovati %d)" % n_ind)
+	_check(n_green >= 1 and n_green <= 6, "verde cuscinetto presente ma contenuto (trovati %d)" % n_green)
+	_check(n_res + n_com + n_ind + n_green == blocks.size(), "conteggi: somma == 24 blocchi")
+	# Geografia attesa dei gruppi.
+	var factory := Rect2()
+	for d in MapData.DISTRICTS_V2:
+		if String(d["id"]) == "factory":
+			factory = d["rect"]
+	var res_west_ok := true
+	var res_north := 0
+	var ind_south_ok := true
+	var ind_se := 0
+	var ind_factory_ok := false
+	var com_bands := {}
+	for blk in blocks:
+		var br: Rect2 = blk
+		var c := br.get_center()
+		var z := MapData.block_zone_v2(br)
+		if z == "residential":
+			if c.x >= 30.0:
+				res_west_ok = false
+			if c.y < 23.0:
+				res_north += 1
+		elif z == "industrial":
+			if c.y <= MapData.RIVER_V2.end.y:
+				ind_south_ok = false
+			if c.x >= 88.0:
+				ind_se += 1
+			if _rect_dist(br, factory) <= MapData.ADJACENT_MAX:
+				ind_factory_ok = true
+		elif z == "commercial":
+			if c.y < 23.0:
+				com_bands["nord"] = true
+			elif c.y < 40.0:
+				com_bands["media"] = true
+			else:
+				com_bands["sponda"] = true
+	_check(res_west_ok, "residenziale: tutti i blocchi nella colonna ovest (centro x < 30)")
+	_check(res_north >= 2, "residenziale: presenza a nord-ovest (%d blocchi a nord)" % res_north)
+	_check(ind_south_ok, "industriale: tutti i blocchi a sud del fiume")
+	_check(ind_se >= 4, "industriale: ≥4 blocchi a sud-est (centro x >= 88, trovati %d)" % ind_se)
+	_check(ind_factory_ok, "industriale: almeno un blocco adiacente alla Fabbrica")
+	_check(com_bands.has("nord") and com_bands.has("media") and com_bands.has("sponda"),
+			"commerciale: presente nelle tre fasce centrali (nord/media/sponda sud)")
+	# I verdi sono cuscinetti: ogni striscia confina (oltre una strada/vicolo)
+	# con il residenziale e con una zona principale diversa, e non tocca altri
+	# verdi (i gruppi restano separati da un solo cuscinetto).
+	var green_ok := true
+	for i in range(blocks.size()):
+		var g: Rect2 = blocks[i]
+		if MapData.block_zone_v2(g) != "green":
+			continue
+		var near_res := false
+		var near_other := false
+		var near_green := false
+		for j in range(blocks.size()):
+			if i == j:
+				continue
+			var d := _rect_dist(g, blocks[j])
+			var zj := MapData.block_zone_v2(blocks[j])
+			if d <= MapData.ADJACENT_MAX + 2.0:
+				if zj == "residential":
+					near_res = true
+				if zj != "green":
+					near_other = true
+				else:
+					near_green = true
+		if not near_res or not near_other or near_green:
+			green_ok = false
+			print("  FAIL  blocco verde %d %s: vicino res=%s altra zona=%s vicino verde=%s" \
+					% [i, str(g), near_res, near_other, near_green])
+	_check(green_ok, "verde: ogni striscia separa residenziale da un'altra zona principale e non tocca altri verdi")
+	# Determinismo tra semi: stessa geometria v2 => stesse zone per ogni seme
+	# (nessuna assegnazione casuale, gruppi fissi).
+	var seed_zones_ok := true
+	for s in [0, 1, 42, 777, 2000000000]:
+		var lay := MapData.layout_for_seed(s, 2)
+		var lay_blocks: Array = lay["blocks"]
+		if lay_blocks.size() != blocks.size():
+			seed_zones_ok = false
+			continue
+		for i in range(blocks.size()):
+			if lay_blocks[i] != blocks[i] \
+					or MapData.block_zone_v2(lay_blocks[i]) != MapData.block_zone_v2(blocks[i]):
+				seed_zones_ok = false
+	_check(seed_zones_ok, "zone identiche per tutti i semi (nessuna assegnazione casuale)")
+	# Difensivo: rect arbitrarî/degeneri producono comunque una chiave valida.
+	var probes := [Rect2(), Rect2(-10, -10, 4, 4), Rect2(200, 200, 10, 10), Rect2(64, 40, 0, 0)]
+	var probes_ok := true
+	for p in probes:
+		if not zone_keys.has(MapData.block_zone_v2(p)):
+			probes_ok = false
+	_check(probes_ok, "rect arbitrarî/degeneri: sempre una chiave valida")
+
+
+func _test_geometria_snapshot() -> void:
+	print("-- Snapshot geometria: v1/v2 invariati (byte per byte) --")
+	# v1: strade e 6 lotti legacy contro i letterali storici.
+	var v1_roads_ok := MapData.ROADS.size() == 3 \
+			and MapData.ROADS[0] == Rect2(0, 19, 64, 2) \
+			and MapData.ROADS[1] == Rect2(20, 0, 2, 40) \
+			and MapData.ROADS[2] == Rect2(42, 0, 2, 40)
+	var v1_lots := {"station": Rect2(1, 1, 19, 18), "office": Rect2(22, 1, 20, 18),
+			"hospital": Rect2(44, 1, 19, 18), "park": Rect2(1, 21, 19, 18),
+			"school": Rect2(22, 21, 20, 18), "gym": Rect2(44, 21, 19, 18)}
+	var v1_lots_ok := MapData.DISTRICTS.size() == v1_lots.size()
+	for d in MapData.DISTRICTS:
+		var did := String(d["id"])
+		if not v1_lots.has(did) or d["rect"] != v1_lots[did]:
+			v1_lots_ok = false
+	_check(v1_roads_ok, "v1: ROADS invariato (snapshot esatto)")
+	_check(v1_lots_ok, "v1: 6 lotti legacy invariati (snapshot esatto)")
+	# v2: 24 blocchi urbani contro i letterali di BLOCKS_V2.
+	var blk_expected := [
+		Rect2(0, 0, 14, 18), Rect2(16, 0, 14, 18), Rect2(32, 0, 26, 18),
+		Rect2(60, 0, 26, 18), Rect2(88, 0, 18, 18), Rect2(108, 0, 20, 18),
+		Rect2(0, 28, 14, 8), Rect2(16, 28, 14, 8), Rect2(32, 28, 26, 8),
+		Rect2(70, 28, 16, 8), Rect2(88, 28, 18, 8), Rect2(118, 28, 10, 8),
+		Rect2(0, 44, 14, 8), Rect2(16, 44, 14, 8), Rect2(32, 44, 16, 8),
+		Rect2(60, 44, 26, 8), Rect2(88, 44, 18, 8), Rect2(108, 44, 20, 8),
+		Rect2(0, 62, 14, 18), Rect2(16, 62, 14, 18), Rect2(32, 62, 26, 18),
+		Rect2(60, 62, 26, 18), Rect2(88, 62, 18, 18), Rect2(108, 62, 20, 18),
+	]
+	var blocks_ok := MapData.BLOCKS_V2.size() == blk_expected.size()
+	for i in range(mini(MapData.BLOCKS_V2.size(), blk_expected.size())):
+		if MapData.BLOCKS_V2[i] != blk_expected[i]:
+			blocks_ok = false
+	_check(blocks_ok, "v2: 24 blocchi urbani invariati (snapshot esatto)")
+	# v2: 24 lotti quartiere contro i letterali di DISTRICTS_V2.
+	var lots_expected := {
+		"station": Rect2(16, 20, 6, 8), "office": Rect2(32, 20, 12, 8),
+		"hospital": Rect2(60, 20, 12, 8), "park": Rect2(0, 20, 6, 8),
+		"school": Rect2(88, 20, 8, 8), "gym": Rect2(108, 20, 9, 8),
+		"supermarket": Rect2(0, 52, 6, 8), "stadium": Rect2(16, 52, 6, 8),
+		"university": Rect2(32, 52, 12, 8), "factory": Rect2(60, 52, 12, 8),
+		"mall": Rect2(88, 52, 8, 8), "bus_terminal": Rect2(108, 52, 9, 8),
+		"market": Rect2(7, 20, 7, 8), "clinic": Rect2(23, 20, 7, 8),
+		"library": Rect2(45, 20, 13, 8), "museum": Rect2(73, 20, 13, 8),
+		"sports_center": Rect2(97, 20, 9, 8), "bakery": Rect2(118, 20, 10, 8),
+		"cinema": Rect2(7, 52, 7, 8), "workshop": Rect2(23, 52, 7, 8),
+		"swimming_pool": Rect2(45, 52, 13, 8), "post_office": Rect2(73, 52, 13, 8),
+		"hotel": Rect2(97, 52, 9, 8), "coworking": Rect2(118, 52, 10, 8),
+	}
+	var lots_ok := MapData.DISTRICTS_V2.size() == lots_expected.size()
+	for d in MapData.DISTRICTS_V2:
+		var lid := String(d["id"])
+		if not lots_expected.has(lid) or d["rect"] != lots_expected[lid]:
+			lots_ok = false
+	_check(lots_ok, "v2: 24 lotti quartiere invariati (snapshot esatto)")
+	# v2: fiume, ponti, viali, strade locali e 3 lotti sede.
+	var roads_expected := [
+		Rect2(0, 18, 128, 2), Rect2(0, 60, 128, 2),
+		Rect2(14, 0, 2, 36), Rect2(58, 0, 2, 36), Rect2(106, 0, 2, 36),
+		Rect2(14, 44, 2, 36), Rect2(58, 44, 2, 36), Rect2(106, 44, 2, 36),
+		Rect2(30, 0, 2, 80), Rect2(86, 0, 2, 80),
+	]
+	var roads_ok := MapData.ROADS_V2.size() == roads_expected.size()
+	for i in range(mini(MapData.ROADS_V2.size(), roads_expected.size())):
+		if MapData.ROADS_V2[i] != roads_expected[i]:
+			roads_ok = false
+	var landmarks_ok := MapData.RIVER_V2 == Rect2(0, 36, 128, 8) \
+			and MapData.BRIDGE_W_V2 == Rect2(30, 0, 2, 80) \
+			and MapData.BRIDGE_E_V2 == Rect2(86, 0, 2, 80) \
+			and MapData.ARTERY_N_V2 == Rect2(0, 18, 128, 2) \
+			and MapData.ARTERY_S_V2 == Rect2(0, 60, 128, 2) \
+			and MapData.GRID_W2 == 128 and MapData.GRID_H2 == 80
+	var hq_expected := {"hq_centro": Rect2(60, 29, 10, 6),
+			"hq_quartiere": Rect2(48, 45, 10, 6), "hq_periferia": Rect2(108, 29, 10, 6)}
+	var hq_ok := MapData.HQ_SITES_V2.size() == hq_expected.size()
+	for s in MapData.HQ_SITES_V2:
+		var sid := String(s["id"])
+		if not hq_expected.has(sid) or s["rect"] != hq_expected[sid]:
+			hq_ok = false
+	_check(roads_ok, "v2: 10 strade invariate (snapshot esatto)")
+	_check(landmarks_ok, "v2: fiume, ponti, viali e griglia invariati")
+	_check(hq_ok, "v2: 3 lotti sede invariati (snapshot esatto)")
+	# Il layout espanso resta valido dopo l'introduzione delle zone.
+	_check(MapData.layout_errors(MapData.expanded_layout()).is_empty(),
+			"v2: expanded_layout() sempre valido (layout_errors vuoto)")
 
 
 func _test_v1_nuovi_id_assenti() -> void:

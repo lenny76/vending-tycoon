@@ -32,7 +32,8 @@ extends RefCounted
 #                del mondo (px). v1: 64×40 / 1024×640; v2: 128×80 / 2048×1280.
 #   "world_version": 1 (legacy) oppure 2 (città espansa).
 #   Solo v2: "river" (Rect2 fiume), "bridges" (Array di 2 Rect2), "blocks"
-#                (Array di Rect2 — blocchi urbani interni decorativi),
+#                (Array di Rect2 — blocchi urbani interni decorativi, zona
+#                posizionale via block_zone_v2/BLOCK_ZONES_V2 dalla v0.8.5),
 #                "hq_sites" (Array di {id: String, name: String, rect: Rect2}
 #                — i tre lotti sede edificabili, id/nomi fissi come
 #                GameData.HQ_SITES; v1 NON ha questa chiave).
@@ -157,6 +158,9 @@ const ROADS_V2 := [
 # riempie i ritagli lasciati dai lotti sede compattati con tre tessuti (est di
 # hq_centro, est di hq_periferia, ovest di hq_quartiere): 24 blocchi in tutto.
 # CityMap li riempie di tessuto urbano deterministico (edifici, alberi, piazze).
+# Dalla v0.8.5 ogni blocco ha una zona posizionale (block_zone_v2, chiavi di
+# BLOCK_ZONES_V2): residenziale ovest/nord-ovest, commerciale centrale,
+# industriale sud-est/Fabbrica, verde cuscinetto tra i gruppi.
 # Le colonne dei tre lotti sede (HQ_SITES_V2) restano libere dal tessuto: i
 # lotti si leggono come vuoti "pronti a costruire" nel mezzo della città.
 const BLOCKS_V2 := [
@@ -169,6 +173,23 @@ const BLOCKS_V2 := [
 	Rect2(0, 62, 14, 18), Rect2(16, 62, 14, 18), Rect2(32, 62, 26, 18),
 	Rect2(60, 62, 26, 18), Rect2(88, 62, 18, 18), Rect2(108, 62, 20, 18),
 ]
+
+# Zone dei blocchi urbani della città espansa (v0.8.5): ogni blocco di
+# BLOCKS_V2 appartiene a un gruppo posizionale — GRUPPI CONTIGUI E FISSI,
+# nessuna assegnazione casuale. La geometria v2 non dipende dal seme, quindi
+# le zone sono identiche per ogni seme. Le chiavi ammesse sono solo queste
+# (vedi block_zone_v2):
+#   "residential" — ovest e nord-ovest: colonna ovest (centro x < 30) e
+#                   angolo nord-ovest;
+#   "commercial"  — fascia centrale intorno ai viali assiali: fascia nord
+#                   (est della colonna residenziale), fascia media sopra il
+#                   fiume e striscia ovest della sponda sud (x 32..58);
+#   "industrial"  — sud-est e attorno alla Fabbrica: sponda sud e fascia sud
+#                   da x = 58 in poi (il blocco 60,44 tocca la Fabbrica);
+#   "green"       — cuscinetto: tre strisce che separano i gruppi
+#                   (residenziale|commerciale due volte, residenziale|
+#                   industriale una volta).
+const BLOCK_ZONES_V2 := ["residential", "commercial", "industrial", "green"]
 
 # I ventiquattro quartieri della città espansa: i sei legacy PER PRIM
 # (id/nome/colore identici a DISTRICTS, geometria v2), seguíti dai sei di
@@ -735,6 +756,50 @@ static func _hq_site_ref(id: String) -> Dictionary:
 		if String(s["id"]) == id:
 			return s
 	return {}
+
+
+# --- Zone dei blocchi urbani (v0.8.5) ------------------------------------------
+
+# Zona del blocco urbano `block` (Rect2 in tile, come BLOCKS_V2) per la città
+# espansa v2. Classificazione PURAMENTE POSIZIONALE (centro del rettangolo),
+# deterministica e senza casualità: la geometria v2 è fissa, quindi il
+# risultato è lo stesso per ogni seme — stessi gruppi contigui e fissi.
+# Ritorna una delle chiavi di BLOCK_ZONES_V2 ("residential", "commercial",
+# "industrial", "green"); un rect qualsiasi (anche fuori dalla griglia o
+# degenere) riceve comunque una chiave valida. Regole per fascia verticale
+# (centro y) e colonna (centro x):
+#   - fascia nord (y 0..18):    cx < 30 residenziale, altrimenti commerciale;
+#   - fascia media (y 28..36):  cx < 15 residenziale, cx < 30 verde
+#                               (cuscinetto), altrimenti commerciale;
+#   - sponda sud (y 44..52):    cx < 15 residenziale, cx < 30 verde
+#                               (cuscinetto), cx < 58 commerciale,
+#                               altrimenti industriale (Fabbrica + sud-est);
+#   - fascia sud (y 62..80):    cx < 30 residenziale, cx < 58 verde
+#                               (cuscinetto), altrimenti industriale.
+# I 24 blocchi di BLOCKS_V2 cadono tutti nelle fasce previste (centri y =
+# 9/32/48/71): 6 residenziali (ovest/nord-ovest), 9 commerciali (fascia
+# centrale), 6 industriali (sud-est + Fabbrica), 3 verdi cuscinetto.
+static func block_zone_v2(block: Rect2) -> String:
+	var c := block.get_center()
+	if c.y < 23.0:
+		return "residential" if c.x < 30.0 else "commercial"
+	if c.y < 40.0:
+		if c.x < 15.0:
+			return "residential"
+		if c.x < 30.0:
+			return "green"
+		return "commercial"
+	if c.y < 56.0:
+		if c.x < 15.0:
+			return "residential"
+		if c.x < 30.0:
+			return "green"
+		return "commercial" if c.x < 58.0 else "industrial"
+	if c.x < 30.0:
+		return "residential"
+	if c.x < 58.0:
+		return "green"
+	return "industrial"
 
 
 # Validazione del layout della città espansa (world_version 2). Regole:

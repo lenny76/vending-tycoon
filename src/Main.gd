@@ -9,7 +9,6 @@ const PRODUCT_ICON_ORDER := ["water", "soda", "coffee", "snack", "energy", "sand
 const MACHINE_SHEET := preload("res://assets/prototipi/distributore_tre_stati.png")
 const MACHINE_FRAME_SIZE := Vector2(32, 32)
 const CareerRules := preload("res://src/core/CareerRules.gd")
-const DeliveryLab := preload("res://src/DeliveryLab.gd")
 const CityRhythm := preload("res://src/core/CityRhythm.gd")
 const CityActivity := preload("res://src/CityActivity.gd")
 const Minimap := preload("res://src/map/Minimap.gd")
@@ -121,8 +120,6 @@ var showing_career_end := false
 var menu_root: ColorRect
 var menu_resume: Button
 var menu_new_game: Button
-var menu_lab: Button
-var _delivery_lab: Control
 var menu_status: Label
 # Seme di partita (v0.6.0): campo opzionale del menu per una nuova partita
 # con layout riproducibile; vuoto o non numerico => seme casuale (il core
@@ -164,6 +161,17 @@ var build_label: Label
 var menu_scroll: ScrollContainer
 var menu_center: CenterContainer
 var menu_contents: VBoxContainer
+var menu_settings_contents: VBoxContainer
+var menu_settings: Button
+var menu_settings_back: Button
+var menu_save_game: Button
+var menu_load_manual: Button
+var checkpoint_prompt: VBoxContainer
+var checkpoint_title: Label
+var checkpoint_message: Label
+var checkpoint_confirm: Button
+var checkpoint_cancel: Button
+var _checkpoint_action := ""
 
 
 # --- Helper puri responsivi (v0.6.0) -----------------------------------------
@@ -338,6 +346,7 @@ func _apply_top_bar_layout(portrait: bool) -> void:
 
 
 func _ready() -> void:
+	_sync_web_canvas_scale()
 	game = get_node("/root/Game")
 	game.save_failed.connect(_on_save_failed)
 	price_save_timer = Timer.new()
@@ -369,6 +378,8 @@ func _ready() -> void:
 	# Il segnale è guidato dal sistema: niente rifit a ogni frame (niente
 	# jitter), solo quando la size cambia davvero.
 	get_viewport().size_changed.connect(_apply_responsive_layout)
+	if OS.has_feature("web"):
+		get_viewport().size_changed.connect(_sync_web_canvas_scale, CONNECT_DEFERRED)
 	_apply_responsive_layout()
 	game.changed.connect(_on_changed)
 	_refresh()
@@ -391,8 +402,6 @@ func _ready() -> void:
 			_on_district_clicked(vt_modal)
 	if vt_modal.is_empty() and OS.get_environment("VT_DEMO").is_empty():
 		_show_menu()
-		if OS.get_environment("VT_LAB") == "1":
-			_open_delivery_lab()
 	# Smoke test portrait (v0.6.0): con VT_SMOKE_PORTRAIT=1 la finestra viene
 	# portata in verticale (430×930; stretch disattivato: viewport = finestra)
 	# e il gioco si chiude da solo dopo ~5 s: verifica best-effort che
@@ -717,48 +726,24 @@ func _build_menu() -> void:
 	seed_dice.pressed.connect(_on_seed_dice_pressed)
 	seed_row.add_child(seed_dice)
 	contents.add_child(seed_row)
-	menu_lab = Button.new()
-	menu_lab.text = "Prova il giro di consegne"
-	menu_lab.pressed.connect(_open_delivery_lab)
-	contents.add_child(menu_lab)
+	menu_save_game = Button.new()
+	menu_save_game.text = "Salva partita"
+	menu_save_game.pressed.connect(_request_checkpoint.bind("save"))
+	contents.add_child(menu_save_game)
+	menu_load_manual = Button.new()
+	menu_load_manual.text = "Carica salvataggio"
+	menu_load_manual.tooltip_text = "Riprendi lo slot manuale, separato dall’autosalvataggio."
+	menu_load_manual.pressed.connect(_request_checkpoint.bind("load"))
+	contents.add_child(menu_load_manual)
+	menu_settings = Button.new()
+	menu_settings.text = "Impostazioni"
+	menu_settings.pressed.connect(_set_menu_settings.bind(true))
+	contents.add_child(menu_settings)
 	menu_status = _label("", 14)
 	menu_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	contents.add_child(menu_status)
-
-	# Sezione Volume (v0.5.0): tre slider 0–100%, uno per evento sonoro.
-	# Ogni modifica aggiorna in tempo reale player ed etichetta; al rilascio
-	# dello slider (drag_ended) si fa sentire un ascolto d'esempio del suono
-	# e il file impostazioni viene riscritto UNA sola volta (debounce v0.6.0:
-	# niente scrittura a ogni tick del trascinamento).
-	var volume_title := _label("Volume", 16)
-	volume_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	volume_title.modulate = MapData.COL["highlight"]
-	contents.add_child(volume_title)
-	for tipo in SUONI_NOMI:
-		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 8)
-		var nome := _label(str(SUONI_NOMI[tipo]), 14)
-		nome.custom_minimum_size = Vector2(84, 0)
-		row.add_child(nome)
-		var slider := HSlider.new()
-		slider.min_value = 0.0
-		slider.max_value = 100.0
-		slider.step = 1.0
-		slider.value = float(_volumi[tipo]) * 100.0
-		slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		slider.custom_minimum_size = Vector2(110, 0)
-		slider.tooltip_text = "Volume di %s" % str(SUONI_NOMI[tipo]).to_lower()
-		# bind() accoda gli argomenti DOPO quelli del segnale: i parametri
-		# dei due handler sono quindi (valore, tipo).
-		slider.value_changed.connect(_on_volume_slider.bind(str(tipo)))
-		slider.drag_ended.connect(_on_volume_drag_ended.bind(str(tipo)))
-		row.add_child(slider)
-		var pct := _label("%d%%" % int(round(float(_volumi[tipo]) * 100.0)), 13)
-		pct.custom_minimum_size = Vector2(38, 0)
-		row.add_child(pct)
-		contents.add_child(row)
-		_volume_sliders[tipo] = slider
-		_volume_labels[tipo] = pct
+	_build_settings(card)
+	_build_checkpoint_prompt(card)
 
 	restart_confirm = ConfirmationDialog.new()
 	restart_confirm.title = "Nuova partita"
@@ -769,30 +754,142 @@ func _build_menu() -> void:
 	add_child(restart_confirm)
 
 
-func _open_delivery_lab() -> void:
-	if is_instance_valid(_delivery_lab):
-		return
-	menu_scroll.hide()
-	_delivery_lab = DeliveryLab.new()
-	_delivery_lab.closed.connect(_close_delivery_lab)
-	menu_root.add_child(_delivery_lab)
-	var layout: Dictionary = {}
-	if city_map != null and "_layout" in city_map:
-		var l = city_map._layout
-		if l is Dictionary:
-			layout = l
-	if _delivery_lab.has_method("setup"):
-		_delivery_lab.setup(game, layout)
+func _build_settings(card: PanelContainer) -> void:
+	var contents := VBoxContainer.new()
+	contents.add_theme_constant_override("separation", 14)
+	card.add_child(contents)
+	menu_settings_contents = contents
+	contents.hide()
+	var title := _label("Impostazioni", 24)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	contents.add_child(title)
+	# Sezione Volume (v0.5.0): tre slider 0–100%, uno per evento sonoro.
+	# Ogni modifica aggiorna in tempo reale player ed etichetta; al rilascio
+	# dello slider (drag_ended) si fa sentire un ascolto d'esempio del suono
+	# e il file impostazioni viene riscritto UNA sola volta (debounce v0.6.0:
+	# niente scrittura a ogni tick del trascinamento).
+	var volume_title := _label("Volume degli effetti", 16)
+	volume_title.modulate = MapData.COL["highlight"]
+	contents.add_child(volume_title)
+	for tipo in SUONI_NOMI:
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		var nome := _label(str(SUONI_NOMI[tipo]), 14)
+		nome.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(nome)
+		var slider := HSlider.new()
+		slider.min_value = 0.0
+		slider.max_value = 100.0
+		slider.step = 1.0
+		slider.value = float(_volumi[tipo]) * 100.0
+		slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		slider.tooltip_text = "Volume di %s" % str(SUONI_NOMI[tipo]).to_lower()
+		# bind() accoda gli argomenti DOPO quelli del segnale: i parametri
+		# dei due handler sono quindi (valore, tipo).
+		slider.value_changed.connect(_on_volume_slider.bind(str(tipo)))
+		slider.drag_ended.connect(_on_volume_drag_ended.bind(str(tipo)))
+		var pct := _label("%d%%" % int(round(float(_volumi[tipo]) * 100.0)), 13)
+		row.add_child(pct)
+		contents.add_child(row)
+		contents.add_child(slider)
+		_volume_sliders[tipo] = slider
+		_volume_labels[tipo] = pct
+
+	menu_settings_back = Button.new()
+	menu_settings_back.text = "Torna al menu"
+	menu_settings_back.pressed.connect(_set_menu_settings.bind(false))
+	contents.add_child(menu_settings_back)
 
 
-func _close_delivery_lab() -> void:
-	if not is_instance_valid(_delivery_lab):
+func _set_menu_settings(open: bool) -> void:
+	checkpoint_prompt.hide()
+	_checkpoint_action = ""
+	menu_settings_contents.visible = open
+	menu_contents.visible = not open
+	menu_scroll.scroll_vertical = 0
+	if open:
+		menu_settings_back.grab_focus()
+	else:
+		menu_settings.grab_focus()
+
+
+func _build_checkpoint_prompt(card: PanelContainer) -> void:
+	checkpoint_prompt = VBoxContainer.new()
+	checkpoint_prompt.add_theme_constant_override("separation", 14)
+	card.add_child(checkpoint_prompt)
+	checkpoint_prompt.hide()
+	checkpoint_title = _label("", 23)
+	checkpoint_prompt.add_child(checkpoint_title)
+	checkpoint_message = _label("", 16)
+	checkpoint_message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	checkpoint_prompt.add_child(checkpoint_message)
+	checkpoint_confirm = Button.new()
+	checkpoint_confirm.pressed.connect(_confirm_checkpoint)
+	checkpoint_prompt.add_child(checkpoint_confirm)
+	checkpoint_cancel = Button.new()
+	checkpoint_cancel.text = "Annulla"
+	checkpoint_cancel.pressed.connect(_close_checkpoint_prompt)
+	checkpoint_prompt.add_child(checkpoint_cancel)
+
+
+func _update_checkpoint_buttons() -> void:
+	menu_save_game.visible = playing
+	menu_load_manual.disabled = not game.has_manual_save()
+
+
+func _request_checkpoint(action: String) -> void:
+	if action == "save":
+		if not playing:
+			return
+		if not game.has_manual_save():
+			_store_checkpoint()
+			return
+	elif not game.has_manual_save():
 		return
-	_delivery_lab.hide()
-	_delivery_lab.queue_free()
-	_delivery_lab = null
-	menu_scroll.show()
-	menu_lab.grab_focus()
+	_checkpoint_action = action
+	var saving := action == "save"
+	checkpoint_title.text = "Sostituire il salvataggio?" if saving else "Caricare il salvataggio?"
+	checkpoint_message.text = "La copia manuale precedente verrà sostituita. L’autosalvataggio resta separato." if saving \
+			else "La partita corrente e l’autosalvataggio verranno sostituiti con la copia manuale."
+	checkpoint_confirm.text = "Sostituisci copia manuale" if saving else "Carica copia manuale"
+	menu_contents.hide()
+	menu_settings_contents.hide()
+	checkpoint_prompt.show()
+	menu_scroll.scroll_vertical = 0
+	checkpoint_cancel.grab_focus()
+
+
+func _close_checkpoint_prompt() -> void:
+	var action := _checkpoint_action
+	_checkpoint_action = ""
+	checkpoint_prompt.hide()
+	menu_contents.show()
+	if action == "save":
+		menu_save_game.grab_focus()
+	else:
+		menu_load_manual.grab_focus()
+
+
+func _store_checkpoint() -> void:
+	var err: Error = game.save_manual_game()
+	menu_status.text = "Partita salvata nella copia manuale." if err == OK \
+			else "Impossibile scrivere il salvataggio manuale. Riprova."
+	_update_checkpoint_buttons()
+
+
+func _confirm_checkpoint() -> void:
+	var action := _checkpoint_action
+	_close_checkpoint_prompt()
+	if action == "save":
+		_store_checkpoint()
+	elif action == "load":
+		save_notice.hide()
+		if game.load_manual_game() != OK:
+			menu_status.text = "Impossibile caricare la copia manuale. La partita corrente non è stata sostituita."
+			return
+		_auto_elapsed = 0.0
+		_enter_loaded_game()
+		_set_auto_day(false)
 
 
 # --- Layout responsivo (v0.6.0) ----------------------------------------------
@@ -801,6 +898,22 @@ func _close_delivery_lab() -> void:
 # telefono in verticale (es. 430×930), landscape su desktop. Chiamata
 # all'avvio e a ogni cambio di size del viewport (segnale size_changed:
 # evento del sistema, niente rifit a ogni frame → niente jitter).
+
+# Mantieni il backing buffer HiDPI per la nitidezza, ma usa le dimensioni
+# CSS per HUD, camera e bersagli touch. Vale anche per rotazione/resize.
+func _sync_web_canvas_scale() -> void:
+	if not OS.has_feature("web"):
+		return
+	var pixel_ratio: Variant = JavaScriptBridge.eval(
+			"(()=>{const c=document.getElementById('canvas');return c&&c.clientWidth?c.width/c.clientWidth:1;})()",
+			true)
+	if not (pixel_ratio is float or pixel_ratio is int) or not is_finite(float(pixel_ratio)):
+		return
+	var window := get_tree().root
+	var scale := clampf(float(pixel_ratio), 0.5, 8.0)
+	if not is_equal_approx(window.content_scale_factor, scale):
+		window.content_scale_factor = scale
+
 
 func _apply_responsive_layout() -> void:
 	_layout_responsive(get_viewport().get_visible_rect().size)
@@ -833,6 +946,8 @@ func _layout_responsive(vp_size: Vector2) -> void:
 	# (v0.7.0, audit grafico P1-1). Altezza al viewport: card centrata quando
 	# è più corta, scroll quando è più alta (ScrollContainer esterno).
 	menu_contents.custom_minimum_size.x = responsive_menu_width(vp_size)
+	menu_settings_contents.custom_minimum_size.x = menu_contents.custom_minimum_size.x
+	checkpoint_prompt.custom_minimum_size.x = menu_contents.custom_minimum_size.x
 	menu_center.custom_minimum_size.x = vp_size.x
 	menu_center.custom_minimum_size.y = vp_size.y
 
@@ -895,7 +1010,9 @@ func _show_menu() -> void:
 	menu_resume.text = "Torna alla partita" if playing else "Continua"
 	menu_resume.disabled = not playing and not saved
 	menu_status.text = "Nessun salvataggio disponibile." if menu_resume.disabled else ""
+	_update_checkpoint_buttons()
 	menu_root.show()
+	_set_menu_settings(false)
 	_sync_city_clock(true)
 	if menu_resume.disabled:
 		menu_new_game.grab_focus()
@@ -908,8 +1025,12 @@ func _resume_game() -> void:
 		if game.load_saved_game() != OK:
 			menu_status.text = "Impossibile caricare il salvataggio. Puoi provare di nuovo o iniziare una nuova partita."
 			return
-		playing = true
-		save_notice.hide()
+	_enter_loaded_game()
+
+
+func _enter_loaded_game() -> void:
+	playing = true
+	save_notice.hide()
 	menu_root.hide()
 	_refresh_clock_buttons()
 	_sync_city_clock(true)
@@ -1659,7 +1780,7 @@ func _new_modal_contents(dismissible := true) -> VBoxContainer:
 
 func _add_mobile_sheet_close(sheet: VBoxContainer, action: Callable) -> void:
 	var close := Button.new()
-	close.text = "✕"
+	close.text = "Chiudi"
 	close.tooltip_text = "Chiudi scheda"
 	close.custom_minimum_size = Vector2(44, 44)
 	close.size_flags_horizontal = Control.SIZE_SHRINK_END
@@ -1986,8 +2107,11 @@ func _hide_modal() -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if not event.is_action_pressed("ui_cancel"):
 		return
-	if is_instance_valid(_delivery_lab):
-		_close_delivery_lab()
+	if menu_root.visible and checkpoint_prompt.visible:
+		_close_checkpoint_prompt()
+		get_viewport().set_input_as_handled()
+	elif menu_root.visible and menu_settings_contents.visible:
+		_set_menu_settings(false)
 		get_viewport().set_input_as_handled()
 	elif panel.visible:
 		_hide_panel()

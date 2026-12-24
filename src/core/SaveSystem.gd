@@ -35,40 +35,78 @@ extends RefCounted
 # Recupero: se il salvataggio principale è corrotto o non valido si ripiega
 # sul backup (se valido) e si tenta di riparare il principale.
 #
-# Percorsi: user:// funziona nativo e su web. `save_path` è sovrascrivibile:
-# i test usano un percorso isolato per non toccare i dati del giocatore.
+# Percorsi: user:// funziona nativo e su web. `save_path` (autosave) e
+# `manual_save_path` (slot manuale, checkpoint esplicito del giocatore) sono
+# sovrascrivibili: i test usano percorsi isolati per non toccare i dati del
+# giocatore. Le due scritture sono indipendenti: autosave e manuale non si
+# toccano mai, tranne il ripristino del manuale, che copia however sullo slot
+# autosave (mai viceversa).
+#
+# Operazioni atomiche/backup parametriche: scrittura, backup e recupero sono
+# implementati una volta sola per percorso (_write_snapshot_at /
+# _load_snapshot_at / _repair_main_at); le API pubbliche sono thin wrapper sui
+# due slot, così autosave e manuale riusano la stessa logica senza swap
+# globale dei percorsi.
 # ---------------------------------------------------------------------------
 
 const SCHEMA_VERSION := 1
 const CareerRules := preload("res://src/core/CareerRules.gd")
 
-# Percorso del salvataggio principale (sovrascrivibile dai test).
+# Percorso del salvataggio principale (autosave, sovrascrivibile dai test).
 static var save_path := "user://vending_save.json"
+# Percorso dello slot manuale (checkpoint esplicito, sovrascrivibile dai
+# test): separato dall'autosave, nessuna delle due scritture tocca l'altra.
+static var manual_save_path := "user://vending_manual_save.json"
 
 
 # --- API ---------------------------------------------------------------------
 
 static func save_exists() -> bool:
-	return _file_exists(save_path) or _file_exists(_backup_path())
+	return _exists_any(save_path)
 
 
-# Scrittura atomica del salvataggio. Errore != OK => il salvataggio
-# precedente (se esisteva) è ancora intatto sul disco.
+# True se lo slot manuale esiste (principale o backup): la UI lo usa per
+# abilitare il pulsante di caricamento, indipendentemente dalla sessione.
+static func manual_save_exists() -> bool:
+	return _exists_any(manual_save_path)
+
+
+# Esistenza di uno slot (principale o backup) a un percorso dato.
+static func _exists_any(path: String) -> bool:
+	return _file_exists(path) or _file_exists(_backup_path(path))
+
+
+# Scrittura atomica del salvataggio principale (autosave). Errore != OK =>
+# il salvataggio precedente (se esisteva) è ancora intatto sul disco.
 static func write_snapshot(snapshot: Dictionary) -> Error:
+	return _write_snapshot_at(save_path, snapshot)
+
+
+# Scrittura atomica dello slot manuale: identica all'autosave ma su percorso
+# separato — l'autosave non viene mai toccato (né letto né riscritto).
+static func write_manual_snapshot(snapshot: Dictionary) -> Error:
+	return _write_snapshot_at(manual_save_path, snapshot)
+
+
+# Scrittura atomica parametrica di uno slot: file temporaneo -> il file
+# precedente a `path` diventa backup -> sostituzione. Se la sostituzione
+# fallisce il file precedente viene ripristinato: non si perdono mai
+# progressi.
+static func _write_snapshot_at(path: String, snapshot: Dictionary) -> Error:
 	var text := JSON.stringify(snapshot)
-	var err := _write_file(_temp_path(), text)
+	var err := _write_file(_temp_path(path), text)
 	if err != OK:
 		return err
-	var dir := save_path.get_base_dir()
+	var dir := path.get_base_dir()
 	var da := DirAccess.open(dir)
 	if da == null:
-		_remove(_temp_path())
+		_remove(_temp_path(path))
 		return ERR_CANT_OPEN
-	var save_name := save_path.get_file()
-	var temp_name := _temp_path().get_file()
-	var backup_name := _backup_path().get_file()
-	# Metti da parte il salvataggio corrente: se la sostituzione fallisce
-	# potremo ripristinarlo, senza perdere la partita precedente.
+	var save_name := path.get_file()
+	var temp_name := _temp_path(path).get_file()
+	var backup_name := _backup_path(path).get_file()
+	# Metti da parte il file corrente: se la sostituzione fallisce potremo
+	# ripristinarlo, senza perdere il contenuto precedente.
 	var backup_moved := false
 	if da.file_exists(save_name):
 		if da.file_exists(backup_name):
@@ -78,30 +116,43 @@ static func write_snapshot(snapshot: Dictionary) -> Error:
 	var rename_res: Error = da.rename(temp_name, save_name)
 	if rename_res == OK:
 		return OK
-	_remove(_temp_path())
+	_remove(_temp_path(path))
 	if backup_moved:
-		# Ripristina il salvataggio precedente: meglio tenerlo che perderlo.
+		# Ripristina il file precedente: meglio tenerlo che perderlo.
 		da.rename(backup_name, save_name)
 	return rename_res
 
 
-# Carica e valida il salvataggio. Ritorna:
+# Carica e valida il salvataggio principale (autosave). Ritorna:
 #   {"error": OK, "snapshot": {...}, "recovered": bool}
 # `recovered` è true se il principale era inutilizzabile e si è ripiegato
 # sul backup (in tal caso il principale viene riparato, best effort).
 static func load_snapshot() -> Dictionary:
+	return _load_snapshot_at(save_path)
+
+
+# Carica e valida lo slot manuale: stessa logica parametrica dell'autosave,
+# su percorso separato (il recupero dal backup ripara il principale manuale,
+# mai l'autosave).
+static func load_manual_snapshot() -> Dictionary:
+	return _load_snapshot_at(manual_save_path)
+
+
+# Lettura parametrica di uno slot: principale a `path`, con recupero dal
+# backup e riparazione best effort del principale.
+static func _load_snapshot_at(path: String) -> Dictionary:
 	var main_err := ERR_FILE_NOT_FOUND
-	if _file_exists(save_path):
-		var main := _read_snapshot(save_path)
+	if _file_exists(path):
+		var main := _read_snapshot(path)
 		if main["error"] == OK:
 			return main
 		main_err = main["error"]
-	if _file_exists(_backup_path()):
-		var bak := _read_snapshot(_backup_path())
+	if _file_exists(_backup_path(path)):
+		var bak := _read_snapshot(_backup_path(path))
 		if bak["error"] == OK:
-			push_warning("SaveSystem: salvataggio principale non utilizzabile (%s), recupero dal backup." \
-					% error_string(main_err))
-			_repair_main(bak["snapshot"])
+			push_warning("SaveSystem: salvataggio %s non utilizzabile (%s), recupero dal backup." \
+					% [path, error_string(main_err)])
+			_repair_main_at(path, bak["snapshot"])
 			bak["recovered"] = true
 			return bak
 	return {"error": main_err, "snapshot": {}, "recovered": false}
@@ -311,12 +362,12 @@ static func _read_snapshot(path: String) -> Dictionary:
 	return {"error": OK, "snapshot": data, "recovered": false}
 
 
-# Riparazione best effort del principale con i contenuti già validati del
-# backup. Se la riscrittura fallisce, il backup resta valido per il load
-# successivo: non si perdono comunque i progressi.
-static func _repair_main(snapshot: Dictionary) -> void:
-	if _write_file(save_path, JSON.stringify(snapshot)) != OK:
-		push_warning("SaveSystem: impossibile riparare il salvataggio principale (il backup resta valido).")
+# Riparazione best effort del principale di uno slot con i contenuti già
+# validati del backup. Se la riscrittura fallisce, il backup resta valido per
+# il load successivo: non si perdono comunque i progressi.
+static func _repair_main_at(path: String, snapshot: Dictionary) -> void:
+	if _write_file(path, JSON.stringify(snapshot)) != OK:
+		push_warning("SaveSystem: impossibile riparare il salvataggio %s (il backup resta valido)." % path)
 
 
 static func _write_file(path: String, content: String) -> Error:
@@ -343,9 +394,9 @@ static func _remove(path: String) -> void:
 		da.remove(path.get_file())
 
 
-static func _backup_path() -> String:
-	return save_path + ".bak"
+static func _backup_path(path: String) -> String:
+	return path + ".bak"
 
 
-static func _temp_path() -> String:
-	return save_path + ".tmp"
+static func _temp_path(path: String) -> String:
+	return path + ".tmp"

@@ -150,9 +150,32 @@ func _run() -> void:
 	if not app.menu_root.visible or not app.menu_resume.disabled:
 		_finish("Il menu iniziale deve proporre una nuova partita.")
 		return
+	for node in app.menu_root.find_children("*", "Button", true, false):
+		var button := node as Button
+		if button.text == "Prova il giro di consegne":
+			_finish("Il simulatore stradale non deve essere esposto nel menu.")
+			return
+	_click(app.menu_settings.get_global_rect().get_center())
+	await process_frame
+	if not app.menu_settings_contents.visible or app.menu_contents.visible or app._volume_sliders.size() != 3:
+		_finish("Impostazioni deve raccogliere i tre volumi in una schermata separata.")
+		return
+	_click(app.menu_settings_back.get_global_rect().get_center())
+	await process_frame
 	_click(app.menu_new_game.get_global_rect().get_center())
 	if app.menu_root.visible or not app.playing:
 		_finish("Il clic su Nuova partita non ha avviato il gioco.")
+		return
+	var day_before_settings: int = app.game.day
+	app.btn_menu.pressed.emit()
+	app.menu_settings.pressed.emit()
+	if not app.menu_settings_contents.is_visible_in_tree() or not app.playing:
+		_finish("Impostazioni deve essere accessibile dal menu mentre giochi.")
+		return
+	app.menu_settings_back.pressed.emit()
+	app.menu_resume.pressed.emit()
+	if app.menu_root.visible or app.game.day != day_before_settings:
+		_finish("Chiudere le impostazioni deve tornare alla stessa giornata.")
 		return
 
 	var map = app.city_map

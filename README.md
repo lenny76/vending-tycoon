@@ -22,7 +22,8 @@ La build web è automatica: a ogni push su `main`, GitHub Actions esporta il gio
 ## 🎮 Gameplay (prototipo)
 
 - Dal menu scegli **Nuova partita** o **Continua**: il gioco salva automaticamente i progressi. Sul web, il salvataggio resta nel browser in cui hai giocato.
-- **Prova il giro di consegne** apre un laboratorio separato dalla carriera: un furgone, tre distributori e una mattina da gestire. Prova **Avvia** con pausa e velocità 3×, oppure **Fine mattina** per vedere lo stesso giro risolto subito. Puoi cambiare la precedenza per le tappe non ancora partite.
+- **Menu → Salva partita** conserva una copia manuale separata. **Carica salvataggio** riprende quella copia dopo conferma; **Continua** usa l’autosalvataggio.
+- **Impostazioni** raccoglie i volumi degli effetti. È accessibile anche durante la partita da **Menu → Impostazioni**.
 - Le nuove partite si svolgono nella città **128×80**, con due ponti e 24 lotti servibili. Le locazioni hanno ritmi settimanali diversi: il Mercato ha più passaggio nel fine settimana, Università e Fabbrica nei feriali.
 - I **lotti edificabili** hanno un contorno tratteggiato. Clicca su uno per confrontare prezzo, mantenimento e posti per furgoni e operatori. Puoi acquistare una sede alla volta e rivenderla. Solo le coppie furgone–operatore riforniscono automaticamente i distributori.
 - La prima partita ti guida dalla concessione al primo giorno di vendite.
@@ -44,9 +45,9 @@ In PowerShell, dalla cartella del gioco:
 .\godot\Godot.exe --headless --path . --script tools/simula_consegne.gd -- --scenario tools/scenari/giro_con_supermercato.json --baseline demo --output rapporto.json
 ```
 
-Senza `--scenario` si usa lo stesso giro dimostrativo del laboratorio. `--baseline demo` (o il percorso di un secondo scenario) confronta costi, tempo di rientro e vendite perse sui clienti comuni. `--output` scrive JSON puro; se omesso il rapporto è stampato dopo l'intestazione di Godot.
+Senza `--scenario` si usa uno scenario dimostrativo. `--baseline demo` (o il percorso di un secondo scenario) confronta costi, tempo di rientro e vendite perse sui clienti comuni. `--output` scrive JSON puro; se omesso il rapporto è stampato dopo l'intestazione di Godot.
 
-Lo scenario indica il nodo sede (`depot`), il carico iniziale del furgone, gli orari in minuti dalla mezzanotte, la rete bidirezionale (`[nodoA, nodoB, minuti, km]`) e i clienti: nodo, scorte iniziali, prezzo e domanda a ogni quarto d'ora, con un picco facoltativo. Tempi e chilometri sono separati: puoi provare un ponte più lento senza cambiare la distanza. Il giro privilegia le vendite recuperabili per minuto di viaggio e scarico, compatibilmente con carico e rientro. Il saldo è quello del singolo giro, senza canoni o stipendi. Il laboratorio non altera i salvataggi.
+Lo scenario indica il nodo sede (`depot`), il carico iniziale del furgone, gli orari in minuti dalla mezzanotte, la rete bidirezionale (`[nodoA, nodoB, minuti, km]`) e i clienti: nodo, scorte iniziali, prezzo e domanda a ogni quarto d'ora, con un picco facoltativo. Tempi e chilometri sono separati: puoi provare un ponte più lento senza cambiare la distanza. Il giro privilegia le vendite recuperabili per minuto di viaggio e scarico, compatibilmente con carico e rientro. Il saldo è quello del singolo giro, senza canoni o stipendi. Lo strumento non altera i salvataggi.
 
 ## 📁 Struttura
 
@@ -65,7 +66,7 @@ tools/test_*.gd          test headless per interfaccia, concessioni, salvataggio
 
 ## 🗺️ Roadmap
 
-**Stato attuale: v0.8.5.** Usa la minimappa per spostare l’inquadratura e i pulsanti +/−, la rotellina o il gesto a due dita per zoomare. In verticale le schede occupano quasi tutta l’altezza disponibile. Dalla sede puoi comporre squadre, acquistare distributori da tenere in magazzino e consultare il consuntivo delle consegne. Il laboratorio stradale rimane una prova separata. I salvataggi della città 64×40 conservano il layout originale.
+**Stato attuale: v0.9.** La città distingue visivamente quartieri residenziali, commerciali e industriali. Usa la minimappa per spostare l’inquadratura e i pulsanti +/−, la rotellina o il gesto a due dita per zoomare. In verticale le schede occupano quasi tutta l’altezza disponibile e sul Web conservano testi leggibili anche a densità 3×. Dalla sede puoi comporre squadre, acquistare distributori da tenere in magazzino e consultare il consuntivo delle consegne. I salvataggi della città 64×40 conservano il layout originale.
 
 **Obiettivo v1.0:** una partita completa su Windows e web, in cui il giocatore parte con una sola macchina, costruisce una rete redditizia e raggiunge un traguardo chiaro. Durata di riferimento: 45–90 minuti, da confermare con i playtest.
 
@@ -79,7 +80,8 @@ tools/test_*.gd          test headless per interfaccia, concessioni, salvataggio
 | **v0.6.0 · Loop vero** | Asta a offerta libera nei bandi con range indicativo e pagamento first-price; stima di domanda per i prodotti preferiti; seme selezionabile dal menu; mappa a schermo intero su mobile verticale; reputazione più raggiungibile. | Il giocatore sceglie l'offerta capendo il rischio e la stima domanda aiuta a scegliere la location; su smartphone in portrait la mappa riempie lo schermo. |
 | **v0.7.0 · Leggibilità e mobile** | Audit grafico sistematico: interfaccia portrait a dimensione reale (scala 1:1), mappa verticale a schermo intero con pan, menu e modal centrati e opachi, testi secondari WCAG AA, target touch ≥44 px in verticale, identità prodotto sui distributori e texture dei quartieri calmata. | Su smartphone in portrait l'interfaccia è leggibile e la mappa riempie lo schermo; su desktop menu e pannelli sono centrati e opachi. |
 | **v0.8 · Città espansa** | Mappa 128×80, 12 strutture, transito per giorno della settimana e avanzamento automatico opzionale. | La nuova mappa è navigabile e ogni struttura è servibile; i salvataggi della città 64×40 conservano il layout. |
-| **v0.9 · Prima sede** | Lotti candidati, costi fissi, copertura in minuti di strada e primo giro automatico. | Prima di affittare si possono confrontare le sedi; ogni consegna saltata ha un motivo leggibile. |
+| **v0.9 · Salvataggi e leggibilità** | Copia manuale separata, menu Impostazioni, correzione della scala Web e quartieri riconoscibili. | Si può riprendere una copia manuale senza che l’autosalvataggio la sovrascriva; i modali restano leggibili a densità 3×. |
+| **v0.10 e successive · Crescita della sede** | Valutare trasferimento della sede e manutenzione della flotta senza reintrodurre la gestione degli itinerari. | Si può aumentare la capacità mantenendo la squadra e capire quanto costa un fermo. |
 | **v1.0 · Flotta e rilascio** | Autisti, più mezzi, contabilità completa, finale e playtest su Windows e web. | Sono sostenibili sia una rete centrale compatta sia una rete con deposito periferico. |
 
 **Aperture:** si parte con €1.200 e reputazione 50. Il budget copre Garage centrale, furgone, operatore e un distributore alla Palestra, comprese le scorte d’acqua e le spese del primo giorno. Restano €166 prima delle vendite. Puoi anche partire manualmente e investire nella sede più avanti.

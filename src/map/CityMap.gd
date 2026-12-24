@@ -53,6 +53,8 @@ const MACHINE_FRAME_SIZE := Vector2(32, 32)
 const DISTRICT_SIGN_SHEET := preload("res://assets/mappa/insegne.png")
 const BUILDING_ATLAS := preload("res://assets/ui/edifici_citta.svg")
 const NEIGHBORHOOD_ATLAS := preload("res://assets/ui/edifici_quartiere.svg")
+const URBAN_ATLAS := preload("res://assets/mappa/tessuto_quartieri.svg")
+const URBAN_CELL := Vector2(48, 48)
 const BUILDING_CELL := Vector2(72, 72)
 const BUILDING_FRAMES := {
 	"station": 0, "office": 1, "park": 2, "school": 3, "hospital": 4,
@@ -824,46 +826,94 @@ func _draw_river(c: CanvasItem) -> void:
 		x += step
 
 
-# Blocchi urbani interni v2: tessuto decorativo deterministico (edifici,
-# piazze, parcheggi) — nessun quartiere, nessuna gameplay.
+# I blocchi decorativi hanno una zona stabile; il seme cambia solo i
+# dettagli e non sposta attività, strade o bersagli cliccabili.
 func _draw_urban_blocks(c: CanvasItem) -> void:
 	var rng := RandomNumberGenerator.new()
-	rng.seed = 70000 + int(game.seed)
-	for b in _layout.get("blocks", []):
-		var lot: Rect2 = _tile_rect(b)
+	for block: Rect2 in _layout.get("blocks", []):
+		var lot := _tile_rect(block)
+		rng.seed = 70000 + int(game.seed) + int(block.position.x) * 157 + int(block.position.y) * 997
 		c.draw_rect(lot, MapData.COL["ground"].darkened(0.05))
-		var kind := rng.randi_range(0, 2)
-		match kind:
-			0:
-				_block_buildings(c, lot, rng)
-			1:
-				_block_plaza(c, lot, rng)
+		match MapData.block_zone_v2(block):
+			"residential":
+				_block_residential(c, lot, rng)
+			"commercial":
+				_block_commercial(c, lot, rng)
+			"industrial":
+				_block_industrial(c, lot, rng)
 			_:
-				_block_parking(c, lot, rng)
+				_block_plaza(c, lot, rng)
 
 
-func _block_buildings(c: CanvasItem, lot: Rect2, rng: RandomNumberGenerator) -> void:
-	var cols := maxi(2, floori(lot.size.x / 104.0))
-	var rows := maxi(1, floori(lot.size.y / 94.0))
-	var alley := 10.0
-	var cw := (lot.size.x - alley) / float(cols)
-	var ch := (lot.size.y - alley) / float(rows)
-	c.draw_rect(lot.grow(-5.0), Color8(58, 76, 69))
+func _block_residential(c: CanvasItem, lot: Rect2, rng: RandomNumberGenerator) -> void:
+	var inner := lot.grow(-8.0)
+	var cols := maxi(2, floori(inner.size.x / 59.0))
+	var rows := maxi(1, floori(inner.size.y / 74.0))
+	var cell := inner.size / Vector2(cols, rows)
+	c.draw_rect(inner, Color8(63, 83, 68))
+	for ry in range(rows):
+		var y := inner.position.y + (ry + 1) * cell.y - 5.0
+		c.draw_rect(Rect2(inner.position.x, y, inner.size.x, 3.0), Color8(125, 119, 96))
+		for rx in range(cols):
+			var yard := Rect2(inner.position + Vector2(rx, ry) * cell, cell).grow(-3.0)
+			c.draw_rect(yard, Color8(72, 94, 72) if (rx + ry) % 2 == 0 else Color8(67, 89, 72))
+			c.draw_rect(yard, Color8(89, 106, 79), false, 1.0)
+			var house := yard.position + Vector2(yard.size.x * 0.46, minf(yard.size.y * 0.47, 42.0))
+			c.draw_line(house, Vector2(house.x, y), Color8(121, 119, 100), 4.0)
+			_draw_urban_tile(c, house, minf(59.0, yard.size.x * 0.92), rng.randi_range(0, 2))
+			_draw_tree(c, yard.position + Vector2(yard.size.x - 16.0, 8.0), 1.05)
+
+
+func _block_commercial(c: CanvasItem, lot: Rect2, rng: RandomNumberGenerator) -> void:
+	var inner := lot.grow(-7.0)
+	var cols := maxi(2, floori(inner.size.x / 62.0))
+	var rows := 2 if inner.size.y >= 176.0 else 1
+	var cell := inner.size / Vector2(cols, rows)
+	c.draw_rect(inner, Color8(94, 96, 91))
+	for row in range(rows):
+		var top := inner.position.y + row * cell.y
+		var walk_y := top + cell.y - 28.0
+		c.draw_rect(Rect2(inner.position.x, walk_y, inner.size.x, 22.0), Color8(153, 145, 123))
+		c.draw_rect(Rect2(inner.position.x, walk_y + 20.0, inner.size.x, 2.0), Color8(200, 187, 156))
+		for col in range(cols):
+			var x := inner.position.x + (col + 0.5) * cell.x
+			var side := minf(82.0, minf(cell.x * 1.04, cell.y - 30.0))
+			var center := Vector2(x, walk_y - side * 0.30)
+			_draw_urban_tile(c, center, side, rng.randi_range(3, 5))
+			if (col + row) % 2 == 0:
+				_draw_tree(c, Vector2(x + cell.x * 0.26, walk_y + 4.0), 1.05)
+			if col + 1 < cols:
+				c.draw_line(Vector2(x + cell.x * 0.5, walk_y),
+						Vector2(x + cell.x * 0.5, walk_y + 20.0), Color8(119, 116, 105))
+
+
+func _block_industrial(c: CanvasItem, lot: Rect2, rng: RandomNumberGenerator) -> void:
+	var inner := lot.grow(-8.0)
+	var cols := maxi(1, floori(inner.size.x / 106.0))
+	var rows := 2 if inner.size.y >= 210.0 else 1
+	var cell := inner.size / Vector2(cols, rows)
+	c.draw_rect(inner, Color8(68, 77, 78))
+	c.draw_rect(inner, Color8(126, 128, 104), false, 2.0)
 	for ry in range(rows):
 		for rx in range(cols):
-			var cell := Rect2(lot.position + Vector2(rx * (cw + alley), ry * (ch + alley)),
-					Vector2(cw, ch))
-			if rng.randf() < 0.14:
-				_draw_tree(c, cell.get_center(), 1.5)
-				continue
-			var bld := cell.grow(-10.0)
-			if bld.size.x < 12.0 or bld.size.y < 12.0:
-				continue
-			var palette := [Color(0.76, 0.77, 0.78), Color(0.78, 0.67, 0.72), Color(0.78, 0.83, 0.69)]
-			var shade: Color = palette[rng.randi_range(0, palette.size() - 1)]
-			var place := _fit_building(bld, 84.0)
-			c.draw_rect(Rect2(place.get_center().x - 3, place.end.y - 7, 6, 14), Color8(115, 115, 100, 145))
-			_draw_building_frame(c, place, 15, shade)
+			var bay := Rect2(inner.position + Vector2(rx, ry) * cell, cell).grow(-5.0)
+			var lane_y := bay.end.y - 19.0
+			c.draw_rect(Rect2(bay.position.x, lane_y, bay.size.x, 17.0), Color8(48, 57, 63))
+			var side := minf(110.0, minf(bay.size.x, bay.size.y - 22.0))
+			_draw_urban_tile(c, Vector2(bay.get_center().x, lane_y - side * 0.40), side, rng.randi_range(6, 8))
+			for stall in range(2):
+				var x := bay.position.x + bay.size.x * float(stall + 1) / 3.0
+				c.draw_rect(Rect2(x - 8.0, lane_y, 16.0, 14.0), Color8(176, 154, 108), false, 1.0)
+				if rng.randf() < 0.58:
+					_draw_car(c, Vector2(x - 4.0, lane_y + 1.0), Color8(155, 161, 145))
+
+
+func _draw_urban_tile(c: CanvasItem, center: Vector2, side: float, frame: int) -> void:
+	@warning_ignore("integer_division")
+	var source := Vector2(frame % 3, frame / 3) * URBAN_CELL
+	var size := Vector2(side, side).floor()
+	c.draw_texture_rect_region(URBAN_ATLAS, Rect2((center - size * 0.5).floor(), size),
+			Rect2(source, URBAN_CELL))
 
 
 func _block_plaza(c: CanvasItem, lot: Rect2, rng: RandomNumberGenerator) -> void:
@@ -884,21 +934,6 @@ func _block_plaza(c: CanvasItem, lot: Rect2, rng: RandomNumberGenerator) -> void
 				continue
 			var p := border.position + Vector2(border.size.x * float(i) / columns, border.size.y * float(row))
 			_draw_tree(c, p - Vector2(7, 7), rng.randf_range(1.6, 2.3))
-
-
-func _block_parking(c: CanvasItem, lot: Rect2, rng: RandomNumberGenerator) -> void:
-	c.draw_rect(lot, MapData.COL["road"])
-	# Righe di stalli (tratti bianchi) e auto parcheggiate.
-	var y := lot.position.y + 10.0
-	while y < lot.end.y - 12.0:
-		var x := lot.position.x + 8.0
-		while x < lot.end.x - 10.0:
-			c.draw_rect(Rect2(x, y, 1.0, 12.0), Color8(158, 169, 166, 100))
-			if rng.randf() < 0.24:
-				var col: Color = CAR_COLS[rng.randi_range(0, CAR_COLS.size() - 1)]
-				_draw_car(c, Vector2(x + 4.0, y + 2.0), col.darkened(0.17))
-			x += 15.0
-		y += 25.0
 
 
 func _draw_tree(c: CanvasItem, p: Vector2, scale := 1.0) -> void:

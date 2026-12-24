@@ -9,9 +9,16 @@ extends SceneTree
 # esplicito, seme casuale di default, salvataggi legacy senza "seed",
 # rifiuto dei semi non validi e ripristino del seme su scrittura fallita.
 #
-# Usa un percorso ISOLATO sotto la user data dir (univoco per run, mai
-# user://vending_save.json) e lo ripulisce a fine test: non tocca i dati
-# del giocatore.
+# Copre infine lo SLOT MANUALE (checkpoint esplicito, separato
+# dall'autosave): scrittura/lettura isolata, autosave e save_game che non
+# toccano il manuale, nuova partita che preserva lo slot manuale, ripristino
+# che copia atomicamente la copia manuale sull'autosave (applicata una sola
+# volta via changed), manuale corrotto/legacy/assente e fallimenti di
+# scrittura senza perdita di partita o slot.
+#
+# Usa percorsi ISOLATI sotto la user data dir (univoci per run, mai
+# user://vending_save.json né user://vending_manual_save.json) e li ripulisce
+# a fine test: non toccano i dati del giocatore.
 # ---------------------------------------------------------------------------
 
 var _failures := 0
@@ -24,6 +31,7 @@ func _init() -> void:
 	print("=== Test salvataggio ===")
 	_base = OS.get_user_data_dir() + "/vt_test_salvataggio_%d" % Time.get_ticks_usec()
 	SaveSystem.save_path = _base + ".json"
+	SaveSystem.manual_save_path = _base + "_manual.json"
 	_cleanup_files()
 
 	_test_nessun_salvataggio()
@@ -38,6 +46,12 @@ func _init() -> void:
 	_test_seme_legacy_assente()
 	_test_seme_non_valido()
 	_test_seme_ripristinato_su_fallimento()
+	_test_slot_manuale_scrivi_lee()
+	_test_autosave_non_tocca_manuale()
+	_test_ripristino_manuale_aggiorna_autosave()
+	_test_manuale_corrotto_stato_invariato()
+	_test_manuale_legacy()
+	_test_manuale_fallimenti_scrittura()
 
 	_cleanup_files()
 	print("=== Fine test: %d fallimenti ===" % _failures)
@@ -379,6 +393,219 @@ func _test_seme_ripristinato_su_fallimento() -> void:
 	_check(g2.seed == 777, "seme persistito intatto (777)")
 
 
+# --- Slot manuale (checkpoint esplicito, separato dall'autosave) ---------------
+
+func _test_slot_manuale_scrivi_lee() -> void:
+	print("-- Slot manuale: scrittura e lettura isolata --")
+	_cleanup_files()
+	var g = _new_game()
+	_check(g.has_manual_save() == false, "has_manual_save: false senza file manuale")
+	_check(g.save_manual_game() == OK, "save_manual_game prima di start: no-op OK")
+	_check(g.has_manual_save() == false, "no-op manuale: nessun file creato")
+	_check(g.start_new_game() == OK, "start_new_game: OK")
+	_check(g.has_saved_game() == true, "start: autosave presente")
+	_check(g.has_manual_save() == false, "start_new_game: non crea lo slot manuale")
+	g.cash = 5000.0
+	g.submit_bid("station", g.rival_bid("station"))
+	g.buy_machine("station")
+	var auto_before := _read_raw(SaveSystem.save_path)
+	_changed_events = 0
+	var err: Error = g.save_manual_game()
+	_check(err == OK, "save_manual_game: OK")
+	_check(_changed_events == 0, "save_manual_game: non emette changed")
+	_check(g.has_manual_save() == true, "has_manual_save: true dopo la scrittura manuale")
+	_check(_file_exists(SaveSystem.manual_save_path), "file manuale creato")
+	_check(_read_raw(SaveSystem.save_path) == auto_before, \
+			"scrittura manuale: autosave intatto byte per byte")
+	var manual: Variant = JSON.parse_string(_read_raw(SaveSystem.manual_save_path))
+	_check(typeof(manual) == TYPE_DICTIONARY, "file manuale: JSON valido")
+	if typeof(manual) == TYPE_DICTIONARY:
+		_check(SaveSystem.validate_snapshot(manual) == OK, "manuale: snapshot valido")
+		_check(int(manual.get("day", -1)) == g.day, "manuale: giorno persistito")
+		_check(is_equal_approx(float(manual.get("cash", -1.0)), g.cash), "manuale: cassa persistita")
+		var station_saved := false
+		for entry in manual.get("locations", []):
+			if String(entry.get("id", "")) == "station" and bool(entry.get("unlocked", false)):
+				station_saved = true
+		_check(station_saved, "manuale: concessione stazione persistita")
+
+
+func _test_autosave_non_tocca_manuale() -> void:
+	print("-- Autosave e save_game: non toccano lo slot manuale --")
+	_cleanup_files()
+	var g = _new_game()
+	_check(g.start_new_game() == OK, "start_new_game: OK")
+	g.cash = 5000.0
+	g.submit_bid("station", g.rival_bid("station"))
+	g.buy_machine("station")
+	_check(g.save_manual_game() == OK, "save_manual_game: OK")
+	var manual_before := _read_raw(SaveSystem.manual_save_path)
+	# Autosave via "changed".
+	g.restock("station")
+	_check(g.has_saved_game() == true, "autosave riscritto dalla mutazione")
+	_check(_read_raw(SaveSystem.manual_save_path) == manual_before, \
+			"autosave su changed: slot manuale invariato")
+	# Autosave via advance_day.
+	g.advance_day()
+	_check(_read_raw(SaveSystem.manual_save_path) == manual_before, \
+			"advance_day: slot manuale invariato")
+	# Salvataggio esplicito (come a fine modifica prezzo).
+	g.set_price("station", 1.75)
+	_check(g.save_game() == OK, "save_game: OK")
+	_check(_read_raw(SaveSystem.manual_save_path) == manual_before, \
+			"save_game: slot manuale invariato")
+	# Nuova partita: preserva lo slot manuale (solo l'autosave viene riscritto).
+	_check(g.start_new_game(4242) == OK, "start_new_game(4242): OK")
+	_check(g.has_manual_save() == true, "nuova partita: slot manuale preservato")
+	_check(_read_raw(SaveSystem.manual_save_path) == manual_before, \
+			"nuova partita: file manuale invariato")
+
+
+func _test_ripristino_manuale_aggiorna_autosave() -> void:
+	print("-- Ripristino manuale: copia atomica sull'autosave --")
+	_cleanup_files()
+	var g = _new_game()
+	_check(g.start_new_game(999) == OK, "start_new_game(999): OK")
+	g.cash = 5000.0
+	g.submit_bid("station", g.rival_bid("station"))
+	g.buy_machine("station")
+	g.restock("station")
+	_check(g.save_manual_game() == OK, "save_manual_game: OK")
+	var saved_day: int = g.day
+	var saved_cash: float = g.cash
+	var manual_before := _read_raw(SaveSystem.manual_save_path)
+	# L'autosave diverge dalla copia manuale (giorno e cassa avanzano).
+	g.cash += 123.0
+	g.advance_day()
+	_check(_read_raw(SaveSystem.save_path) != manual_before, \
+			"autosave divergente prima del ripristino")
+	# Nuova istanza: ripristino dallo slot manuale.
+	var g2 = _new_game()
+	_changed_events = 0
+	var err: Error = g2.load_manual_game()
+	_check(err == OK, "load_manual_game: OK")
+	_check(_changed_events == 1, "load_manual_game: changed emesso una volta")
+	_check(g2.day == saved_day, "ripristino: giorno della copia manuale")
+	_check(is_equal_approx(g2.cash, saved_cash), "ripristino: cassa della copia manuale")
+	_check(g2.seed == 999, "ripristino: seme della copia manuale")
+	_check(bool(g2._location("station")["unlocked"]) == true, "ripristino: concessione applicata")
+	var m = g2._location("station")["machine"]
+	_check(m != null and int(m["stock"]) == GameData.MACHINE_CAPACITY, \
+			"ripristino: distributore rifornito applicato")
+	# La copia atomica ha aggiornato l'autosave: ricaricabile da lì.
+	var auto_snap: Variant = JSON.parse_string(_read_raw(SaveSystem.save_path))
+	var manual_snap: Variant = JSON.parse_string(_read_raw(SaveSystem.manual_save_path))
+	_check(auto_snap == manual_snap, "ripristino: autosave aggiornato alla copia manuale")
+	var g3 = _new_game()
+	_check(g3.load_saved_game() == OK, "dopo il ripristino: load_saved_game legge l'autosave aggiornato")
+	_check(g3.day == saved_day and is_equal_approx(g3.cash, saved_cash), \
+			"dopo il ripristino: autosave con lo stato manuale")
+	# Lo slot manuale resta intatto dopo il ripristino.
+	_check(_read_raw(SaveSystem.manual_save_path) == manual_before, \
+			"ripristino: slot manuale intatto")
+
+
+func _test_manuale_corrotto_stato_invariato() -> void:
+	print("-- Slot manuale corrotto/assente: errore, stato e autosave intatti --")
+	_cleanup_files()
+	var g = _new_game()
+	_check(g.start_new_game() == OK, "start_new_game: OK")
+	var auto_before := _read_raw(SaveSystem.save_path)
+	g.cash = 4242.0
+	# JSON non valido.
+	_write_raw(SaveSystem.manual_save_path, "{manuale{{{")
+	var manual_before := _read_raw(SaveSystem.manual_save_path)
+	_changed_events = 0
+	var err: Error = g.load_manual_game()
+	_check(err != OK, "manuale corrotto: load_manual_game errore (%s)" % error_string(err))
+	_check(g.cash == 4242.0 and g.day == 1, "manuale corrotto: stato invariato")
+	_check(_changed_events == 0, "manuale corrotto: nessun changed emesso")
+	_check(_read_raw(SaveSystem.save_path) == auto_before, "manuale corrotto: autosave intatto")
+	_check(_read_raw(SaveSystem.manual_save_path) == manual_before, \
+			"manuale corrotto: file manuale non toccato dal load")
+	# JSON valido ma schema non valido.
+	var snap := _minimal_snapshot()
+	snap["day"] = 0
+	_write_raw(SaveSystem.manual_save_path, JSON.stringify(snap))
+	err = g.load_manual_game()
+	_check(err == ERR_FILE_CORRUPT, "manuale schema non valido: rifiutato")
+	_check(g.cash == 4242.0 and g.day == 1, "manuale schema non valido: stato invariato")
+	_check(_changed_events == 0, "manuale schema non valido: nessun changed emesso")
+	# Slot manuale assente: errore, nessun effetto collaterale.
+	_cleanup_files()
+	err = g.load_manual_game()
+	_check(err != OK, "manuale assente: load_manual_game errore (%s)" % error_string(err))
+	_check(g.cash == 4242.0 and g.day == 1, "manuale assente: stato invariato")
+	_check(_changed_events == 0, "manuale assente: nessun changed emesso")
+	_check(g.has_manual_save() == false, "manuale assente: has_manual_save false")
+
+
+func _test_manuale_legacy() -> void:
+	print("-- Slot manuale legacy: snapshot senza 'seed' --")
+	_cleanup_files()
+	var g = _new_game()
+	_check(g.start_new_game(31337) == OK, "start_new_game(31337): OK")
+	g.cash = 5000.0
+	g.submit_bid("station", g.rival_bid("station"))
+	_check(g.save_manual_game() == OK, "save_manual_game: OK")
+	# Rimuovo la chiave "seed": presento uno slot manuale in formato v0.4.x.
+	var parsed: Variant = JSON.parse_string(_read_raw(SaveSystem.manual_save_path))
+	_check(typeof(parsed) == TYPE_DICTIONARY and parsed.has("seed"), \
+			"legacy: 'seed' presente prima della rimozione")
+	if typeof(parsed) == TYPE_DICTIONARY:
+		parsed.erase("seed")
+		_write_raw(SaveSystem.manual_save_path, JSON.stringify(parsed))
+	var g2 = _new_game()
+	g2.seed = 777  # valore in memoria: il load legacy deve riportarlo a 0
+	_changed_events = 0
+	var err: Error = g2.load_manual_game()
+	_check(err == OK, "manuale legacy: load OK")
+	_check(_changed_events == 1, "manuale legacy: changed emesso una volta")
+	_check(g2.seed == 0, "manuale legacy: seme 0 (compatibilità v0.4.x)")
+	_check(g2.day == g.day, "manuale legacy: stesso giorno")
+	_check(is_equal_approx(g2.cash, g.cash), "manuale legacy: stessa cassa")
+	_check(bool(g2._location("station")["unlocked"]) == true, \
+			"manuale legacy: concessione stazione intatta")
+
+
+func _test_manuale_fallimenti_scrittura() -> void:
+	print("-- Slot manuale: scrittura/copia fallite non perdono nulla --")
+	_cleanup_files()
+	var g = _new_game()
+	_check(g.start_new_game(2024) == OK, "start_new_game: OK")
+	g.cash = 5000.0
+	g.submit_bid("station", g.rival_bid("station"))
+	_check(g.save_manual_game() == OK, "salvataggio manuale di riferimento: OK")
+	var good_manual := SaveSystem.manual_save_path
+	var good_auto := SaveSystem.save_path
+	# a) Scrittura manuale su percorso non scrivibile: lo slot precedente
+	# resta intatto e caricabile.
+	SaveSystem.manual_save_path = OS.get_user_data_dir() + "/vt_test_dir_assente_%d" % Time.get_ticks_usec() + "/manual.json"
+	var err: Error = g.save_manual_game()
+	_check(err != OK, "save_manual_game su percorso non scrivibile: errore (%s)" % error_string(err))
+	_check(_file_exists(good_manual), "fallimento scrittura: file manuale precedente intatto sul disco")
+	SaveSystem.manual_save_path = good_manual
+	var g2 = _new_game()
+	_check(g2.load_manual_game() == OK, "slot manuale precedente ancora caricabile dopo il fallimento")
+	_check(is_equal_approx(g2.cash, g.cash), "stato manuale precedente intatto (cassa del riferimento)")
+	# b) Copia sull'autosave non scrivibile: memoria, slot manuale e
+	# autosave precedente restano intatti.
+	SaveSystem.save_path = OS.get_user_data_dir() + "/vt_test_dir_assente_%d" % Time.get_ticks_usec() + "/save.json"
+	var manual_before := _read_raw(good_manual)
+	var auto_before := _read_raw(good_auto)
+	g2.cash = 111.0
+	_changed_events = 0
+	err = g2.load_manual_game()
+	_check(err != OK, "load_manual_game con autosave non scrivibile: errore (%s)" % error_string(err))
+	_check(_changed_events == 0, "copia fallita: nessun changed emesso")
+	_check(g2.cash == 111.0 and g2.day == g.day, "copia fallita: stato di memoria invariato")
+	SaveSystem.save_path = good_auto
+	_check(_read_raw(good_manual) == manual_before, "copia fallita: slot manuale intatto")
+	_check(_read_raw(good_auto) == auto_before, "copia fallita: autosave precedente intatto")
+	# Dopo il ripristino del percorso, il manuale resta utilizzabile.
+	_check(g2.load_manual_game() == OK, "manuale ancora caricabile dopo i fallimenti")
+
+
 # --- Helper ------------------------------------------------------------------
 
 func _new_game():
@@ -418,7 +645,8 @@ func _file_exists(path: String) -> bool:
 
 
 func _cleanup_files() -> void:
-	for p in [SaveSystem.save_path, SaveSystem.save_path + ".bak", SaveSystem.save_path + ".tmp"]:
+	for p in [SaveSystem.save_path, SaveSystem.save_path + ".bak", SaveSystem.save_path + ".tmp", \
+			SaveSystem.manual_save_path, SaveSystem.manual_save_path + ".bak", SaveSystem.manual_save_path + ".tmp"]:
 		if _file_exists(p):
 			var da := DirAccess.open(p.get_base_dir())
 			if da != null:
