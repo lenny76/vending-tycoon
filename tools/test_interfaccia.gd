@@ -1033,15 +1033,37 @@ func _run() -> void:
 				% app.modal_panel.get_child(0).get_child_count())
 		return
 
-	# Squadra consegne (senza scroll interno nel caso tipico).
+	# Squadra consegne (senza scroll interno nel caso tipico). Issue #25: il
+	# controllo di fit si fa con un tecnico in forza (riga in più + voce
+	# costi «tecnici»), il caso più alto del modal; poi lo si congeda per
+	# non alterare il resto del test.
 	app._hide_modal()
+	if not game.manage_hq("hire_tech"):
+		_finish("Fixture issue #25: impossibile assumere un tecnico per il modal Squadra.")
+		return
 	app._show_hq_site("hq_centro")
 	app._show_delivery_team("hq_centro")
 	await process_frame
 	await process_frame
 	fit_err = _modal_fit_error(app)
 	if not fit_err.is_empty():
-		_finish("Squadra consegne (issue #7): " + fit_err)
+		_finish("Squadra consegne con tecnico (issue #7/#25): " + fit_err)
+		return
+	# Issue #25: il modal Squadra offre anche assunzione e congedo tecnici
+	# (stesso pattern degli operatori: pulsanti secondari con preview).
+	var hire_tech_btn := _find_button(app.modal_panel, "Assumi tecnico")
+	var dismiss_tech_btn := _find_button(app.modal_panel, "Congeda tecnico")
+	if hire_tech_btn == null or dismiss_tech_btn == null:
+		_finish("Il modal Squadra deve offrire «Assumi tecnico» e «Congeda tecnico» (issue #25).")
+		return
+	if not hire_tech_btn.disabled or dismiss_tech_btn.disabled:
+		_finish("Con un tecnico in forza «Assumi tecnico» deve essere disabilitato (limite lotto) e «Congeda tecnico» attivo (issue #25).")
+		return
+	if not _modal_has_text(app, "Tecnici 1/1"):
+		_finish("Il modal Squadra deve mostrare «Tecnici 1/1» con il tecnico assunto (issue #25).")
+		return
+	if not game.manage_hq("dismiss_tech"):
+		_finish("Fixture issue #25: impossibile congedare il tecnico.")
 		return
 
 	# Magazzino distributori (senza scroll interno nel caso tipico).

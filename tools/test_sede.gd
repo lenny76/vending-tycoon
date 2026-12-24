@@ -78,6 +78,30 @@ func _run() -> void:
 	if preview != null:
 		preview.pressed.emit()
 		_check(_has_label(app, "Nessun distributore da rifornire"), "la capacità spiega perché non ci sono consegne")
+		# Issue #25: il riepilogo squadra conta i tecnici e li assume/congeda
+		# dal medesimo modal (assunzione → verifica → congedo, per non sporcare
+		# i controlli successivi sulla cassa).
+		_check(_has_label(app, "Tecnici 0/1"), "il riepilogo della squadra mostra i tecnici del Garage centrale")
+		var tech_cash := float(game.cash)
+		var hire_tech := _button(app, "Assumi tecnico")
+		_check(hire_tech != null and not hire_tech.disabled, "si può assumere un tecnico dalla sede")
+		if hire_tech != null:
+			hire_tech.pressed.emit()
+		_check(game.hq_technicians == 1 and is_equal_approx(game.cash, tech_cash - GameData.TECHNICIAN_HIRE_COST),
+				"il tecnico si assume una volta sola e addebita il costo di assunzione")
+		_check(_has_label(app, "tecnici €%.2f" % GameData.TECHNICIAN_WAGE),
+				"la riga dei costi della sede include la componente tecnici")
+		_check(_has_label(app, "€%.2f/giorno" % game.hq_daily_cost()),
+				"il totale testuale dei costi coincide con hq_daily_cost()")
+		var hire_tech_again := _button(app, "Assumi tecnico")
+		_check(hire_tech_again != null and hire_tech_again.disabled,
+				"il Garage centrale non può ospitare due tecnici")
+		var dismiss_tech := _button(app, "Congeda tecnico")
+		_check(dismiss_tech != null and not dismiss_tech.disabled,
+				"con un tecnico in forza il congedo è disponibile")
+		if dismiss_tech != null:
+			dismiss_tech.pressed.emit()
+		_check(game.hq_technicians == 0, "il tecnico si congeda dalla sede")
 		var back := _button(app, "Torna alla sede")
 		_check(back != null, "si può tornare alla sede dalla squadra")
 		if back != null:
@@ -159,6 +183,13 @@ func _run() -> void:
 			_check(game.manage_warehouse("sell")
 					and is_equal_approx(game.cash, full_cash + GameData.MACHINE_WAREHOUSE_RESALE),
 					"la rivendita di una macchina inutilizzata restituisce il valore dichiarato")
+			# Issue #25: assunto poco fa, il tecnico resta FUORI dal resale
+			# della sede (che conta solo lotto, furgoni e macchine) e viene
+			# azzerato dalla vendita.
+			var tech_cash_before := float(game.cash)
+			_check(game.manage_hq("hire_tech") and game.hq_technicians == 1
+					and is_equal_approx(game.cash, tech_cash_before - GameData.TECHNICIAN_HIRE_COST),
+					"il tecnico assunto prima della vendita addebita il costo di assunzione")
 			var cash_before_sale := float(game.cash)
 			var site_resale := float(GameData.HQ_SITES["hq_centro"]["price"]) * GameData.HQ_RESALE_FRACTION \
 					+ GameData.VEHICLE_RESALE + GameData.MACHINE_WAREHOUSE_RESALE
@@ -166,6 +197,8 @@ func _run() -> void:
 					and is_equal_approx(game.cash, cash_before_sale + site_resale)
 					and game._location("office")["machine"] != null,
 					"vendere la sede liquida il magazzino senza rimuovere i distributori installati")
+			_check(game.hq_technicians == 0,
+					"la vendita della sede azzera i tecnici senza includerli nel resale (issue #25)")
 		else:
 			_check(false, "azione per acquistare un distributore dal magazzino")
 	_check_starter_budget(game)

@@ -34,6 +34,7 @@ func _init() -> void:
 	_test_domanda_stesso_prodotto()
 	_test_reputazione()
 	_test_giusto_deterministico()
+	_test_guasto_per_usura()
 	_test_slot_setters_remove()
 	_test_consegne_multi_macchina()
 	_test_location_product_demands()
@@ -278,6 +279,8 @@ func _test_reputazione() -> void:
 
 
 # --- 5. Guasto deterministico ------------------------------------------------
+# Il sorteggio è legato alla condizione POST-usura del giorno (issue #24):
+# qui si riproduce la chiamata della simulazione con la condizione finale.
 
 func _test_giusto_deterministico() -> void:
 	print("-- Guasto deterministico --")
@@ -294,12 +297,49 @@ func _test_giusto_deterministico() -> void:
 	loc["machines"][0]["condition"] = 24.0
 	loc["machines"][1]["condition"] = 24.0
 	g.advance_day()
-	var exp0: bool = g._breakdown_roll("gym")
-	var exp1: bool = g._breakdown_roll("gym#1")
+	# Condizione post-usura (la stessa valutata dalla simulazione dopo il
+	# wear): il sorteggio deterministico deve combaciare con la simulazione.
+	var exp0: bool = g._breakdown_roll("gym", float(loc["machines"][0]["condition"]))
+	var exp1: bool = g._breakdown_roll("gym#1", float(loc["machines"][1]["condition"]))
 	_check(bool(loc["machines"][0]["broken"]) == exp0,
 		"slot 0 usa il seed di locazione (atteso %s)" % str(exp0))
 	_check(bool(loc["machines"][1]["broken"]) == exp1,
 		"slot 1 usa il seed id#1 (atteso %s)" % str(exp1))
+
+
+# --- 5b. Guasto legato all'usura (issue #24) ----------------------------------
+
+func _test_guasto_per_usura() -> void:
+	print("-- Guasto per usura --")
+	# Probabilità di guasto in funzione della condizione: nulla sopra la
+	# soglia, interpolazione lineare fino al massimo a condizione 0.
+	_check(GameData.breakdown_chance(60.0) == 0.0, "condizione 60: rischio nullo")
+	_check(GameData.breakdown_chance(50.0) == 0.0, "condizione 50 (soglia): rischio nullo")
+	_check(is_equal_approx(GameData.breakdown_chance(25.0), 0.15),
+		"condizione 25: 15% (come il vecchio tasso fisso sotto soglia)")
+	_check(is_equal_approx(GameData.breakdown_chance(0.0), GameData.BREAKDOWN_MAX_CHANCE),
+		"condizione 0: rischio massimo")
+	_check(is_equal_approx(GameData.breakdown_chance(-5.0), GameData.BREAKDOWN_MAX_CHANCE),
+		"condizione negativa: clamp al rischio massimo")
+	# Il sorteggio segue la probabilità: condizioni più consumate => più
+	# guasti su 2000 giorni (stessa sequenza di semi, condizioni diverse).
+	var g = _new_game()
+	var counts := {}
+	for cond in [60.0, 45.0, 25.0, 10.0, 0.0]:
+		var hits := 0
+		for d in range(1, 2001):
+			g.day = d
+			if g._breakdown_roll("gym", cond):
+				hits += 1
+		counts[cond] = hits
+	_check(int(counts[60.0]) == 0, "condizione 60: nessun guasto in 2000 giorni")
+	_check(int(counts[45.0]) < int(counts[25.0]),
+		"condizione 25 produce più guasti della 45 (%d < %d)" % [int(counts[25.0]), int(counts[45.0])])
+	_check(int(counts[25.0]) < int(counts[10.0]),
+		"condizione 10 produce più guasti della 25 (%d < %d)" % [int(counts[10.0]), int(counts[25.0])])
+	_check(int(counts[10.0]) < int(counts[0.0]),
+		"condizione 0 produce più guasti della 10 (%d < %d)" % [int(counts[0.0]), int(counts[10.0])])
+	_check(int(counts[25.0]) > 0, "condizione 25: almeno un guasto in 2000 giorni")
 
 
 # --- 6. Slot, set_price, restock, repair, remove_machine ---------------------

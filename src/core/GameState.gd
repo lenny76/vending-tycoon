@@ -107,6 +107,10 @@ var world_version := GameData.LEGACY_WORLD
 var hq_site_id := ""
 var hq_vehicles := 0
 var hq_staff := 0
+# Tecnici (issue #25): ogni tecnico ripara automaticamente UNA macchina
+# guasta al giorno (costo REPAIR_COST in cassa). Posti limitati dalla sede
+# (GameData.HQ_SITES[...].technicians); azzerati alla vendita della sede.
+var hq_technicians := 0
 # Distributori pronti in magazzino (issue #21/#22): limitati dai posti del
 # lotto sede (GameData.HQ_SITES[...].storage) e persistiti nel campo
 # "hq_machines" dello snapshot. I distributori si aggiungono alle locazioni
@@ -192,6 +196,7 @@ func start_new_game(seed: int = 0) -> Error:
 	var previous_hq := hq_site_id
 	var previous_vehicles := hq_vehicles
 	var previous_staff := hq_staff
+	var previous_technicians := hq_technicians
 	var previous_machines := hq_machines
 	var previous_priorities: Dictionary = delivery_priorities.duplicate()
 	var previous_report: Dictionary = last_delivery_report.duplicate(true)
@@ -210,6 +215,7 @@ func start_new_game(seed: int = 0) -> Error:
 		hq_site_id = previous_hq
 		hq_vehicles = previous_vehicles
 		hq_staff = previous_staff
+		hq_technicians = previous_technicians
 		hq_machines = previous_machines
 		delivery_priorities = previous_priorities
 		last_delivery_report = previous_report
@@ -326,6 +332,9 @@ func _apply_loaded_snapshot(snapshot: Dictionary) -> void:
 	hq_site_id = String(snapshot.get("hq_site_id", ""))
 	hq_vehicles = int(snapshot.get("hq_vehicles", 0))
 	hq_staff = int(snapshot.get("hq_staff", 0))
+	# Tecnici (issue #25): campo OPZIONALE. Assente (salvataggi precedenti
+	# alla slice tecnici) => 0.
+	hq_technicians = int(snapshot.get("hq_technicians", 0))
 	# Distributori pronti in magazzino: campo OPZIONALE (assente => 0,
 	# salvataggi precedenti alla slice "magazzino").
 	hq_machines = int(snapshot.get("hq_machines", 0))
@@ -346,6 +355,7 @@ func _reset_state() -> void:
 	hq_site_id = ""
 	hq_vehicles = 0
 	hq_staff = 0
+	hq_technicians = 0
 	hq_machines = 0
 	delivery_priorities.clear()
 	last_delivery_report = {}
@@ -398,6 +408,7 @@ func _build_snapshot() -> Dictionary:
 		"hq_site_id": hq_site_id,
 		"hq_vehicles": hq_vehicles,
 		"hq_staff": hq_staff,
+		"hq_technicians": hq_technicians,
 		"hq_machines": hq_machines,
 		"locations": locs,
 		"finanze": _serialize_finanze(),
@@ -895,6 +906,7 @@ func sell_hq(site_id: String) -> bool:
 	hq_site_id = ""
 	hq_vehicles = 0
 	hq_staff = 0
+	hq_technicians = 0
 	hq_machines = 0
 	# Consuntivo consegne: senza sede non c'è giro, mai un riepilogo obsoleto.
 	last_delivery_report = {}
@@ -910,7 +922,8 @@ func hq_cost_7d() -> float:
 
 func hq_daily_cost() -> float:
 	var offer := hq_offer(hq_site_id)
-	return float(offer.get("upkeep", 0.0)) + hq_vehicles * GameData.VEHICLE_UPKEEP + hq_staff * GameData.STAFF_WAGE
+	return float(offer.get("upkeep", 0.0)) + hq_vehicles * GameData.VEHICLE_UPKEEP \
+			+ hq_staff * GameData.STAFF_WAGE + hq_technicians * GameData.TECHNICIAN_WAGE
 
 
 func manage_warehouse(action: String, preview := false) -> bool:
@@ -983,6 +996,19 @@ func manage_hq(action: String, preview := false) -> bool:
 			text = "Operatore congedato"
 			if not preview:
 				hq_staff -= 1
+		"hire_tech":
+			if hq_technicians >= int(offer["technicians"]) or cash < GameData.TECHNICIAN_HIRE_COST:
+				return false
+			delta = -GameData.TECHNICIAN_HIRE_COST
+			text = "Tecnico assunto"
+			if not preview:
+				hq_technicians += 1
+		"dismiss_tech":
+			if hq_technicians <= 0:
+				return false
+			text = "Tecnico congedato"
+			if not preview:
+				hq_technicians -= 1
 		_:
 			return false
 	if not preview:
@@ -1285,6 +1311,37 @@ func repair(location_id: String, slot := 0) -> void:
 	changed.emit()
 
 
+# Riparazione automatica dei tecnici (issue #25): ogni tecnico assunto
+# ripara UNA macchina guasta al giorno (le prime in ordine di locazione e
+# slot), al costo REPAIR_COST in cassa, con la stessa contabilità della
+# riparazione manuale (manutenzione della locazione). Se i fondi non
+# bastano per la riparazione in corso la catena si interrompe: la cassa non
+# va mai in negativo (bancarotta). Nessun tecnico => nessun effetto.
+func _auto_repair_technicians() -> void:
+	if hq_technicians <= 0:
+		return
+	var remaining := hq_technicians
+	for loc in locations:
+		if remaining <= 0:
+			return
+		var machines: Array = loc["machines"] if loc.has("machines") else []
+		for m in machines:
+			if remaining <= 0:
+				return
+			if not bool(m["broken"]):
+				continue
+			if cash < GameData.REPAIR_COST:
+				_log("Fondi insufficienti per la riparazione automatica del tecnico (€%.2f)." % GameData.REPAIR_COST)
+				return
+			cash -= GameData.REPAIR_COST
+			var rec := _finance_record(String(loc["id"]))
+			rec["maintenance"] = float(rec["maintenance"]) + GameData.REPAIR_COST
+			m["condition"] = 100.0
+			m["broken"] = false
+			_log("Tecnico: macchina riparata a %s (-€%.2f)." % [loc["name"], GameData.REPAIR_COST])
+			remaining -= 1
+
+
 # --- Simulazione del giorno ------------------------------------------------
 
 # Costo totale delle consegne automatiche del giorno corrente (scorte +
@@ -1431,6 +1488,9 @@ func advance_day() -> void:
 		if hq_cost > 0.0:
 			var hq_record := _finance_record(HQ_FINANCE_ID)
 			hq_record["maintenance"] = hq_cost
+	# Riparazioni automatiche dei tecnici (issue #25): dopo i debiti del
+	# giorno, prima del riepilogo. La cassa non può andare in negativo.
+	_auto_repair_technicians()
 	_prune_finanze()
 	var hq_line := " · sede €%.2f" % hq_cost if hq_cost > 0.0 else ""
 	if _day_delivery_cost > 0.0:
@@ -1474,10 +1534,12 @@ func _simulate_machine(loc: Dictionary) -> float:
 	m["stock"] = int(m["stock"]) - sales
 	m["condition"] = clampf(float(m["condition"]) - GameData.WEAR_PER_DAY - float(sales) * GameData.WEAR_PER_SALE, 0.0, 100.0)
 
-	# Rischio guasto quando la macchina è molto consumata. Il sorteggio è
-	# deterministico per (giorno, locazione) — come rival_bid — così la
-	# simulazione (e i test headless) è riproducibile: niente randf() globale.
-	if float(m["condition"]) < 25.0 and _breakdown_roll(String(loc["id"])):
+	# Rischio guasto legato all'usura (issue #24): la probabilità cresce al
+	# calare della condizione POST-usura (nulla sopra BREAKDOWN_SAFE_CONDITION).
+	# Il sorteggio è deterministico per (giorno, locazione) — come rival_bid —
+	# così la simulazione (e i test headless) è riproducibile: niente randf()
+	# globale.
+	if GameData.breakdown_chance(float(m["condition"])) > 0.0 and _breakdown_roll(String(loc["id"]), float(m["condition"])):
 		m["broken"] = true
 		_log("La macchina di %s si è rotta! Ripara al più presto." % loc["name"])
 
@@ -1618,8 +1680,10 @@ func _simulate_location_multi(loc: Dictionary) -> float:
 			revenue += float(sales) * maxf(float(m["price"]), 0.01)
 			m["stock"] = int(m["stock"]) - sales
 			m["condition"] = clampf(float(m["condition"]) - GameData.WEAR_PER_DAY - float(sales) * GameData.WEAR_PER_SALE, 0.0, 100.0)
-			# Rischio guasto: seed per (giorno, locazione, slot).
-			if float(m["condition"]) < 25.0 and _breakdown_roll(_machine_breakdown_id(loc, s)):
+			# Rischio guasto legato all'usura (issue #24): seed per
+			# (giorno, locazione, slot), probabilità dalla condizione
+			# post-usura della macchina.
+			if GameData.breakdown_chance(float(m["condition"])) > 0.0 and _breakdown_roll(_machine_breakdown_id(loc, s), float(m["condition"])):
 				m["broken"] = true
 				_log("La macchina di %s si è rotta! Ripara al più presto." % loc["name"])
 		if int(m["stock"]) == 0:
@@ -1641,14 +1705,16 @@ func _machine_breakdown_id(loc: Dictionary, slot: int) -> String:
 	return "%s#%d" % [String(loc["id"]), slot]
 
 
-# Sorteggio guasto deterministico: stesso (giorno, locazione) => stesso
-# esito, così save/load e simulazioni headless sono riproducibili. Stessa
-# idea di rival_bid: seed = combinazione di giorno e hash della locazione.
-func _breakdown_roll(loc_id: String) -> bool:
+# Sorteggio guasto deterministico: stesso (giorno, locazione, condizione)
+# => stesso esito, così save/load e simulazioni headless sono riproducibili.
+# Stessa idea di rival_bid: seed = combinazione di giorno e hash della
+# locazione; la probabilità dipende dalla condizione POST-usura della
+# macchina (issue #24, GameData.breakdown_chance).
+func _breakdown_roll(loc_id: String, condition: float) -> bool:
 	var rng := RandomNumberGenerator.new()
 	var h: int = absi(String(loc_id).hash())
 	rng.seed = (day * 7919 + h) % 2147483647
-	return rng.randf() < 0.15
+	return rng.randf() < GameData.breakdown_chance(condition)
 
 
 # --- Previsione di domanda (v0.6.0, proposta sola-lettura) ----------------------

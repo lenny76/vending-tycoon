@@ -28,6 +28,11 @@ extends RefCounted
 # restano validi; se presenti, la loro forma è validata prima di applicare
 # lo snapshot. SCHEMA_VERSION resta 1.
 #
+# Da issue #25 lo snapshot include inoltre il campo OPZIONALE "hq_technicians"
+# (tecnici assunti per la riparazione automatica: assente => 0, come i campi
+# "hq_vehicles"/"hq_staff"): se presente deve essere un intero in
+# [0, posti del lotto sede]. SCHEMA_VERSION resta 1.
+#
 # Scrittura atomica: file temporaneo -> il salvataggio precedente diventa
 # backup -> sostituzione del file principale. Se la sostituzione fallisce il
 # salvataggio precedente viene ripristinato: non si perdono mai progressi.
@@ -215,7 +220,7 @@ static func validate_snapshot(data: Variant) -> Error:
 	var machines: Variant = dict.get("hq_machines", 0)
 	if not _is_int(machines) or int(machines) < 0 or int(machines) > int(site.get("storage", 0)):
 		return ERR_FILE_CORRUPT
-	for key in ["vehicles", "staff"]:
+	for key in ["vehicles", "staff", "technicians"]:
 		var count: Variant = dict.get("hq_" + key, 0)
 		if not _is_int(count) or int(count) < 0 or int(count) > int(site.get(key, 0)):
 			return ERR_FILE_CORRUPT

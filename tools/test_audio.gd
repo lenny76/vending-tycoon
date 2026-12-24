@@ -231,7 +231,10 @@ func _test_trigger(app) -> void:
 	mac["condition"] = 10.0
 	var giorno_guasto := -1
 	for d in range(int(game.day) + 1, int(game.day) + 200):
-		if _roll_core("station", d):
+		# Condizione prudenziale 10.0: la condizione post-usura del giorno è
+		# <= 10, quindi la probabilità reale è >= quella di 10.0 e un hit
+		# qui è un hit certo nel core.
+		if _roll_core("station", d, 10.0):
 			giorno_guasto = d
 			break
 	_check(giorno_guasto > 0, "trovato un giorno con rottura certa (sorteggio core replicato)")
@@ -264,13 +267,14 @@ func _check_volumi_player(app, tipo: String, volume: float) -> void:
 
 
 # Replica del sorteggio guasto del core (GameState._breakdown_roll): stesso
-# seed (giorno, hash della locazione), stessa soglia. Serve al test per
-# trovare un giorno in cui la rottura è certa, senza toccare il core.
-func _roll_core(loc_id: String, giorno: int) -> bool:
+# seed (giorno, hash della locazione), stessa probabilità dalla condizione
+# (issue #24, GameData.breakdown_chance). Serve al test per trovare un giorno
+# in cui la rottura è certa, senza toccare il core.
+func _roll_core(loc_id: String, giorno: int, condition: float) -> bool:
 	var rng := RandomNumberGenerator.new()
 	var h: int = absi(String(loc_id).hash())
 	rng.seed = (giorno * 7919 + h) % 2147483647
-	return rng.randf() < 0.15
+	return rng.randf() < GameData.breakdown_chance(condition)
 
 
 func _write_file(path: String, content: String) -> void:

@@ -1696,7 +1696,17 @@ func _build_machine_ui(vbox: VBoxContainer, loc: Dictionary, m: Dictionary, slot
 		broken_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		broken_note.modulate = COL_WARN
 		vbox.add_child(broken_note)
-	elif float(m["condition"]) < 30.0:
+		if int(game.hq_technicians) > 0:
+			# Issue #25: con un tecnico in forza la riparazione automatica
+			# arriva a fine giornata; resta possibile riparare a mano subito.
+			var tech_note := _label("Tecnico in forza: riparazione automatica al prossimo giorno (€%.2f)." % GameData.REPAIR_COST, 12)
+			tech_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			tech_note.modulate = COL_OK
+			vbox.add_child(tech_note)
+	elif float(m["condition"]) < GameData.BREAKDOWN_SAFE_CONDITION:
+		# Issue #24: il rischio di guasto cresce al calare della condizione
+		# sotto la soglia di sicurezza (50%): l'avviso accompagna tutta la
+		# fascia a rischio, non solo la soglia storica del 30%.
 		var wear_note := _label("Usura elevata: rischio guasto, valuta una riparazione.", 12)
 		wear_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		wear_note.modulate = COL_ALERT
@@ -2185,21 +2195,35 @@ func _show_delivery_team(site_id: String) -> void:
 	var report: Dictionary = game.delivery_capacity(tomorrow)
 	var contents := _new_modal_contents()
 	contents.add_child(_label("Squadra · %s" % offer["name"], MODAL_TITLE_SIZE))
-	# Sintesi compatta fuori da scroll (issue #7): righe unite e separazione 4.
+	# Sintesi compatta fuori da scroll (issue #7/#23): righe unite e
+	# separazione ridotta (2) per lasciare posto ai pulsanti tecnici (issue
+	# #25) e restare entro i 490 px del modal anche con registro consegne.
 	var summary_box := VBoxContainer.new()
-	summary_box.add_theme_constant_override("separation", 3)
+	summary_box.add_theme_constant_override("separation", 2)
 	contents.add_child(summary_box)
+	# La componente tecnici compare SOLO con tecnici in forza (issue #25):
+	# a 0 il testo resta identico a prima e il totale coincide comunque con
+	# game.hq_daily_cost() (che include sempre il wage dei tecnici).
+	var cost_line := "€%.2f/giorno: sede €%.2f + flotta €%.2f + stipendi €%.2f" % [
+		game.hq_daily_cost(), offer["upkeep"], game.hq_vehicles * GameData.VEHICLE_UPKEEP,
+		game.hq_staff * GameData.STAFF_WAGE]
+	if int(game.hq_technicians) > 0:
+		cost_line += " + tecnici €%.2f" % (int(game.hq_technicians) * GameData.TECHNICIAN_WAGE)
 	var lines := PackedStringArray([
-		"Furgoni %d/%d · Operatori %d/%d · Squadre attive %d" % [
-			game.hq_vehicles, offer["vehicles"], game.hq_staff, offer["staff"], report["teams"]],
-		"€%.2f/giorno: sede €%.2f + flotta €%.2f + stipendi €%.2f" % [
-			game.hq_daily_cost(), offer["upkeep"], game.hq_vehicles * GameData.VEHICLE_UPKEEP,
-			game.hq_staff * GameData.STAFF_WAGE],
+		"Furgoni %d/%d · Operatori %d/%d · Tecnici %d/%d · Squadre attive %d" % [
+			game.hq_vehicles, offer["vehicles"], game.hq_staff, offer["staff"],
+			int(game.hq_technicians), int(offer["technicians"]), report["teams"]],
+		cost_line,
 		"Giorno %d · %d/%d clienti coperti · %d/%d unità richieste" % [tomorrow,
 			int(report["requested"]) - report["missed"].size(), report["requested"], report["units"], report["needed"]],
 		"Capacità al giorno: %d fermate, %d unità · scorte stimate €%.2f." % [
 			report["max_stops"], report["max_units"], report["cost"]],
 	])
+	if int(game.hq_technicians) > 0:
+		# Issue #25: la riparazione automatica è spiegata SOLO con un tecnico
+		# in forza: con 0 tecnici la riga è rumore e il modal resta compatto
+		# (issue #23) anche quando il registro consegne è lungo.
+		lines.append("Ogni tecnico ripara una macchina guasta al giorno (€%.2f a riparazione)." % GameData.REPAIR_COST)
 	if int(report["requested"]) == 0:
 		lines.append("Nessun distributore da rifornire.")
 	elif int(report["teams"]) == 0:
@@ -2221,15 +2245,21 @@ func _show_delivery_team(site_id: String) -> void:
 		var row := _label(line, 13)
 		row.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		summary_box.add_child(row)
-	# Azioni della squadra raggruppate (separazione 4, niente scroll interno).
+	# Azioni della squadra raggruppate (separazione 2, niente scroll interno):
+	# con operatori e tecnici (issue #25) sei pulsanti devono restare nel
+	# modal 500×490 insieme al registro consegne.
 	var actions := VBoxContainer.new()
-	actions.add_theme_constant_override("separation", 4)
+	actions.add_theme_constant_override("separation", 2)
 	contents.add_child(actions)
 	for choice in [
 		["buy_van", "Compra furgone · €%.2f" % GameData.VEHICLE_PRICE],
 		["sell_van", "Vendi furgone · +€%.2f" % GameData.VEHICLE_RESALE],
 		["hire", "Assumi operatore · €%.2f" % GameData.STAFF_HIRE_COST],
 		["dismiss", "Congeda operatore"],
+		# Issue #25: tecnici per le riparazioni automatiche (stesso pattern
+		# degli operatori: preview per lo stato dei pulsanti, limite del lotto).
+		["hire_tech", "Assumi tecnico · €%.2f" % GameData.TECHNICIAN_HIRE_COST],
+		["dismiss_tech", "Congeda tecnico"],
 	]:
 		var button := Button.new()
 		button.text = choice[1]
