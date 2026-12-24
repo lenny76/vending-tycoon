@@ -6,9 +6,9 @@ const PRODUCT_ICON_SIZE := Vector2(16, 16)
 const PRODUCT_ICON_ORDER := ["water", "soda", "coffee", "snack", "energy", "sandwich"]
 # Pagina della repo per il link del menu (issue #16).
 const REPO_URL := "https://github.com/lenny76/vending-tycoon"
-# Sheet degli stati del distributore (stesso asset usato dalla mappa):
+# Foglio degli stati del distributore (stesso asset usato dalla mappa):
 # frame 0 = operativa, 1 = senza scorte, 2 = guasta.
-const MACHINE_SHEET := preload("res://assets/prototipi/distributore_tre_stati.png")
+const MACHINE_SHEET := preload("res://assets/prototipi/distributore_moderno.png")
 const MACHINE_FRAME_SIZE := Vector2(32, 32)
 const CityRhythm := preload("res://src/core/CityRhythm.gd")
 const CityActivity := preload("res://src/CityActivity.gd")

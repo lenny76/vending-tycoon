@@ -48,9 +48,10 @@ const SWITCH_CHANCE := 0.4        # probabilità di cambiare strada a un incroci
 const SWITCH_COOLDOWN := 0.6      # s di attesa prima di un altro cambio (niente oscillazioni)
 const LANE_MARGIN := 6.0          # i segmenti corsia restano dentro i bordi strada
 const LANE_OFF := 9.0             # offset laterale massimo del passante dal centro strada
-const MACHINE_SHEET := preload("res://assets/prototipi/distributore_tre_stati.png")
+const MACHINE_SHEET := preload("res://assets/prototipi/distributore_moderno.png")
 const MACHINE_FRAME_SIZE := Vector2(32, 32)
-const DISTRICT_SIGN_SHEET := preload("res://assets/mappa/insegne.png")
+const MACHINE_CELL_SIZE := Vector2(256, 256)
+const DISTRICT_SIGN_SHEET := preload("res://assets/prototipi/insegne_moderno.png")
 const BUILDING_ATLAS := preload("res://assets/ui/edifici_citta.svg")
 const NEIGHBORHOOD_ATLAS := preload("res://assets/ui/edifici_quartiere.svg")
 const URBAN_ATLAS := preload("res://assets/mappa/tessuto_quartieri.svg")
@@ -68,11 +69,13 @@ const NEIGHBORHOOD_FRAMES := {
 	"hotel": 10, "coworking": 11,
 }
 const DISTRICT_SIGN_SIZE := Vector2(24, 24)
+const DISTRICT_SIGN_CELL_SIZE := Vector2(128, 128)
 const DISTRICT_SIGN_FRAMES := {
 	"station": 0, "office": 1, "hospital": 2, "park": 3, "school": 4, "gym": 5,
 }
-const CITIZEN_SHEET := preload("res://assets/mappa/passanti.png")
+const CITIZEN_SHEET := preload("res://assets/mappa/passanti_moderno.png")
 const CITIZEN_FRAME_SIZE := Vector2(8, 8)
+const CITIZEN_CELL_SIZE := Vector2(64, 64)
 const MapLayerScript := preload("res://src/map/MapLayer.gd")
 
 # Palette urbana v2 (facciate dei blocchi decorativi, auto, alberi).
@@ -1328,7 +1331,7 @@ func _draw_machine(c: CanvasItem, pad: Rect2, m: Dictionary) -> void:
 	elif int(m["stock"]) == 0:
 		frame = 1
 	var top_left := pad.get_center() - MACHINE_FRAME_SIZE / 2.0
-	var source := Rect2(Vector2(frame * MACHINE_FRAME_SIZE.x, 0), MACHINE_FRAME_SIZE)
+	var source := Rect2(Vector2(frame * MACHINE_CELL_SIZE.x, 0), MACHINE_CELL_SIZE)
 	c.draw_rect(Rect2(top_left + Vector2(1, 25), Vector2(30, 12)), Color(0.05, 0.08, 0.12, 0.85))
 	c.draw_texture_rect_region(MACHINE_SHEET, Rect2(top_left, MACHINE_FRAME_SIZE), source)
 
@@ -1453,7 +1456,7 @@ func _draw_citizens(c: CanvasItem) -> void:
 	for ct in _citizens:
 		var center: Vector2 = ct["pos"]
 		var frame := int((_walk_clock + float(ct["walk_offset"])) * 8.0) % 2
-		var source := Rect2(Vector2(frame * CITIZEN_FRAME_SIZE.x, 0), CITIZEN_FRAME_SIZE)
+		var source := Rect2(Vector2(frame * CITIZEN_CELL_SIZE.x, 0), CITIZEN_CELL_SIZE)
 		c.draw_texture_rect_region(CITIZEN_SHEET, Rect2(center - CITIZEN_FRAME_SIZE / 2.0, CITIZEN_FRAME_SIZE), source)
 
 
@@ -1513,7 +1516,7 @@ func _draw_district_label(c: CanvasItem, d: Dictionary) -> void:
 		sign_pos = Vector2(pos.x - DISTRICT_SIGN_SIZE.x - 4.0, label_y + 5.0)
 		if DISTRICT_SIGN_FRAMES.has(d["id"]):
 			var frame: int = DISTRICT_SIGN_FRAMES[d["id"]]
-			var source := Rect2(Vector2(frame * DISTRICT_SIGN_SIZE.x, 0), DISTRICT_SIGN_SIZE)
+			var source := Rect2(Vector2(frame * DISTRICT_SIGN_CELL_SIZE.x, 0), DISTRICT_SIGN_CELL_SIZE)
 			c.draw_texture_rect_region(DISTRICT_SIGN_SHEET, Rect2(sign_pos, DISTRICT_SIGN_SIZE), source)
 		else:
 			_draw_procedural_sign(c, String(d["id"]), sign_pos, col)

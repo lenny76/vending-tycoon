@@ -18,7 +18,9 @@ Le novità e le correzioni rilevanti per chi gioca vengono raccolte sotto **In s
 
 ## In sviluppo
 
-- **Grafica flat moderno (in arrivo):** nuovi asset (guida palette, distributore 3 stati, 24 insegne, passanti, tiles) per l'integrazione della mappa; la città diventa "flat con profondità" (ombrature morbide, palette moderna armonizzata).
+- **Integrazione grafica flat moderno (parziale):** i fogli moderni `distributore_moderno.png` (3 stati), `insegne_moderno.png` (24) e `passanti_moderno.png` (8 varianti) sostituiscono gli asset 8-bit nei draw di macchine, insegne e cittadini (le celle 256x256/128x128/64x64 vengono scalate alle dimensioni di gioco); il resto (tiles, guida palette) resta da integrare.
+- **Nuovi asset città viva (creati):** LED di stato sui distributori (`assets/prototipi/led_stato.png`: attivo/scariche basse/guasto), popup fluttuante «+€» (`assets/ui/popup_plus_euro.png`) e acqua animata con riflessi in movimento (`assets/mappa/acqua_moderno.png`, 4 frame). L'integrazione di questi asset nel rendering è ancora da fare (issue #18).
+- **Grafica flat moderno (in arrivo):** guida palette, tiles e resto dell'integrazione della mappa; la città diventa "flat con profondità" (ombrature morbide, palette moderna armonizzata).
 - **Città viva (in arrivo):** LED di stato sui distributori, pop-up vendite, acqua animata, ciclo giorno/notte, folla che segue il ritmo città, nuvole/pioggia.
 
 ## 0.9 - 2026-12-24
