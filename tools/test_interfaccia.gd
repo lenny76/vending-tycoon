@@ -39,10 +39,12 @@ extends SceneTree
 #     N passaggi/giorno · Distributori k/max», selettore slot con prodotto/
 #     scorte/stato, comandi (prodotto, scorte, prezzo, riparazione) sullo
 #     slot selezionato, domanda per prodotto con «non coperto»/preferiti e
-#     bacino condiviso senza raddoppio, CTA «Installa distributore» /
-#     «Installa dal magazzino», «Rimuovi distributore» con rimborso €175,
-#     riga «Posti: fino a N distributori» in bando/accordo, conteggio totale
-#     distributori nella vista Rete e lista magazzino con k<max.
+#     bacino condiviso senza raddoppio, CTA «Installa dal magazzino»
+#     (installazione gratuita dal magazzino, issue #21), «Rimuovi
+#     distributore» che riporta la macchina in magazzino senza rimborso
+#     (issue #22), riga «Posti: fino a N distributori» in bando/accordo,
+#     conteggio totale distributori nella vista Rete e lista magazzino con
+#     k<max.
 #
 # Usa un percorso di salvataggio ISOLATO (univoco per run) e lo ripulisce a
 # fine test: non tocca i dati del giocatore.
@@ -377,13 +379,33 @@ func _run() -> void:
 		_finish("Dopo il rinnovo dalla vista Rete il modal deve chiudersi.")
 		return
 
-	# Seconda città cliccabile: concede la locazione, poi piazza la macchina.
+	# Seconda città cliccabile (issue #21): il click su un lotto attivo senza
+	# distributori apre il PANNELLO (niente più acquisto diretto dalla mappa);
+	# l'installazione passa dal magazzino della sede.
 	app._hide_modal()
 	_click(station_point)
-	_click(station_point)
+	if not app.panel.visible:
+		_finish("Il clic sulla mappa non ha aperto il pannello della Stazione.")
+		return
+	if game._location("station")["machine"] != null:
+		_finish("Il click sulla mappa non deve installare distributori in diretta (issue #21).")
+		return
+	# Fixture (issue #21): un distributore pronto in magazzino, come dopo
+	# l'acquisto nella Sede → «Magazzino distributori».
+	game.hq_machines += 1
+	app._rebuild_panel()
+	var install_station := _find_button(app.panel, "Installa dal magazzino")
+	if install_station == null or install_station.disabled:
+		_finish("Con una macchina a magazzino il pannello deve offrire «Installa dal magazzino» (issue #21).")
+		return
+	var cash_station: float = game.cash
+	install_station.pressed.emit()
 	var machine: Dictionary = game._location("station")["machine"]
 	if machine.is_empty():
-		_finish("I clic sulla mappa non hanno piazzato il distributore alla Stazione.")
+		_finish("L'installazione dal magazzino non ha piazzato il distributore alla Stazione.")
+		return
+	if not is_equal_approx(game.cash, cash_station):
+		_finish("Installare dal magazzino non deve addebitare la cassa (issue #21).")
 		return
 	# Issue #12: il pannello può contenere più OptionButton (catalogo prodotti
 	# e priorità consegne); il catalogo si riconosce dal numero di voci.
@@ -960,6 +982,7 @@ func _run() -> void:
 	if not bool(game._location("gym")["unlocked"]):
 		_finish("Fixture modali (issue #7): impossibile attivare la concessione Palestra.")
 		return
+	game.manage_warehouse("buy")  # issue #21: distributore pronto in magazzino
 	game.buy_machine("gym")
 	if game._location("gym")["machine"] == null:
 		_finish("Fixture modali (issue #7): impossibile installare il distributore.")
@@ -1086,13 +1109,14 @@ func _run() -> void:
 		_finish("Dopo il ri-acquisto il tasto «Sede» deve tornare visibile (issue #15).")
 		return
 
-	# --- Multi-distributore per locazione (issue #12) --------------------------
+	# --- Multi-distributore per locazione (issue #12/#21/#22) -------------------
 	# Partita dedicata (seme 777): accordo alla Palestra (2 slot) e sede per
 	# il magazzino. Copre intestazione k/max, selettore slot, comandi per slot,
 	# domanda (coperta / non coperta / preferiti, bacino condiviso senza
-	# raddoppio), CTA di installazione (cassa e magazzino), rimozione con
-	# rimborso e conferma, limite di slot, riga «Posti» del bando e conteggio
-	# totale della vista Rete.
+	# raddoppio), installazione gratuita dal magazzino (CTA disabilitata con
+	# rinvio alla Sede a magazzino vuoto), rimozione con ritorno in magazzino
+	# (nessun rimborso in cassa), limite di slot, riga «Posti» del bando e
+	# conteggio totale della vista Rete.
 	app._hide_modal()
 	app._hide_panel()
 	app.seed_input.text = "777"
@@ -1111,7 +1135,9 @@ func _run() -> void:
 		_finish("Fixture issue #12: la Palestra deve avere 2 slot (trovati %d)." % gym_max)
 		return
 
-	# k=0: intestazione con potenziale e slot, domanda «non coperto», CTA cassa.
+	# k=0: intestazione con potenziale e slot, domanda «non coperto»; a
+	# magazzino vuoto la CTA «Installa dal magazzino» è disabilitata e
+	# rimanda all'acquisto dalla Sede (issue #21: nessun acquisto in cassa).
 	app._on_machine_clicked("gym")
 	await process_frame
 	if not _panel_has_text(app, "Potenziale") or not _panel_has_text(app, "passaggi/giorno"):
@@ -1126,38 +1152,58 @@ func _run() -> void:
 	if int(game.hq_machines) != 0:
 		_finish("Fixture issue #12: il magazzino dovrebbe essere vuoto.")
 		return
-	var install_cash := _find_button(app.panel, "Installa distributore")
-	if install_cash == null or install_cash.disabled:
-		_finish("Con k<max e fondi il pannello deve offrire «Installa distributore» (issue #12).")
+	var install_wh0 := _find_button(app.panel, "Installa dal magazzino")
+	if install_wh0 == null:
+		_finish("Con k<max e magazzino vuoto il pannello deve offrire «Installa dal magazzino» (issue #21).")
+		return
+	if not install_wh0.disabled:
+		_finish("A magazzino vuoto la CTA «Installa dal magazzino» deve essere disabilitata (issue #21).")
+		return
+	if _find_button(app.panel, "€%.2f" % GameData.MACHINE_COST) != null:
+		_finish("Il pannello non deve offrire l'acquisto diretto del distributore in cassa (issue #21).")
+		return
+	if not _panel_has_text(app, "acquistane uno nella Sede"):
+		_finish("A magazzino vuoto il pannello deve rimandare all'acquisto dalla Sede (issue #21).")
+		return
+	# Acquisto dalla Sede → «Magazzino distributori» e installazione gratuita.
+	if not game.manage_warehouse("buy"):
+		_finish("Fixture issue #21: impossibile caricare il magazzino.")
+		return
+	await process_frame
+	var install_wh := _find_button(app.panel, "Installa dal magazzino")
+	if install_wh == null or install_wh.disabled:
+		_finish("Con una macchina a magazzino il pannello deve offrire «Installa dal magazzino (1 disponibili)» (issue #21).")
 		return
 	var cash_gym: float = game.cash
-	install_cash.pressed.emit()
-	if game.machine_count("gym") != 1 \
-			or not is_equal_approx(game.cash, cash_gym - GameData.MACHINE_COST):
-		_finish("La CTA cassa deve installare un distributore a €%.2f (issue #12)." % GameData.MACHINE_COST)
+	var wh_before := int(game.hq_machines)
+	install_wh.pressed.emit()
+	if game.machine_count("gym") != 1 or int(game.hq_machines) != wh_before - 1:
+		_finish("La CTA magazzino deve installare la macchina pronta (issue #21).")
+		return
+	if not is_equal_approx(game.cash, cash_gym):
+		_finish("Installare dal magazzino non deve addebitare la cassa (issue #21).")
 		return
 	if not _panel_has_text(app, "Distributori 1/%d" % gym_max):
 		_finish("Dopo l'installazione l'intestazione deve mostrare 1/%d (issue #12)." % gym_max)
 		return
 
-	# Magazzino (issue #12): con k<max la CTA diventa «Installa dal magazzino»
-	# e buy_machine consuma la macchina pronta (pattern già esistente).
+	# Secondo slot (issue #21): nuovo acquisto dal magazzino e installazione
+	# gratuita fino a k=max; a limite la CTA di installazione sparisce.
 	if not game.manage_warehouse("buy"):
-		_finish("Fixture issue #12: impossibile caricare il magazzino.")
+		_finish("Fixture issue #21: impossibile ricaricare il magazzino.")
 		return
 	await process_frame
-	var install_wh := _find_button(app.panel, "Installa dal magazzino")
-	if install_wh == null or install_wh.disabled:
-		_finish("Con una macchina a magazzino il pannello deve offrire «Installa dal magazzino (1 disponibili)» (issue #12).")
+	var install_wh2 := _find_button(app.panel, "Installa dal magazzino")
+	if install_wh2 == null or install_wh2.disabled:
+		_finish("Con una macchina a magazzino il pannello deve offrire «Installa dal magazzino (1 disponibili)» (issue #21).")
 		return
 	var cash_wh: float = game.cash
-	var wh_before := int(game.hq_machines)
-	install_wh.pressed.emit()
-	if game.machine_count("gym") != 2 or int(game.hq_machines) != wh_before - 1:
-		_finish("La CTA magazzino deve installare la macchina pronta (issue #12).")
+	install_wh2.pressed.emit()
+	if game.machine_count("gym") != 2 or int(game.hq_machines) != 0:
+		_finish("La CTA magazzino deve installare la macchina pronta (issue #21).")
 		return
 	if not is_equal_approx(game.cash, cash_wh):
-		_finish("Installare dal magazzino non deve addebitare la cassa (issue #12).")
+		_finish("Installare dal magazzino non deve addebitare la cassa (issue #21).")
 		return
 	if _find_button(app.panel, "Installa") != null:
 		_finish("A k=max la CTA di installazione deve sparire (issue #12).")
@@ -1240,16 +1286,27 @@ func _run() -> void:
 		_finish("Il rifornimento del Caffè deve scalare €20.00 (issue #12).")
 		return
 
-	# Rimozione: annullamento invariato, conferma con rimborso €175.00 e
-	# pannello persistente (rievocato dopo l'azione, slot adattato).
+	# Rimozione (issue #22): annullamento invariato; la conferma riporta il
+	# distributore in magazzino SENZA rimborso in cassa e il pannello resta
+	# persistente (rievocato dopo l'azione, slot adattato).
 	var cash_before_rm: float = game.cash
+	var wh_before_rm := int(game.hq_machines)
 	var remove12 := _find_button(app.panel, "Rimuovi distributore")
 	if remove12 == null:
 		_finish("Con k>0 il pannello deve offrire «Rimuovi distributore» (issue #12).")
 		return
+	if remove12.disabled:
+		_finish("Con un posto libero in magazzino la rimozione deve essere premibile (issue #22).")
+		return
 	remove12.pressed.emit()
 	if not app.machine_remove_confirm.visible:
 		_finish("La rimozione deve chiedere conferma (issue #12).")
+		return
+	if app.machine_remove_confirm.dialog_text.contains("Torneranno in cassa"):
+		_finish("La conferma non deve promettere un rimborso in cassa (issue #22).")
+		return
+	if not app.machine_remove_confirm.dialog_text.contains("Torna in magazzino"):
+		_finish("La conferma deve spiegare che il distributore torna in magazzino (issue #22).")
 		return
 	app.machine_remove_confirm.get_cancel_button().pressed.emit()
 	await process_frame
@@ -1268,8 +1325,11 @@ func _run() -> void:
 	if game.machine_count("gym") != 1:
 		_finish("Confermando, la rimozione deve togliere uno slot (issue #12).")
 		return
-	if not is_equal_approx(game.cash, cash_before_rm + GameData.MACHINE_WAREHOUSE_RESALE):
-		_finish("La rimozione deve rimborsare €%.2f (issue #12)." % GameData.MACHINE_WAREHOUSE_RESALE)
+	if not is_equal_approx(game.cash, cash_before_rm):
+		_finish("La rimozione non deve rimborsare nulla in cassa: il distributore torna in magazzino (issue #22).")
+		return
+	if int(game.hq_machines) != wh_before_rm + 1:
+		_finish("Il distributore rimosso deve tornare in magazzino (issue #22).")
 		return
 	if app._selected_slot != 0:
 		_finish("Dopo la rimozione lo slot selezionato deve riadattarsi (issue #12).")
@@ -1279,6 +1339,10 @@ func _run() -> void:
 		return
 
 	# Limite di slot (issue #12): si arriva a k=max e oltre non si può andare.
+	# La reinstallazione riusa il distributore tornato in magazzino (issue #21).
+	if int(game.hq_machines) != 1:
+		_finish("Fixture issue #22: il distributore rimosso dovrebbe essere in magazzino.")
+		return
 	if not game.buy_machine("gym"):
 		_finish("Fixture issue #12: impossibile reinstallare un distributore.")
 		return
@@ -1512,7 +1576,7 @@ func _finish(failure: String) -> void:
 		if FileAccess.file_exists(path):
 			DirAccess.remove_absolute(path)
 	if failure.is_empty():
-		print("OK: menu, asta a offerta libera (perdita minima + vittoria first-price, stima di domanda), rete, pannello distributore v0.4.1 (sezioni, scorte, acquisto a riempimento, spiegazioni, cambio prodotto con conferma), assenza del pulsante degli obiettivi e avanzamento sempre attivo, layout responsivo v0.6.0 (helper puri, clamp pannelli, resize live), navigazione mappa v0.8.1 (API camera pubblica + pinch/pan/tap touch nativi, niente ghost click, emulazioni ignorate) e multi-distributore issue #12 (slot, domanda coperta/non coperta, magazzino, rimozione con rimborso, conteggi rete) verificati tramite eventi GUI.")
+		print("OK: menu, asta a offerta libera (perdita minima + vittoria first-price, stima di domanda), rete, pannello distributore v0.4.1 (sezioni, scorte, acquisto a riempimento, spiegazioni, cambio prodotto con conferma), assenza del pulsante degli obiettivi e avanzamento sempre attivo, layout responsivo v0.6.0 (helper puri, clamp pannelli, resize live), navigazione mappa v0.8.1 (API camera pubblica + pinch/pan/tap touch nativi, niente ghost click, emulazioni ignorate) e multi-distributore issue #12/#21/#22 (slot, domanda coperta/non coperta, installazione gratuita dal magazzino, rimozione con ritorno in magazzino senza rimborso, conteggi rete) verificati tramite eventi GUI.")
 		quit()
 	else:
 		push_error(failure)

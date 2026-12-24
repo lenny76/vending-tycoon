@@ -107,11 +107,13 @@ var world_version := GameData.LEGACY_WORLD
 var hq_site_id := ""
 var hq_vehicles := 0
 var hq_staff := 0
-# Distributori pronti in magazzino (slice "magazzino", in sviluppo): limitati
-# dai posti del lotto sede (GameData.HQ_SITES[...].storage) e persistiti nel
-# campo "hq_machines" dello snapshot. La gestione acquisti/installazioni
-# (manage_warehouse) è demandata alla slice dedicata — vedi il contratto
-# riportato all'orchestratore.
+# Distributori pronti in magazzino (issue #21/#22): limitati dai posti del
+# lotto sede (GameData.HQ_SITES[...].storage) e persistiti nel campo
+# "hq_machines" dello snapshot. I distributori si aggiungono alle locazioni
+# SOLO da qui: buy_machine() installa dal magazzino (nessun addebito in
+# cassa) e remove_machine() riporta la macchina rimossa in magazzino (serve
+# una sede con posto libero, nessun rimborso). L'acquisto/vendita dei
+# distributori pronti passa da manage_warehouse (€250 / +€175).
 var hq_machines := 0
 
 var locations: Array = []
@@ -628,18 +630,41 @@ func machine_at(location_id: String, slot := 0) -> Dictionary:
 
 
 # Rimuove la macchina allo slot (compattando l'array e risincronizzando
-# l'alias). Rimborsa GameData.MACHINE_WAREHOUSE_RESALE in cassa.
+# l'alias) e la riporta in magazzino della sede (issue #22). Richiede una
+# sede posseduta con un posto libero nel magazzino: senza sede o a magazzino
+# pieno la rimozione viene rifiutata e la macchina resta al suo posto.
+# NESSUN rimborso in cassa: il distributore torna in magazzino (la vendita
+# per cassa resta gestita da manage_warehouse("sell")).
+# Compatibilità mondo legacy (v1, senza lotti sede né magazzino): resta il
+# comportamento storico del rimborso in cassa.
 func remove_machine(location_id: String, slot := 0) -> bool:
 	var loc := _location(location_id)
 	if loc.is_empty() or not loc.has("machines") or not loc["machines"] is Array:
 		return false
 	if slot < 0 or slot >= int(loc["machines"].size()):
 		return false
+	if world_version != GameData.CURRENT_WORLD:
+		var legacy_machines: Array = loc["machines"]
+		legacy_machines.remove_at(slot)
+		_sync_machine_alias(loc)
+		cash += GameData.MACHINE_WAREHOUSE_RESALE
+		_log("Distributore rimosso da %s (+€%.2f)." % [loc["name"], GameData.MACHINE_WAREHOUSE_RESALE])
+		changed.emit()
+		return true
+	var offer := hq_offer(hq_site_id)
+	if offer.is_empty():
+		_log("Serve una sede con posto in magazzino per riporre il distributore: acquistane una nella Sede.")
+		changed.emit()
+		return false
+	if hq_machines >= int(offer["storage"]):
+		_log("Magazzino pieno: vendi un distributore dal magazzino o libera un posto nella sede.")
+		changed.emit()
+		return false
 	var machines: Array = loc["machines"]
 	machines.remove_at(slot)
 	_sync_machine_alias(loc)
-	cash += GameData.MACHINE_WAREHOUSE_RESALE
-	_log("Distributore rimosso da %s (+€%.2f)." % [loc["name"], GameData.MACHINE_WAREHOUSE_RESALE])
+	hq_machines += 1
+	_log("Distributore rimosso da %s: torna in magazzino." % loc["name"])
 	changed.emit()
 	return true
 
@@ -914,6 +939,16 @@ func manage_warehouse(action: String, preview := false) -> bool:
 	return true
 
 
+# Posti liberi del magazzino della sede posseduta (helper di sola lettura
+# per la UI, issue #21): 0 se non c'è sede (o il lotto non è noto),
+# altrimenti capienza del lotto meno i distributori già in magazzino.
+func warehouse_space() -> int:
+	var offer := hq_offer(hq_site_id)
+	if offer.is_empty():
+		return 0
+	return maxi(0, int(offer["storage"]) - hq_machines)
+
+
 func manage_hq(action: String, preview := false) -> bool:
 	var offer := hq_offer(hq_site_id)
 	if offer.is_empty():
@@ -1128,6 +1163,11 @@ func hq_delivery_cost_7d() -> float:
 	return float(location_finances(HQ_FINANCE_ID)["stock_cost"])
 
 
+# Installa un distributore sulla locazione SOLO dal magazzino della sede
+# (issue #21): nessun addebito in cassa, serve hq_machines > 0. L'acquisto
+# dei distributori pronti passa da manage_warehouse("buy") nella Sede.
+# Compatibilità mondo legacy (v1, senza lotti sede né magazzino): resta
+# l'acquisto storico in cassa a GameData.MACHINE_COST.
 func buy_machine(location_id: String) -> bool:
 	var loc := _location(location_id)
 	if loc.is_empty() or not loc["unlocked"]:
@@ -1143,14 +1183,18 @@ func buy_machine(location_id: String) -> bool:
 		_log("Limite di distributori raggiunto per %s." % loc["name"])
 		changed.emit()
 		return false
-	var from_warehouse := hq_machines > 0
-	if not from_warehouse and cash < GameData.MACHINE_COST:
-		_log("Fondi insufficienti per il distributore (€%.2f)." % GameData.MACHINE_COST)
-		changed.emit()
-		return false
+	var from_warehouse := world_version == GameData.CURRENT_WORLD
 	if from_warehouse:
+		if hq_machines <= 0:
+			_log("Nessun distributore in magazzino: acquistane uno nella Sede (Magazzino distributori).")
+			changed.emit()
+			return false
 		hq_machines -= 1
 	else:
+		if cash < GameData.MACHINE_COST:
+			_log("Fondi insufficienti per il distributore (€%.2f)." % GameData.MACHINE_COST)
+			changed.emit()
+			return false
 		cash -= GameData.MACHINE_COST
 	var m: Dictionary = {
 		"product_id": "water",

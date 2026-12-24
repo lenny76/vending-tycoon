@@ -11,7 +11,8 @@ extends SceneTree
 #  4. Reputazione: sold-out bonus e penalità una sola volta per locazione.
 #  5. Guasto deterministico per slot (slot 0 usa _breakdown_roll(id),
 #     slot > 0 usa _breakdown_roll("id#slot")).
-#  6. set_product/set_price/restock/repair per slot; remove_machine.
+#  6. set_product/set_price/restock/repair per slot; remove_machine (issue
+#     #22: la macchina torna in magazzino della sede, nessun rimborso).
 #  7. Consegne multi-macchina (una sosta per locazione, linee per slot).
 #  8. location_product_demands vs forecast_for_product.
 #  9. Snapshot con "machines" e legacy con solo "machine".
@@ -28,6 +29,7 @@ func _init() -> void:
 	SaveSystem.save_path = _save_path
 	_cleanup_files()
 	_test_limite_max_machines()
+	_test_legacy_fallback()
 	_test_domanda_prodotti_diversi()
 	_test_domanda_stesso_prodotto()
 	_test_reputazione()
@@ -83,6 +85,7 @@ func _test_limite_max_machines() -> void:
 	var g = _new_game()
 	_unlock(g, "station")
 	var loc: Dictionary = g._location("station")
+	g.hq_machines = 2  # fixture: distributori pronti in magazzino (issue #21)
 	_check(g.buy_machine("station") == true, "stazione: prima macchina installata")
 	_check(loc["machine"] != null, "stazione: alias machine non null")
 	_check(loc["machine"] == loc["machines"][0], "stazione: alias == machines[0]")
@@ -94,25 +97,58 @@ func _test_limite_max_machines() -> void:
 	_check(g.buy_machine("station") == false, "stazione: terza macchina rifiutata (max 2)")
 	_check(g.machine_count("station") == 2, "stazione: ancora 2 macchine")
 	_check(g.cash == cash, "stazione: nessun addebito al limite")
-	# university ha max_machines 4 (cassa sufficiente)
+	# university ha max_machines 4
 	var gu = _new_game()
 	_unlock(gu, "university")
+	gu.hq_machines = 4  # fixture: magazzino per 4 installazioni
 	for i in range(4):
-		_check(gu.buy_machine("university") == true, "università: acquisto %d ok" % (i + 1))
+		_check(gu.buy_machine("university") == true, "università: installazione %d ok" % (i + 1))
 	_check(gu.machine_count("university") == 4, "università: 4 macchine")
 	_check(gu.buy_machine("university") == false, "università: quinta rifiutata")
-	# installazione dal magazzino
+	# installazione dal magazzino: la cassa non conta (issue #21)
 	var g2 = _new_game()
 	_unlock(g2, "gym")
 	g2.hq_machines = 1
-	_check(g2.buy_machine("gym") == true, "installazione dal magazzino")
+	g2.cash = 0.0
+	_check(g2.buy_machine("gym") == true, "installazione dal magazzino anche a cassa 0")
 	_check(g2.hq_machines == 0, "magazzino svuotato")
-	# fondi insufficienti
+	_check(is_equal_approx(g2.cash, 0.0), "nessun addebito in cassa all'installazione")
+	# magazzino vuoto: installazione rifiutata e la cassa non conta (issue #21)
 	var g3 = _new_game()
 	_unlock(g3, "park")
-	g3.cash = 10.0
-	_check(g3.buy_machine("park") == false, "fondi insufficienti rifiutata")
-	_check(g3.cash == 10.0, "nessun addebito con fondi insufficienti")
+	g3.cash = 10000.0
+	_check(g3.buy_machine("park") == false, "magazzino vuoto: installazione rifiutata")
+	_check(g3.cash == 10000.0, "nessun addebito con magazzino vuoto")
+	_check(g3.hq_machines == 0, "magazzino invariato")
+
+
+# --- 1b. Mondo legacy (v1): niente sede né magazzino --------------------------
+# I salvataggi del mondo storico (world_version 1, senza lotti sede) restano
+# giocabili: installazione e rimozione ripiegano sul comportamento storico
+# in cassa (acquisto €250, rimborso €175) invece di richiedere il magazzino.
+
+func _test_legacy_fallback() -> void:
+	print("-- Mondo legacy: fallback acquisto/rimozione in cassa --")
+	var g = _new_game()
+	g.world_version = GameData.LEGACY_WORLD
+	_unlock(g, "gym")
+	var cash0: float = g.cash
+	_check(g.buy_machine("gym") == true, "legacy: installazione ammessa senza magazzino")
+	_check(is_equal_approx(g.cash, cash0 - GameData.MACHINE_COST),
+		"legacy: acquisto addebita MACHINE_COST in cassa")
+	_check(g.hq_machines == 0, "legacy: il magazzino non viene toccato")
+	var cash1: float = g.cash
+	_check(g.remove_machine("gym", 0) == true, "legacy: rimozione ammessa senza sede")
+	_check(is_equal_approx(g.cash, cash1 + GameData.MACHINE_WAREHOUSE_RESALE),
+		"legacy: rimozione rimborsa MACHINE_WAREHOUSE_RESALE")
+	# Cassa insufficiente: rifiuto senza addebiti (vincolo bancarotta).
+	var g2 = _new_game()
+	g2.world_version = GameData.LEGACY_WORLD
+	_unlock(g2, "gym")
+	g2.cash = 10.0
+	_check(g2.buy_machine("gym") == false, "legacy: cassa insufficiente rifiutata")
+	_check(is_equal_approx(g2.cash, 10.0) and g2.machine_count("gym") == 0,
+		"legacy: cassa e locazione invariate a fondi insufficienti")
 
 
 # --- 2. Domanda con prodotti diversi -----------------------------------------
@@ -121,6 +157,7 @@ func _test_domanda_prodotti_diversi() -> void:
 	print("-- Domanda con prodotti diversi --")
 	var g = _new_game()
 	_unlock(g, "gym")
+	g.hq_machines += 2  # fixture: magazzino per le due installazioni (issue #21)
 	g.buy_machine("gym")
 	g.buy_machine("gym")
 	g.set_product("gym", "water", 0)
@@ -146,6 +183,7 @@ func _test_domanda_stesso_prodotto() -> void:
 	print("-- Domanda con stesso prodotto --")
 	var g = _new_game()
 	_unlock(g, "gym")
+	g.hq_machines += 2  # fixture: magazzino per le due installazioni (issue #21)
 	g.buy_machine("gym")
 	g.buy_machine("gym")
 	g.set_product("gym", "water", 0)
@@ -163,6 +201,7 @@ func _test_domanda_stesso_prodotto() -> void:
 	# Stock limitato su una: l'eccesso va all'altra
 	var g2 = _new_game()
 	_unlock(g2, "gym")
+	g2.hq_machines += 2  # fixture: magazzino (issue #21)
 	g2.buy_machine("gym")
 	g2.buy_machine("gym")
 	g2.set_product("gym", "water", 0)
@@ -183,6 +222,7 @@ func _test_domanda_stesso_prodotto() -> void:
 	# prezzo migliore su una => quota maggiore
 	var g3 = _new_game()
 	_unlock(g3, "gym")
+	g3.hq_machines += 2  # fixture: magazzino (issue #21)
 	g3.buy_machine("gym")
 	g3.buy_machine("gym")
 	g3.set_product("gym", "water", 0)
@@ -205,6 +245,7 @@ func _test_reputazione() -> void:
 	var g = _new_game()
 	_unlock(g, "gym")
 	g.reputation = 50.0
+	g.hq_machines += 2  # fixture: magazzino per le due installazioni (issue #21)
 	g.buy_machine("gym")
 	g.buy_machine("gym")
 	g.set_product("gym", "water", 0)
@@ -223,6 +264,7 @@ func _test_reputazione() -> void:
 	var g2 = _new_game()
 	_unlock(g2, "gym")
 	g2.reputation = 50.0
+	g2.hq_machines += 1  # fixture: magazzino (issue #21)
 	g2.buy_machine("gym")
 	g2.set_product("gym", "water", 0)
 	g2.advance_day()
@@ -241,6 +283,7 @@ func _test_giusto_deterministico() -> void:
 	print("-- Guasto deterministico --")
 	var g = _new_game()
 	_unlock(g, "gym")
+	g.hq_machines += 2  # fixture: magazzino per le due installazioni (issue #21)
 	g.buy_machine("gym")
 	g.buy_machine("gym")
 	g.set_product("gym", "water", 0)
@@ -265,6 +308,7 @@ func _test_slot_setters_remove() -> void:
 	print("-- Slot, set_price, restock, repair, remove_machine --")
 	var g = _new_game()
 	_unlock(g, "gym")
+	g.hq_machines += 2  # fixture: magazzino per le due installazioni (issue #21)
 	g.buy_machine("gym")
 	g.buy_machine("gym")
 	var loc: Dictionary = g._location("gym")
@@ -284,17 +328,40 @@ func _test_slot_setters_remove() -> void:
 	m1["broken"] = true
 	g.repair("gym", 1)
 	_check(not bool(m1["broken"]) and float(m1["condition"]) == 100.0, "repair slot 1")
+	# Issue #22: la rimozione riporta la macchina in magazzino della sede,
+	# SENZA rimborso in cassa. La sede è un fixture (il test non acquista la
+	# sede e non verifica il costo): hq_centro ha storage 2.
+	g.hq_site_id = "hq_centro"
 	var cash: float = g.cash
+	var stock: int = g.hq_machines  # 0: le due installazioni l'hanno svuotato
 	var ok: bool = g.remove_machine("gym", 1)
 	_check(ok, "remove_machine slot 1")
 	_check(g.machine_count("gym") == 1, "dopo rimozione 1 macchina")
 	_check(loc["machine"] != null and int(loc["machine"]["stock"]) == int(loc["machines"][0]["stock"]),
 		"alias aggiornato dopo la rimozione")
-	_check(is_equal_approx(g.cash, cash + GameData.MACHINE_WAREHOUSE_RESALE), "rimborso MACHINE_WAREHOUSE_RESALE")
+	_check(g.hq_machines == stock + 1, "macchina rimossa: +1 in magazzino")
+	_check(is_equal_approx(g.cash, cash), "nessun rimborso in cassa alla rimozione")
+	# Magazzino pieno: la rimozione è rifiutata e la macchina resta al suo posto.
+	g.hq_machines = int(g.hq_offer("hq_centro")["storage"])
+	var cash_full: float = g.cash
+	var ok_full: bool = g.remove_machine("gym", 0)
+	_check(not ok_full and g.machine_count("gym") == 1, "magazzino pieno: rimozione rifiutata, macchina al suo posto")
+	_check(is_equal_approx(g.cash, cash_full), "magazzino pieno: nessun addebito")
+	g.hq_machines = stock
 	var ok2: bool = g.remove_machine("gym", 0)
 	_check(ok2 and g.machine_count("gym") == 0 and loc["machine"] == null,
 		"ultima rimozione: alias null")
+	_check(g.hq_machines == stock + 1, "ultima macchina: +1 in magazzino")
 	_check(not g.remove_machine("gym", 5), "slot fuori range no-op")
+	# Senza sede posseduta la rimozione è rifiutata: nessuna destinazione
+	# in magazzino, la macchina resta installata (issue #22).
+	var g3 = _new_game()
+	_unlock(g3, "gym")
+	g3.hq_machines = 1
+	g3.buy_machine("gym")
+	_check(g3.remove_machine("gym", 0) == false and g3.machine_count("gym") == 1,
+		"senza sede: rimozione rifiutata, macchina al suo posto")
+	_check(g3.hq_machines == 0, "senza sede: magazzino invariato")
 
 
 # --- 7. Consegne multi-macchina ----------------------------------------------
@@ -303,6 +370,7 @@ func _test_consegne_multi_macchina() -> void:
 	print("-- Consegne multi-macchina --")
 	var g = _new_game()
 	_unlock(g, "gym")
+	g.hq_machines += 2  # fixture: magazzino per le due installazioni (issue #21)
 	g.buy_machine("gym")
 	g.buy_machine("gym")
 	g.set_product("gym", "water", 0)
@@ -342,6 +410,7 @@ func _test_consegne_multi_macchina() -> void:
 	# macchina rotta esclusa
 	var g2 = _new_game()
 	_unlock(g2, "gym")
+	g2.hq_machines += 2  # fixture: magazzino (issue #21)
 	g2.buy_machine("gym")
 	g2.buy_machine("gym")
 	g2.set_product("gym", "water", 0)
@@ -360,6 +429,7 @@ func _test_consegne_multi_macchina() -> void:
 	# tutte le macchine rotte => nessuna sosta
 	var g3 = _new_game()
 	_unlock(g3, "gym")
+	g3.hq_machines += 2  # fixture: magazzino (issue #21)
 	g3.buy_machine("gym")
 	g3.buy_machine("gym")
 	g3.hq_vehicles = 1
@@ -378,6 +448,7 @@ func _test_location_product_demands() -> void:
 	print("-- location_product_demands --")
 	var g = _new_game()
 	_unlock(g, "gym")
+	g.hq_machines += 1  # fixture: distributore pronto in magazzino (issue #21)
 	g.buy_machine("gym")
 	g.set_product("gym", "water", 0)
 	g.restock("gym", 0)
@@ -397,6 +468,7 @@ func _test_snapshot() -> void:
 	print("-- Snapshot --")
 	var g = _new_game()
 	_unlock(g, "gym")
+	g.hq_machines += 2  # fixture: magazzino per le due installazioni (issue #21)
 	g.buy_machine("gym")
 	g.buy_machine("gym")
 	g.set_product("gym", "water", 0)
@@ -454,6 +526,7 @@ func _test_perdita_concessione() -> void:
 	print("-- Perdita concessione e stall_indicator --")
 	var g = _new_game()
 	_unlock(g, "gym")
+	g.hq_machines += 2  # fixture: magazzino per le due installazioni (issue #21)
 	g.buy_machine("gym")
 	g.buy_machine("gym")
 	var loc: Dictionary = g._location("gym")
@@ -463,6 +536,7 @@ func _test_perdita_concessione() -> void:
 	_check(loc["machine"] == null and (loc["machines"] as Array).is_empty(), "alias null e machines vuoto")
 	var g2 = _new_game()
 	_unlock(g2, "gym")
+	g2.hq_machines += 2  # fixture: magazzino per le due installazioni (issue #21)
 	g2.buy_machine("gym")
 	g2.buy_machine("gym")
 	var loc2: Dictionary = g2._location("gym")

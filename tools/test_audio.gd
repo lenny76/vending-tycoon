@@ -187,6 +187,7 @@ func _test_trigger(app) -> void:
 	var game = root.get_node("Game")
 	_check(game.start_new_game(12345) == OK, "nuova partita (seme fisso) per il test")
 	game.submit_bid("station", game.rival_bid("station"))
+	game.hq_machines += 1  # fixture: distributore pronto in magazzino (issue #21)
 	game.buy_machine("station")
 	game.restock("station")
 	var mac: Dictionary = game._location("station")["machine"]

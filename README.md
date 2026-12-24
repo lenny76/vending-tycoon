@@ -28,8 +28,9 @@ La build web è automatica: a ogni push su `main`, GitHub Actions esporta il gio
 - I **lotti edificabili** hanno un contorno tratteggiato. Clicca su uno per confrontare prezzo, mantenimento e posti per furgoni e operatori. Puoi acquistare una sede alla volta e rivenderla. Solo le coppie furgone–operatore riforniscono automaticamente i distributori.
 - La prima partita ti guida dalla concessione al primo giorno di vendite.
 - Click su un quartiere bloccato → **bando** (luoghi pubblici: asta a offerta libera — stabilisci tu il canone giornaliero e lo paghi se vinci — con requisiti di reputazione) o **accordo diretto** (luoghi privati: patto una tantum)
-- Click su uno slot libero → compra un distributore (€250)
-- **Più distributori per cliente:** ogni locazione accetta fino a un massimo (campo `max_machines`); il pannello mostra la domanda stimata per prodotto (con prodotti non coperti evidenziati), l'elenco delle macchine con slot, e permette di aggiungere (€250, o dal magazzino) e rimuovere (rimborso) distribori; consegne: una sosta per cliente con righe per macchina.
+- **Magazzino distributori:** dalla tua **Sede** compri i distributori pronti (€250, posti limitati dal lotto sede), li vendi (+€175) o li installi sulle concessioni attive.
+- Click su uno slot libero → installa un distributore dal magazzino (l'acquisto si fa nella Sede)
+- **Più distributori per cliente:** ogni locazione accetta fino a un massimo (campo `max_machines`); il pannello mostra la domanda stimata per prodotto (con prodotti non coperti evidenziati), l'elenco delle macchine con slot, e permette di aggiungere (solo dal magazzino) e rimuovere (torna in magazzino, serve un posto libero nella sede; niente rimborso in cassa) distributori; consegne: una sosta per cliente con righe per macchina.
 - Click su un distributore → scegli il **Prodotto** e premi **Compra scorte** per acquistare e caricare le unità mancanti. Lo stesso pannello permette di riparare la macchina e modificare il prezzo di vendita.
 - **Le concessioni scadono**: hai 7 giorni di grazia per rinnovarle, poi perdi locazione e distributore. Per rinnovare tocca il **lotto rosso con ⚠** sulla mappa, oppure usa **Rinnova…** nella vista Rete o **Rinnova concessione…** nel pannello del distributore.
 - **Preferenze**: ogni luogo gradisce certi prodotti (+25% domanda) — scegli con cura

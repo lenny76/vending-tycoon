@@ -794,11 +794,12 @@ func _handle_click(s: Vector2) -> void:
 		return
 	var loc: Dictionary = _location_of(String(d["id"]))
 	# Locazione assente o senza concessione valida: Main apre il modal
-	# (bando / accordo diretto / rinnovo).
+	# (bando / accordo diretto / rinnovo). Locazione attiva: il click apre
+	# sempre il pannello del distributore (issue #21) — anche senza machine
+	# installate, dove il pannello offre «Installa dal magazzino»; l'acquisto
+	# diretto dei distributori non passa più dalla mappa (Sede → magazzino).
 	if loc.is_empty() or not bool(loc["unlocked"]) or bool(loc["concessione"]["scaduta"]):
 		district_clicked.emit(d["id"])
-	elif _machines_of(loc).is_empty():
-		game.buy_machine(d["id"])
 	else:
 		machine_clicked.emit(d["id"])
 

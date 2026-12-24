@@ -83,6 +83,7 @@ func _run() -> void:
 		if back != null:
 			back.pressed.emit()
 	game.sign_agreement("gym")
+	game.manage_warehouse("buy")  # issue #21: distributore pronto in magazzino
 	game.buy_machine("gym")
 	app._on_hq_site_clicked("hq_centro")
 	preview = _button(app, "Squadra e capacità consegne")

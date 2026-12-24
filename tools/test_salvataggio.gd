@@ -19,6 +19,12 @@ extends SceneTree
 # Usa percorsi ISOLATI sotto la user data dir (univoci per run, mai
 # user://vending_save.json né user://vending_manual_save.json) e li ripulisce
 # a fine test: non toccano i dati del giocatore.
+#
+# Issue #21 (magazzino distributori): i distributori si installano SOLO dal
+# magazzino della sede. Qui hq_machines viene rifornito (fixture) subito
+# prima di ogni buy_machine e consumato dall'installazione, così al punto di
+# ogni salvataggio/caricamento hq_machines torna a 0: la validazione di
+# SaveSystem (hq_machines <= storage della sede, 0 senza sede) resta valida.
 # ---------------------------------------------------------------------------
 
 var _failures := 0
@@ -89,6 +95,7 @@ func _test_ripresa_con_prezzo() -> void:
 	_check(g.day == 1 and g.cash == GameData.STARTING_CASH and g.reputation == 50.0, "start: stato azzerato ai default")
 	g.cash = 5000.0
 	g.submit_bid("station", g.rival_bid("station"))
+	g.hq_machines += 1  # fixture: distributore pronto in magazzino (issue #21)
 	g.buy_machine("station")
 	g.restock("station")
 	g.advance_day()
@@ -140,6 +147,7 @@ func _test_autosave_su_changed() -> void:
 	_check(g.start_new_game() == OK, "start_new_game: OK")
 	g.cash = 5000.0
 	g.submit_bid("station", g.rival_bid("station"))
+	g.hq_machines += 1  # fixture: distributore pronto in magazzino (issue #21)
 	g.buy_machine("station")
 	# Rimuovo i file: la mutazione successiva deve ricrearli SOLO via autosave.
 	_cleanup_files()
@@ -432,6 +440,7 @@ func _test_slot_manuale_scrivi_lee() -> void:
 	_check(g.has_manual_save() == false, "start_new_game: non crea lo slot manuale")
 	g.cash = 5000.0
 	g.submit_bid("station", g.rival_bid("station"))
+	g.hq_machines += 1  # fixture: distributore pronto in magazzino (issue #21)
 	g.buy_machine("station")
 	var auto_before := _read_raw(SaveSystem.save_path)
 	_changed_events = 0
@@ -462,6 +471,7 @@ func _test_autosave_non_tocca_manuale() -> void:
 	_check(g.start_new_game() == OK, "start_new_game: OK")
 	g.cash = 5000.0
 	g.submit_bid("station", g.rival_bid("station"))
+	g.hq_machines += 1  # fixture: distributore pronto in magazzino (issue #21)
 	g.buy_machine("station")
 	_check(g.save_manual_game() == OK, "save_manual_game: OK")
 	var manual_before := _read_raw(SaveSystem.manual_save_path)
@@ -493,6 +503,7 @@ func _test_ripristino_manuale_aggiorna_autosave() -> void:
 	_check(g.start_new_game(999) == OK, "start_new_game(999): OK")
 	g.cash = 5000.0
 	g.submit_bid("station", g.rival_bid("station"))
+	g.hq_machines += 1  # fixture: distributore pronto in magazzino (issue #21)
 	g.buy_machine("station")
 	g.restock("station")
 	_check(g.save_manual_game() == OK, "save_manual_game: OK")

@@ -3,6 +3,9 @@ extends SceneTree
 # ---------------------------------------------------------------------------
 # Test headless della bancarotta (issue #20): la cassa non può andare in
 # negativo e le azioni con fondi insufficienti vengono bloccate.
+# Issue #21: l'installazione di un distributore non costa cassa (si installa
+# dal magazzino della sede); l'azione con cassa del flusso resta
+# manage_warehouse("buy") (-250) nella Sede.
 # Eseguire con:
 #   godot --headless --path . -s tools/test_bancarotta.gd
 # ---------------------------------------------------------------------------
@@ -65,12 +68,23 @@ func _test_fondi_insufficienti() -> void:
 	print("-- Fondi insufficienti: azioni bloccate, cassa invariata --")
 	var g = _new_game()
 	_unlock(g, "park")
+	# Issue #21: buy_machine non tocca la cassa; l'unico addebito del flusso
+	# è l'acquisto del distributore per il magazzino (manage_warehouse "buy").
+	# Fixture: sede hq_centro posseduta (il test non verifica il suo costo).
+	g.hq_site_id = "hq_centro"
 	g.cash = 10.0
-	_check(g.buy_machine("park") == false, "buy_machine rifiutato con cassa 10")
+	_check(g.manage_warehouse("buy") == false, "manage_warehouse buy rifiutato con cassa 10")
 	_check(g.cash == 10.0, "cassa invariata (10)")
+	_check(g.hq_machines == 0, "magazzino invariato")
 
 	g.cash = GameData.STARTING_CASH
-	_check(g.buy_machine("park") == true, "buy_machine ok (cassa 1200)")
+	_check(g.manage_warehouse("buy") == true, "manage_warehouse buy ok (cassa 1200)")
+	_check(is_equal_approx(g.cash, 950.0), "cassa 950 dopo l'acquisto (-250)")
+	_check(g.hq_machines == 1, "distributore pronto in magazzino")
+	# Installazione dal magazzino: nessun altro addebito in cassa.
+	var cash_before_install: float = g.cash
+	_check(g.buy_machine("park") == true, "buy_machine ok dal magazzino senza addebito")
+	_check(is_equal_approx(g.cash, cash_before_install), "cassa invariata all'installazione")
 	var loc: Dictionary = g._location("park")
 	var slot: int = 0
 	# Rifornimento: costo = (capacita - scorte) * 0.25 = 40 * 0.25 = 10
@@ -115,7 +129,8 @@ func _test_cassa_never_negative() -> void:
 	print("-- Sequenza normale: cassa sempre >= 0 --")
 	var g = _new_game()
 	_unlock(g, "park")
-	_check(g.buy_machine("park") == true, "macchina acquistata")
+	g.hq_machines += 1  # fixture: distributore pronto in magazzino (issue #21)
+	_check(g.buy_machine("park") == true, "macchina installata dal magazzino")
 	g.restock("park", 0)
 	for i in range(5):
 		g.advance_day()

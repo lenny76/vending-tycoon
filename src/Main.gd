@@ -224,6 +224,15 @@ static func responsive_menu_width(vp_size: Vector2) -> float:
 	return minf(280.0, vp_size.x - 32.0)
 
 
+# Dimensioni del testo dei modali (issue #23): titoli, corpo, dettagli
+# secondari e CTA. Più contenuti nella stessa altezza 500×490, senza
+# overflow e con una gerarchia chiara (titolo > corpo > dettagli).
+const MODAL_TITLE_SIZE := 17
+const MODAL_BODY_SIZE := 13
+const MODAL_SMALL_SIZE := 12
+const MODAL_CTA_SIZE := 15
+
+
 # --- Target touch portrait (v0.7.0, audit P1-5) ------------------------------
 # In PORTRAIT i controlli interattivi della card menu, dei modal e dei
 # pannelli raggiungono un'altezza minima di 44 px (linea guida industry per
@@ -232,7 +241,7 @@ static func responsive_menu_width(vp_size: Vector2) -> float:
 # sia quando il layout viene applicato (resize) sia dopo ogni rebuild, così
 # i controlli costruiti DOPO una rotazione ricevono comunque la misura.
 const TOUCH_MIN_HEIGHT := 44.0
-const MOBILE_TEXT_SIZE := 18
+const MOBILE_TEXT_SIZE := 15
 # BaseButton copre Button; LineEdit/OptionButton/CheckBox/HSlider sono a loro
 # volta target touch (il seed input, il selettore prodotto, gli slider).
 const TOUCH_CLASSES := ["BaseButton", "LineEdit", "OptionButton", "CheckBox", "HSlider"]
@@ -257,7 +266,7 @@ func _apply_touch_heights(portrait: bool) -> void:
 					label.set_meta("desktop_wrap", label.autowrap_mode)
 				label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if portrait else int(label.get_meta("desktop_wrap"))
 		for node in root.find_children("*", "Button", true, false):
-			_scale_mobile_text(node as Button, portrait, 17)
+			_scale_mobile_text(node as Button, portrait, 15)
 
 
 func _scale_mobile_text(control: Control, portrait: bool, minimum: int) -> void:
@@ -747,7 +756,7 @@ func _build_menu() -> void:
 	card.add_child(contents)
 	menu_contents = contents
 
-	var title := _label("Vending Tycoon", 28)
+	var title := _label("Vending Tycoon", 24)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	contents.add_child(title)
 	menu_resume = Button.new()
@@ -765,7 +774,7 @@ func _build_menu() -> void:
 	# non interferire con nessun altro flusso del gioco).
 	var seed_row := HBoxContainer.new()
 	seed_row.add_theme_constant_override("separation", 8)
-	var seed_title := _label("Seme (opzionale):", 14)
+	var seed_title := _label("Seme (opzionale):", 13)
 	seed_row.add_child(seed_title)
 	seed_input = LineEdit.new()
 	seed_input.placeholder_text = "casuale"
@@ -793,7 +802,7 @@ func _build_menu() -> void:
 	menu_settings.text = "Impostazioni"
 	menu_settings.pressed.connect(_set_menu_settings.bind(true))
 	contents.add_child(menu_settings)
-	menu_status = _label("", 14)
+	menu_status = _label("", 13)
 	menu_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	contents.add_child(menu_status)
 	_build_settings(card)
@@ -814,7 +823,7 @@ func _build_settings(card: PanelContainer) -> void:
 	card.add_child(contents)
 	menu_settings_contents = contents
 	contents.hide()
-	var title := _label("Impostazioni", 22)
+	var title := _label("Impostazioni", 18)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	contents.add_child(title)
 	# Sezione Volume (v0.5.0): tre slider 0–100%, uno per evento sonoro.
@@ -822,13 +831,13 @@ func _build_settings(card: PanelContainer) -> void:
 	# dello slider (drag_ended) si fa sentire un ascolto d'esempio del suono
 	# e il file impostazioni viene riscritto UNA sola volta (debounce v0.6.0:
 	# niente scrittura a ogni tick del trascinamento).
-	var volume_title := _label("Volume degli effetti", 16)
+	var volume_title := _label("Volume degli effetti", 14)
 	volume_title.modulate = MapData.COL["highlight"]
 	contents.add_child(volume_title)
 	for tipo in SUONI_NOMI:
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 8)
-		var nome := _label(str(SUONI_NOMI[tipo]), 14)
+		var nome := _label(str(SUONI_NOMI[tipo]), 13)
 		nome.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		row.add_child(nome)
 		var slider := HSlider.new()
@@ -842,7 +851,7 @@ func _build_settings(card: PanelContainer) -> void:
 		# dei due handler sono quindi (valore, tipo).
 		slider.value_changed.connect(_on_volume_slider.bind(str(tipo)))
 		slider.drag_ended.connect(_on_volume_drag_ended.bind(str(tipo)))
-		var pct := _label("%d%%" % int(round(float(_volumi[tipo]) * 100.0)), 13)
+		var pct := _label("%d%%" % int(round(float(_volumi[tipo]) * 100.0)), 12)
 		row.add_child(pct)
 		contents.add_child(row)
 		contents.add_child(slider)
@@ -872,9 +881,9 @@ func _build_checkpoint_prompt(card: PanelContainer) -> void:
 	checkpoint_prompt.add_theme_constant_override("separation", 10)
 	card.add_child(checkpoint_prompt)
 	checkpoint_prompt.hide()
-	checkpoint_title = _label("", 22)
+	checkpoint_title = _label("", 18)
 	checkpoint_prompt.add_child(checkpoint_title)
-	checkpoint_message = _label("", 16)
+	checkpoint_message = _label("", 13)
 	checkpoint_message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	checkpoint_prompt.add_child(checkpoint_message)
 	checkpoint_confirm = Button.new()
@@ -1382,7 +1391,6 @@ func _build_slot_tabs(vbox: VBoxContainer, lid: String, k: int) -> void:
 		if bool(sm["broken"]):
 			btn.text += " · GUASTO"
 			btn.add_theme_color_override("font_color", COL_WARN)
-		btn.add_theme_font_size_override("font_size", 13)
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		btn.tooltip_text = "Distributore %d di %d — clicca per selezionarlo" % [i + 1, k]
 		btn.set_meta("slot_tab", true)
@@ -1399,6 +1407,9 @@ func _build_slot_tabs(vbox: VBoxContainer, lid: String, k: int) -> void:
 			btn.add_theme_stylebox_override("normal", sb)
 		else:
 			_style_secondary(btn)
+		# Font DOPO lo stile: i tab restano a 13 px in entrambi gli stati
+		# (_style_secondary porta i secondari a 14).
+		btn.add_theme_font_size_override("font_size", 13)
 		btn.pressed.connect(_on_slot_tab_pressed.bind(i))
 		row.add_child(btn)
 		if i < k - 1 and (i + 1) % per_row == 0:
@@ -1450,9 +1461,11 @@ func _build_demand_ui(vbox: VBoxContainer, loc: Dictionary) -> void:
 		vbox.add_child(none)
 
 
-# Azioni multi-distributore della locazione (issue #12): installazione (da
-# cassa o dal magazzino sede, se disponibile) e rimozione dello slot
-# selezionato con rimborso.
+# Azioni multi-distributore della locazione (issue #21/#22): l'installazione
+# usa SOLO il magazzino della sede — nessun addebito in cassa, l'acquisto dei
+# distributori pronti passa dalla Sede → «Magazzino distributori». La
+# rimozione riporta il distributore in magazzino (serve un posto libero) e
+# non rimborsa nulla in cassa.
 func _build_slot_actions_ui(vbox: VBoxContainer, loc: Dictionary, k: int, max_k: int) -> void:
 	var lid: String = String(loc["id"])
 	_section(vbox, "DISTRIBUTORI DEL LUOGO")
@@ -1460,23 +1473,43 @@ func _build_slot_actions_ui(vbox: VBoxContainer, loc: Dictionary, k: int, max_k:
 		var hq_stock := int(game.hq_machines)
 		var install := Button.new()
 		if hq_stock > 0:
-			# buy_machine consuma prima il magazzino: stesso pattern del
-			# modal «Magazzino distributori», nessuna logica nuova.
+			# buy_machine consuma la macchina pronta dal magazzino: nessun
+			# addebito in cassa (issue #21).
 			install.text = "Installa dal magazzino (%d disponibili)" % hq_stock
 		else:
-			install.text = "Installa distributore (€%.2f)" % GameData.MACHINE_COST
-		install.disabled = hq_stock == 0 and float(game.cash) < GameData.MACHINE_COST
+			install.text = "Installa dal magazzino (nessuno disponibile)"
+		# L'installazione è gratuita: il blocco dipende SOLO dal magazzino,
+		# mai dalla cassa (issue #21).
+		install.disabled = hq_stock == 0
 		install.pressed.connect(func() -> void:
 			game.buy_machine(lid)
 		)
 		_style_cta(install, not install.disabled)
 		vbox.add_child(install)
+		if hq_stock == 0:
+			var hint := _label("Nessun distributore in magazzino: acquistane uno nella Sede → Magazzino distributori (€%.2f)." \
+					% GameData.MACHINE_COST, MODAL_SMALL_SIZE)
+			hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			hint.modulate = COL_DIM
+			vbox.add_child(hint)
 	if k > 0:
+		var space: int = game.warehouse_space()
 		var remove := Button.new()
-		remove.text = "Rimuovi distributore (rimborso €%.2f)" % GameData.MACHINE_WAREHOUSE_RESALE
+		remove.text = "Rimuovi distributore (torna in magazzino)"
+		# La rimozione riporta la macchina in magazzino: serve un posto libero
+		# nella sede posseduta (issue #22).
+		remove.disabled = space <= 0
 		remove.pressed.connect(_on_machine_remove_pressed.bind(lid, _selected_slot))
 		_style_secondary(remove)
 		vbox.add_child(remove)
+		if space <= 0:
+			var why_text := "Per rimuovere un distributore serve una sede con posto in magazzino."
+			if not String(game.hq_site_id).is_empty():
+				why_text = "Magazzino pieno: vendi un distributore dal magazzino o libera un posto nella sede."
+			var why := _label(why_text, MODAL_SMALL_SIZE)
+			why.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			why.modulate = COL_DIM
+			vbox.add_child(why)
 
 
 func _on_machine_remove_pressed(loc_id: String, slot: int) -> void:
@@ -1486,8 +1519,8 @@ func _on_machine_remove_pressed(loc_id: String, slot: int) -> void:
 	_remove_loc_id = loc_id
 	_remove_slot = slot
 	machine_remove_confirm.dialog_text = \
-			"Il distributore dello slot %d verrà rimosso: le sue %d unità andranno perse.\nTorneranno in cassa €%.2f." \
-			% [slot + 1, int(m["stock"]), GameData.MACHINE_WAREHOUSE_RESALE]
+			"Il distributore dello slot %d verrà rimosso: le sue %d unità andranno perse.\nTorna in magazzino (nessun rimborso in cassa)." \
+			% [slot + 1, int(m["stock"])]
 	machine_remove_confirm.popup_centered()
 
 
@@ -1697,7 +1730,7 @@ func _section(vbox: VBoxContainer, title: String) -> void:
 	sep.custom_minimum_size = Vector2(0, 2)
 	sep.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	vbox.add_child(sep)
-	var t := _label(title, 13)
+	var t := _label(title, MODAL_SMALL_SIZE)
 	t.modulate = MapData.COL["highlight"]
 	vbox.add_child(t)
 
@@ -1791,7 +1824,7 @@ func _on_product_change_confirmed() -> void:
 # Stile "8-bit" del pulsante d'azione principale: piatto, bordo scuro con
 # lato inferiore più spesso (effetto "profondità"), niente angoli arrotondati.
 func _style_cta(btn: Button, enabled: bool) -> void:
-	btn.add_theme_font_size_override("font_size", 16)
+	btn.add_theme_font_size_override("font_size", MODAL_CTA_SIZE)
 	var accent: Color = MapData.COL["highlight"]
 	if enabled:
 		var ink := Color(0.12, 0.10, 0.04)
@@ -1885,6 +1918,9 @@ func _style_top_cta(btn: Button) -> void:
 # primario giallo. Niente giallo qui: il giallo resta l'accento del CTA
 # primario altrove (bando, rifornimento, «Avanza giorno»).
 func _style_secondary(btn: Button) -> void:
+	# Font esplicito (issue #23): i secondari restano un gradino sotto il CTA
+	# (15) ma sopra i dettagli (12/13), con gerarchia chiara nei modali.
+	btn.add_theme_font_size_override("font_size", 14)
 	var edge := Color8(71, 83, 101)   # stesso bordo del pannello modal
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = Color(0, 0, 0, 0)
@@ -2070,25 +2106,25 @@ func _show_hq_site(site_id: String, confirm_sale := false) -> void:
 	if offer.is_empty():
 		return
 	var contents := _new_modal_contents()
-	contents.add_child(_label(String(offer["name"]), 20))
+	contents.add_child(_label(String(offer["name"]), MODAL_TITLE_SIZE))
 	var status := "La tua sede" if bool(offer["owned"]) else "Lotto edificabile · acquisto e costruzione"
-	var status_label := _label(status, 15)
+	var status_label := _label(status, MODAL_BODY_SIZE)
 	status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	contents.add_child(status_label)
 	# Dati in una sola riga compatta (issue #7).
 	var details := _label("Acquisto €%.2f · Sede €%.2f/g · Posti: %d furgoni, %d operatori, %d distributori" \
-			% [offer["price"], offer["upkeep"], offer["vehicles"], offer["staff"], offer["storage"]], 14)
+			% [offer["price"], offer["upkeep"], offer["vehicles"], offer["staff"], offer["storage"]], MODAL_BODY_SIZE)
 	details.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	contents.add_child(details)
 
 	var note := "Una squadra = furgone + operatore. Puoi anche rifornire a mano."
 	if confirm_sale:
-		note = "Ricavi €%.2f · operatori congedati · macchine installate e contratti restano tuoi." % offer["resale"]
+		note = "Ricavi €%.2f · operatori congedati · macchine e contratti restano tuoi, ma senza una sede non potrai rimuovere o installare distributori finché non ne acquisti un'altra." % offer["resale"]
 	elif not bool(offer["owned"]) and not String(game.hq_site_id).is_empty():
 		note = "Possiedi già una sede: vendi quella attuale per cambiare lotto."
 	elif not bool(offer["owned"]) and game.cash < float(offer["price"]):
 		note = "Ti mancano €%.2f per acquistare questo lotto." % (float(offer["price"]) - game.cash)
-	var info := _label(note, 13)
+	var info := _label(note, MODAL_SMALL_SIZE)
 	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	info.modulate = COL_DIM
 	contents.add_child(info)
@@ -2148,7 +2184,7 @@ func _show_delivery_team(site_id: String) -> void:
 	var tomorrow := int(game.day) + 1
 	var report: Dictionary = game.delivery_capacity(tomorrow)
 	var contents := _new_modal_contents()
-	contents.add_child(_label("Squadra · %s" % offer["name"], 20))
+	contents.add_child(_label("Squadra · %s" % offer["name"], MODAL_TITLE_SIZE))
 	# Sintesi compatta fuori da scroll (issue #7): righe unite e separazione 4.
 	var summary_box := VBoxContainer.new()
 	summary_box.add_theme_constant_override("separation", 3)
@@ -2226,6 +2262,11 @@ func _show_delivery_team(site_id: String) -> void:
 	back.pressed.connect(_show_hq_site.bind(site_id))
 	_style_secondary(back)
 	contents.add_child(back)
+	# Il modal si mostra sempre (come gli altri builder): nel flusso reale è
+	# già visibile (sub-modal della sede), ma show() lo rende robusto anche
+	# se viene aperto da solo e garantisce il layout corretto.
+	modal_panel.show()
+	modal_backdrop.show()
 	_refresh_touch_heights()
 	back.grab_focus()
 
@@ -2240,9 +2281,9 @@ func _show_machine_warehouse(site_id: String) -> void:
 		return
 	var offer: Dictionary = game.hq_offer(site_id)
 	var contents := _new_modal_contents()
-	contents.add_child(_label("Magazzino distributori", 20))
+	contents.add_child(_label("Magazzino distributori", MODAL_TITLE_SIZE))
 	var status := _label("%d/%d distributori pronti · installa da qui o da uno slot libero sulla mappa." % [
-		game.hq_machines, offer["storage"]], 13)
+		game.hq_machines, offer["storage"]], MODAL_BODY_SIZE)
 	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	contents.add_child(status)
 	var buy := Button.new()
@@ -2282,6 +2323,11 @@ func _show_machine_warehouse(site_id: String) -> void:
 	back.text = "Torna alla sede"
 	back.pressed.connect(_show_hq_site.bind(site_id))
 	contents.add_child(back)
+	# Il modal si mostra sempre (come gli altri builder): sub-modal della sede,
+	# show() è un no-op nel flusso reale ma garantisce il layout anche se
+	# aperto da solo (issue #23: niente overflow da label non misurate).
+	modal_panel.show()
+	modal_backdrop.show()
 	_refresh_touch_heights()
 
 
@@ -2298,10 +2344,10 @@ func _install_warehouse_machine(loc_id: String, site_id: String) -> void:
 
 func _show_network() -> void:
 	var contents := _new_modal_contents()
-	contents.add_child(_label("La tua rete · ultimi 7 giorni", 20))
+	contents.add_child(_label("La tua rete · ultimi 7 giorni", MODAL_TITLE_SIZE))
 	# Descrizione ridotta a una riga (issue #7), mantenendo la definizione
 	# di margine usata anche dai test/UI.
-	var description := _label("Margine: incassi meno scorte, canoni, riparazioni e sede.", 13)
+	var description := _label("Margine: incassi meno scorte, canoni, riparazioni e sede.", MODAL_BODY_SIZE)
 	description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	contents.add_child(description)
 	# Conteggio totale della flotta (issue #12): somma degli slot occupati su
@@ -2355,7 +2401,7 @@ func _show_network() -> void:
 			continue
 		has_locations = true
 		var finances: Dictionary = game.location_finances(loc["id"])
-		rows.add_child(_label("%s · Margine %+.2f €" % [loc["name"], finances["net"]], 15))
+		rows.add_child(_label("%s · Margine %+.2f €" % [loc["name"], finances["net"]], MODAL_BODY_SIZE))
 		# Dettaglio compatto: solo le voci non nulle (issue #7).
 		var parts := PackedStringArray()
 		if not is_zero_approx(float(finances["revenue"])):
@@ -2387,7 +2433,7 @@ func _show_network() -> void:
 			renew_btn.pressed.connect(_on_district_clicked.bind(lid))
 			rows.add_child(renew_btn)
 	if not has_locations:
-		rows.add_child(_label("Nessuna concessione attiva o da rinnovare.", 14))
+		rows.add_child(_label("Nessuna concessione attiva o da rinnovare.", MODAL_BODY_SIZE))
 	_add_rows_block(contents, rows, unlocked_count > 3, 190.0)
 
 	var close := Button.new()
@@ -2494,7 +2540,7 @@ func _build_bando_ui(vbox: VBoxContainer, loc: Dictionary) -> void:
 	var range_min := snappedf(canone_base * GameData.RIVAL_MIN, 0.5)
 	var range_max := snappedf(canone_base * GameData.RIVAL_MAX, 0.5)
 
-	var bando_title := _label("Bando pubblico — %s" % loc["name"], 20)
+	var bando_title := _label("Bando pubblico — %s" % loc["name"], MODAL_TITLE_SIZE)
 	bando_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	vbox.add_child(bando_title)
 	_add_contract_capacity(vbox, lid)
@@ -2515,7 +2561,7 @@ func _build_bando_ui(vbox: VBoxContainer, loc: Dictionary) -> void:
 		rep_line.modulate = Color(1, 0.5, 0.5)
 		vbox.add_child(rep_line)
 
-	var rival_line := _label("Offerta del concorrente: tra €%.2f e €%.2f/giorno" % [range_min, range_max], 15)
+	var rival_line := _label("Offerta del concorrente: tra €%.2f e €%.2f/giorno" % [range_min, range_max], MODAL_BODY_SIZE)
 	rival_line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	rival_line.modulate = MapData.COL["highlight"]
 	vbox.add_child(rival_line)
@@ -2532,13 +2578,13 @@ func _build_bando_ui(vbox: VBoxContainer, loc: Dictionary) -> void:
 	vbox.add_child(slider)
 
 	# Etichetta live dell'offerta scelta e del totale (aggiornate da value_changed).
-	var offer_line := _label("", 14)
+	var offer_line := _label("", MODAL_BODY_SIZE)
 	vbox.add_child(offer_line)
 
 	# Regola dell'asta, espressa testualmente e senza ambiguità (v0.6.0):
 	# si vince offrendo ALMENO quanto il concorrente e si paga la PROPRIA
-	# offerta (first-price). Ridotta a una riga (issue #7).
-	var rule_line := _label("Vinci se la tua offerta è almeno quella del concorrente; paghi la tua offerta.", 12)
+	# offerta (first-price). Una sola riga secca (issue #7/#23).
+	var rule_line := _label("Vinci offrendo almeno il concorrente; paghi la tua offerta.", MODAL_SMALL_SIZE)
 	rule_line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	rule_line.modulate = COL_DIM
 	vbox.add_child(rule_line)
@@ -2584,7 +2630,7 @@ func _build_accordo_ui(vbox: VBoxContainer, loc: Dictionary) -> void:
 	var patto := float(loc["patto"])
 	var durata := int(loc["durata"])
 
-	var accordo_title := _label("Accordo diretto — %s" % loc["name"], 20)
+	var accordo_title := _label("Accordo diretto — %s" % loc["name"], MODAL_TITLE_SIZE)
 	accordo_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	vbox.add_child(accordo_title)
 	_add_contract_capacity(vbox, lid)
@@ -2598,13 +2644,13 @@ func _build_accordo_ui(vbox: VBoxContainer, loc: Dictionary) -> void:
 	info.modulate = Color(1, 1, 1, 0.7)
 	vbox.add_child(info)
 
-	var cost_line := _label("Patto una tantum: €%.2f" % patto, 15)
+	var cost_line := _label("Patto una tantum: €%.2f" % patto, MODAL_BODY_SIZE)
 	cost_line.modulate = MapData.COL["highlight"]
 	vbox.add_child(cost_line)
 
 	# Azione primaria prima della stima di domanda (ordine uniforme, issue #7).
 	var btn := Button.new()
-	btn.add_theme_font_size_override("font_size", 15)
+	btn.add_theme_font_size_override("font_size", MODAL_CTA_SIZE)
 	btn.disabled = game.cash < patto
 	if btn.disabled:
 		btn.text = "Fondi insufficienti (serve €%.2f)" % patto
@@ -2631,25 +2677,22 @@ func _build_rinnovo_ui(vbox: VBoxContainer, loc: Dictionary) -> void:
 	var deadline: int = int(c["scade_al"]) + GameData.GRACE_DAYS
 	var left: int = deadline - game.day
 
-	var rinnovo_title := _label("Concessione scaduta — %s" % loc["name"], 20)
+	var rinnovo_title := _label("Concessione scaduta — %s" % loc["name"], MODAL_TITLE_SIZE)
 	rinnovo_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	vbox.add_child(rinnovo_title)
 
-	var info1 := _label("Incassi e canoni sospesi fino al rinnovo.", 14)
-	info1.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	info1.modulate = Color(1, 0.6, 0.5)
-	vbox.add_child(info1)
-
+	# Le due righe informative diventano una sola (issue #23): stato sospeso +
+	# scadenza + conseguenza, senza testo ridondante.
 	var renewal_window := "Rinnova entro il giorno %d incluso (ancora %d gg)." % [deadline, left]
 	if left == 0:
 		renewal_window = "Oggi è l’ultimo giorno per rinnovare."
-	var info2 := _label("%s Poi perdi locazione e distributore." % renewal_window, 13)
-	info2.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	info2.modulate = Color(1, 1, 1, 0.7)
-	vbox.add_child(info2)
+	var info := _label("Incassi e canoni sospesi fino al rinnovo: %s Poi perdi locazione e distributore." % renewal_window, MODAL_BODY_SIZE)
+	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	info.modulate = Color(1, 0.6, 0.5)
+	vbox.add_child(info)
 
 	var fee_line := _label("Costo rinnovo: €%.2f · nuova durata: %d giorni" \
-			% [fee, int(loc["durata"])], 15)
+			% [fee, int(loc["durata"])], MODAL_BODY_SIZE)
 	fee_line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	fee_line.modulate = MapData.COL["highlight"]
 	vbox.add_child(fee_line)
@@ -2660,7 +2703,7 @@ func _build_rinnovo_ui(vbox: VBoxContainer, loc: Dictionary) -> void:
 	var renew_row := HBoxContainer.new()
 	renew_row.add_theme_constant_override("separation", 8)
 	var renew := Button.new()
-	renew.add_theme_font_size_override("font_size", 15)
+	renew.add_theme_font_size_override("font_size", MODAL_CTA_SIZE)
 	renew.text = "Rinnova (€%.2f)" % fee
 	renew.disabled = game.cash < fee
 	renew.pressed.connect(func() -> void:
@@ -2824,7 +2867,7 @@ func _first_day_hint() -> String:
 	if has_machine:
 		return "3/4 · Clicca sul distributore, scegli il prodotto e premi «Compra scorte» per riempirlo."
 	if has_concession:
-		return "2/4 · Clicca su un quartiere sbloccato per comprare un distributore (€250)."
+		return "2/4 · Clicca su un quartiere sbloccato per installare un distributore dal magazzino (acquistalo nella Sede)."
 	return "1/4 · Per iniziare, scegli il bando della Stazione o l’accordo diretto con la Palestra."
 
 

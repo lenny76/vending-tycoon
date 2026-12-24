@@ -83,6 +83,7 @@ func _run() -> void:
 	# deve produrre le stesse vendite stimate con macchina nuova a listino.
 	game.day = 5
 	game.sign_agreement("factory")
+	game.hq_machines += 1  # fixture: distributore pronto in magazzino (issue #21)
 	game.buy_machine("factory")
 	game.set_product("factory", "coffee")
 	game.restock("factory")
@@ -137,6 +138,7 @@ func _run() -> void:
 				game.submit_bid(id, game.rival_bid(id))
 			else:
 				game.sign_agreement(id)
+			game.hq_machines += 1  # fixture: distributore pronto in magazzino (issue #21)
 			game.buy_machine(id)
 		game.restock(id)
 		var installed: Variant = game._location(id)["machine"]

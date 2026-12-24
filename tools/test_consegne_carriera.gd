@@ -24,6 +24,11 @@ extends SceneTree
 # la prova stradale del laboratorio): qui si verifica delivery_capacity() e
 # il giro automatico di advance_day().
 #
+# Issue #21: i distributori si installano SOLO dal magazzino della sede.
+# Qui i fixture riforniscono hq_machines subito prima di ogni buy_machine e
+# l'installazione li consuma, così hq_machines resta 0 in ogni punto di
+# salvataggio/caricamento (validazione SaveSystem invariata).
+#
 # Eseguire con: godot --headless --path . --script tools/test_consegne_carriera.gd
 # Percorso di salvataggio ISOLATO (univoco per run) con pulizia finale di
 # principale/.tmp/.bak (il backup di test non tocca i dati del giocatore).
@@ -70,6 +75,7 @@ func _sede_senza_squadre(game) -> void:
 	# Distributore attivo ma senza squadre: capacità zero e nessun rifornimento.
 	game.cash = 2000.0
 	game.sign_agreement("gym")
+	game.hq_machines += 1  # fixture: distributore pronto in magazzino (issue #21)
 	game.buy_machine("gym")
 	_check(int(game._location("gym")["machine"]["stock"]) == 0, "distributore aperto con scorte a zero")
 	var cap: Dictionary = game.delivery_capacity(game.day)
@@ -146,8 +152,10 @@ func _acquisti_e_stipendi(game) -> void:
 
 func _saturazione(game) -> void:
 	game.submit_bid("station", game.rival_bid("station"))
+	game.hq_machines += 1  # fixture: distributore pronto in magazzino (issue #21)
 	game.buy_machine("station")
 	game.sign_agreement("supermarket")
+	game.hq_machines += 1  # fixture: distributore pronto in magazzino (issue #21)
 	game.buy_machine("supermarket")
 	_check(game._location("station")["machine"] != null \
 			and game._location("supermarket")["machine"] != null, "tre distributori aperti")
@@ -212,6 +220,7 @@ func _blocco_cassa(game) -> void:
 	_check(game.buy_hq("hq_centro") and game.manage_hq("buy_van") and game.manage_hq("hire"),
 			"sede, furgone e operatore pronti")
 	game.sign_agreement("gym")
+	game.hq_machines += 1  # fixture: distributore pronto in magazzino (issue #21)
 	game.buy_machine("gym")
 	game.set_product("gym", "sandwich")
 	var cap: Dictionary = game.delivery_capacity(game.day)
@@ -293,8 +302,10 @@ func _priorita_ordine_e_consuntivo(game) -> void:
 	_check(game.buy_hq("hq_centro") and game.manage_hq("buy_van") and game.manage_hq("hire"),
 			"sede, furgone e operatore pronti")
 	game.sign_agreement("gym")
+	game.hq_machines += 1  # fixture: distributore pronto in magazzino (issue #21)
 	game.buy_machine("gym")
 	game.sign_agreement("factory")
+	game.hq_machines += 1  # fixture: distributore pronto in magazzino (issue #21)
 	game.buy_machine("factory")
 	_check(game.delivery_priority("gym") == "normal" and game.delivery_priority("factory") == "normal",
 			"priorità di default: normal")
@@ -378,6 +389,7 @@ func _priorita_perdita_e_nuova_partita(game) -> void:
 	game.cash = 2000.0
 	_check(game.buy_hq("hq_centro"), "sede acquistata")
 	game.sign_agreement("gym")
+	game.hq_machines += 1  # fixture: distributore pronto in magazzino (issue #21)
 	game.buy_machine("gym")
 	_check(game.set_delivery_priority("gym", "high"), "priorità alta sulla Palestra")
 	# Concessione persa: scaduta oltre la grazia => il distributore è rimosso.
@@ -391,6 +403,7 @@ func _priorita_perdita_e_nuova_partita(game) -> void:
 	# Nuovo distributore sulla stessa locazione: riparte da "normal", nessuna eredità.
 	game.cash = 2000.0
 	game.sign_agreement("gym")
+	game.hq_machines += 1  # fixture: distributore pronto in magazzino (issue #21)
 	game.buy_machine("gym")
 	_check(game.delivery_priority("gym") == "normal", "il nuovo distributore non eredita la priorità")
 	# Nuova partita: priorità e consuntivo azzerati.
@@ -413,6 +426,7 @@ func _consuntivo_casi_limite(game) -> void:
 	game.cash = 2000.0
 	_check(game.buy_hq("hq_centro"), "sede senza squadre")
 	game.sign_agreement("gym")
+	game.hq_machines += 1  # fixture: distributore pronto in magazzino (issue #21)
 	game.buy_machine("gym")
 	game.advance_day()
 	var report: Dictionary = game.last_delivery_report

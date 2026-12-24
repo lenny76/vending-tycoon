@@ -31,6 +31,13 @@ extends SceneTree
 # Usa un percorso di salvataggio ISOLATO (univoco per run, mai
 # user://vending_save.json) e lo ripulisce a fine test: non tocca i dati
 # del giocatore.
+#
+# Nota (issue #21): i distributori si istallano nelle locazioni SOLO dal
+# magazzino della sede (nessun addebito in cassa all'installazione). Gli
+# scenari di apertura usano il flusso reale (acquisto sede hq_centro +
+# distributore al magazzino via manage_warehouse); gli altri fixture
+# preparano direttamente hq_machines (la sede non è richiesta da
+# buy_machine e la cassa del test non dipende dall'acquisto della sede).
 # ---------------------------------------------------------------------------
 
 # Margine prudenziale della politica di apertura: la seconda macchina viene
@@ -104,11 +111,19 @@ func _test_stazione_sola() -> void:
 	var coffee := GameData.product_by_id("coffee")
 
 	_check(is_equal_approx(float(res["cash_at"][1]), \
-			GameData.STARTING_CASH - float(res["canone"]) - GameData.MACHINE_COST - GameData.MACHINE_CAPACITY * float(coffee["cost"])), \
-			"giorno 1: cassa = 600 - canone €%.2f - distributore - rifornimento caffè" % float(res["canone"]))
+			GameData.STARTING_CASH - float(GameData.HQ_SITES["hq_centro"]["price"]) \
+			- GameData.MACHINE_COST - float(res["canone"]) \
+			- GameData.MACHINE_CAPACITY * float(coffee["cost"])), \
+			"giorno 1: cassa = 1200 - sede €%.0f - distributore al magazzino €%.0f - canone €%.2f - rifornimento caffè" \
+			% [float(GameData.HQ_SITES["hq_centro"]["price"]), GameData.MACHINE_COST, float(res["canone"])])
 	_check(float(res["min_cash"]) >= 0.0, "cassa mai negativa (min €%.2f)" % float(res["min_cash"]))
-	_check(float(res["cash_day30"]) > GameData.STARTING_CASH, \
-			"giorno 30: cassa €%.2f > capitale iniziale 600" % float(res["cash_day30"]))
+	# Issue #21: l'apertura ora richiede sede (€330) + distributore al
+	# magazzino (€250) più l'upkeep giornaliero della sede: la stazione sola
+	# non ripaga l'intero capitale iniziale in 30 giorni (cassa giorno 30
+	# €1048 < €1200), ma resta in crescita netta dopo i costi di apertura.
+	_check(float(res["cash_day30"]) > float(res["cash_at"][1]), \
+			"giorno 30: cassa €%.2f in crescita rispetto al giorno 1 (€%.2f) dopo sede e magazzino" \
+			% [float(res["cash_day30"]), float(res["cash_at"][1])])
 	var f: Dictionary = res["finances"]
 	_check(float(f["revenue"]) > 0.0, "finestra 7 gg: incassi €%.2f" % float(f["revenue"]))
 	_check(is_equal_approx(float(f["rent"]), float(res["canone"]) * 7.0), \
@@ -128,6 +143,12 @@ func _test_stazione_sola() -> void:
 
 func _sim_stazione_sola() -> Dictionary:
 	var g = _new_game()
+	# Issue #21: i distributori si piazzano SOLO dal magazzino della sede.
+	# Flusso reale dell'apertura: acquisto sede hq_centro (€330), acquisto
+	# del distributore al magazzino (€250), installazione gratuita.
+	g.world_version = GameData.CURRENT_WORLD  # abilita la sede nel mondo corrente
+	g.buy_hq("hq_centro")
+	g.manage_warehouse("buy")
 	var rival: float = g.rival_bid("station")
 	g.submit_bid("station", rival)
 	g.buy_machine("station")
@@ -153,6 +174,7 @@ func _sim_stazione_sola() -> Dictionary:
 func _test_palestra_come_prima_apertura() -> void:
 	var g = _new_game()
 	g.sign_agreement("gym")
+	g.hq_machines += 1  # fixture: distributore pronto in magazzino (issue #21)
 	g.buy_machine("gym")
 	g.set_product("gym", "energy")
 	g.restock("gym")
@@ -166,6 +188,7 @@ func _test_palestra_come_prima_apertura() -> void:
 			var offer: float = g.rival_bid("station")
 			if g.cash >= offer + GameData.MACHINE_COST + 20.0 + GYM_BUFFER:
 				g.submit_bid("station", offer)
+				g.hq_machines += 1  # fixture: magazzino per la seconda macchina
 				g.buy_machine("station")
 				g.set_product("station", "coffee")
 				station_day = g.day
@@ -225,10 +248,16 @@ func _test_stazione_palestra() -> void:
 
 func _sim_stazione_palestra() -> Dictionary:
 	var g = _new_game()
+	# Issue #21: apertura con il flusso reale — sede hq_centro (€330) e
+	# distributore acquistato al magazzino (€250), installazione gratuita.
+	g.world_version = GameData.CURRENT_WORLD  # abilita la sede nel mondo corrente
+	g.buy_hq("hq_centro")
+	g.manage_warehouse("buy")
 	var gym: Dictionary = g._location("gym")
 	var energy := GameData.product_by_id("energy")
-	# Costo pieno della seconda apertura: patto (una tantum) + distributore +
-	# rifornimento pieno del prodotto preferito (energy).
+	# Costo pieno della seconda apertura: patto (una tantum) + distributore
+	# acquistato al magazzino + rifornimento pieno del prodotto preferito
+	# (energy). L'installazione in sé è gratuita: il costo è l'acquisto.
 	var gym_need: float = float(gym["patto"]) + GameData.MACHINE_COST \
 			+ GameData.MACHINE_CAPACITY * float(energy["cost"])
 	var rival: float = g.rival_bid("station")
@@ -251,7 +280,8 @@ func _sim_stazione_palestra() -> Dictionary:
 			res["afford_day"] = g.day
 		if int(res["open_day"]) == 0 and float(g.cash) >= gym_need + GYM_BUFFER:
 			g.sign_agreement("gym")
-			g.buy_machine("gym")
+			g.manage_warehouse("buy")  # distributore per la Palestra (-€250)
+			g.buy_machine("gym")       # installazione gratuita dal magazzino
 			g.set_product("gym", "energy")
 			g.restock("gym")
 			res["open_day"] = g.day
@@ -283,6 +313,7 @@ func _test_finestre_mobili() -> void:
 	g.cash = 1000.0
 	var coffee := GameData.product_by_id("coffee")
 	g.submit_bid("station", g.rival_bid("station"))
+	g.hq_machines += 1  # fixture: distributore pronto in magazzino (issue #21)
 	g.buy_machine("station")
 	g.set_product("station", "coffee")
 	g.restock("station")
@@ -293,8 +324,14 @@ func _test_finestre_mobili() -> void:
 	_check(is_equal_approx(float(f["net"]), -float(f["stock_cost"])), "giorno 1: net = -stock_cost")
 
 	# Costi una tantum (patto + distributore) NON contati nel margine.
+	# Issue #21: il distributore si acquista al magazzino della sede
+	# (-€250 scalati dalla cassa) e l'installazione sulla locazione è
+	# gratuita: la sede è un fixture (la cassa del test è già fissata).
 	var cash_pre: float = g.cash
 	var gym: Dictionary = g._location("gym")
+	g.world_version = GameData.CURRENT_WORLD
+	g.hq_site_id = "hq_centro"
+	g.manage_warehouse("buy")
 	g.sign_agreement("gym")
 	g.buy_machine("gym")
 	var fg: Dictionary = g.location_finances("gym")
@@ -302,7 +339,7 @@ func _test_finestre_mobili() -> void:
 			and float(fg["rent"]) == 0.0 and float(fg["maintenance"]) == 0.0 \
 			and float(fg["net"]) == 0.0, "patto + distributore: esclusi dal margine operativo")
 	_check(is_equal_approx(g.cash, cash_pre - float(gym["patto"]) - GameData.MACHINE_COST), \
-			"patto e distributore scalati dalla cassa (non dal margine)")
+			"patto e distributore (acquistato al magazzino) scalati dalla cassa; installazione gratuita")
 
 	# Riparazione: maintenance assegnata al giorno della transazione.
 	var m: Dictionary = g._location("gym")["machine"]
@@ -318,6 +355,7 @@ func _test_finestre_mobili() -> void:
 	g2.cash = 1000.0
 	var rival: float = g2.rival_bid("station")
 	g2.submit_bid("station", rival)
+	g2.hq_machines += 1  # fixture: distributore pronto in magazzino (issue #21)
 	g2.buy_machine("station")
 	g2.restock("station")  # giorno 1: unico costo (acqua, €10.00)
 	g2.advance_day()       # giorno 2: prime vendite
@@ -339,6 +377,7 @@ func _test_guasto_deterministico() -> void:
 		var g = _new_game()
 		g.cash = 1000.0
 		g.submit_bid("station", g.rival_bid("station"))
+		g.hq_machines += 1  # fixture: distributore pronto in magazzino (issue #21)
 		g.buy_machine("station")
 		g.restock("station")
 		g._location("station")["machine"]["condition"] = 10.0  # fixture: molto consumata
@@ -361,6 +400,7 @@ func _test_indicatore_stallo() -> void:
 
 	g.cash = 1000.0
 	g.submit_bid("station", g.rival_bid("station"))
+	g.hq_machines += 1  # fixture: distributore pronto in magazzino (issue #21)
 	g.buy_machine("station")
 	g.restock("station")
 	g.cash = 0.0
@@ -378,6 +418,7 @@ func _test_indicatore_stallo() -> void:
 	var g2 = _new_game()
 	g2.cash = 1000.0
 	g2.submit_bid("station", g2.rival_bid("station"))
+	g2.hq_machines += 1  # fixture: distributore pronto in magazzino (issue #21)
 	g2.buy_machine("station")
 	g2.cash = 5.0  # non basta per rifornire (acqua: €10.00)
 	ind = g2.stall_indicator()
@@ -442,6 +483,7 @@ func _test_compatibilita_salvataggio() -> void:
 	_check(g2.start_new_game() == OK, "round-trip: start_new_game")
 	g2.cash = 1000.0
 	g2.submit_bid("station", g2.rival_bid("station"))
+	g2.hq_machines += 1  # fixture: distributore pronto in magazzino (issue #21)
 	g2.buy_machine("station")
 	g2.restock("station")
 	g2.advance_day()
@@ -515,6 +557,7 @@ func _test_delta_reputazione() -> void:
 	var g = _new_game()
 	g.cash = 1000.0
 	g.submit_bid("station", g.rival_bid("station"))
+	g.hq_machines += 1  # fixture: distributore pronto in magazzino (issue #21)
 	g.buy_machine("station")
 	g.set_product("station", "coffee")  # preferito della Stazione
 	g.restock("station")
@@ -529,6 +572,7 @@ func _test_delta_reputazione() -> void:
 	var g2 = _new_game()
 	g2.cash = 1000.0
 	g2.submit_bid("station", g2.rival_bid("station"))
+	g2.hq_machines += 1  # fixture: distributore pronto in magazzino (issue #21)
 	g2.buy_machine("station")  # distributore senza rifornimento: scorte a 0
 	var rep2_before: float = g2.reputation
 	g2.advance_day()
