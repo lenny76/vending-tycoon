@@ -2,7 +2,7 @@
 
 Le novità e le correzioni rilevanti per chi gioca vengono raccolte sotto **In sviluppo** fino al prossimo rilascio. Al rilascio, le voci passano in una sezione con numero di versione e data.
 
-## In sviluppo
+## 0.10 - 2026-12-24
 
 - **Rinnovo più chiaro:** dalla vista Rete e dal pannello del distributore c'è un pulsante per aprire il rinnovo di una concessione scaduta, con il costo indicato; resta possibile anche toccare il lotto rosso sulla mappa.
 - **Avvisi del distributore al posto giusto:** «Scorte basse», «Vuoto» e «Guasto» compaiono sul bordo del lotto del distributore, senza finire sopra il lotto vicino.
@@ -15,6 +15,9 @@ Le novità e le correzioni rilevanti per chi gioca vengono raccolte sotto **In s
 - **Link «Codice su GitHub»:** nel menu principale, in basso a sinistra, apre la pagina della repo del progetto.
 - **Distributori multipli per cliente (core):** ogni locazione accetta fino a `max_machines` (espliciti in GameData); acquisto (€250) o rimozione con rimborso; consegne una sosta per cliente con righe per macchina; domanda per prodotto con bacino condiviso quando più macchine dello stesso prodotto; snapshot con `machines` (alias legacy compatibile).
 - **UI pannello multi-distributore:** il pannello del lotto mostra il potenziale, k/max, la selezione macchina (prodotto, scorte, stato), le stime domanda per prodotto (coperti/non coperti), installazione (€250 o dal magazzino) e rimozione con rimborso; bando/accordo con max distribori; magazzino e Rete aggiornati.
+
+## In sviluppo
+
 - **Grafica flat moderno (in arrivo):** nuovi asset (guida palette, distributore 3 stati, 24 insegne, passanti, tiles) per l'integrazione della mappa; la città diventa "flat con profondità" (ombrature morbide, palette moderna armonizzata).
 - **Città viva (in arrivo):** LED di stato sui distributori, pop-up vendite, acqua animata, ciclo giorno/notte, folla che segue il ritmo città, nuvole/pioggia.
 

@@ -69,7 +69,7 @@ Per eseguire i test headless (la stessa suite della CI): `godot --headless --pat
 
 ## 🗺️ Roadmap
 
-**Stato attuale: v0.9.** La città distingue visivamente quartieri residenziali, commerciali e industriali. Usa la minimappa per spostare l’inquadratura e i pulsanti +/−, la rotellina o il gesto a due dita per zoomare. In verticale le schede occupano quasi tutta l’altezza disponibile e sul Web conservano testi leggibili anche a densità 3×. Dalla sede puoi comporre squadre, acquistare distributori da tenere in magazzino e consultare il consuntivo delle consegne. I salvataggi della città 64×40 conservano il layout originale.
+**Stato attuale: v0.10.** La città distingue visivamente quartieri residenziali, commerciali e industriali; ogni locazione può avere più distributori (slot multipli sulla mappa, pannello con la domanda stimata per prodotto e installazione/rimozione). Usa la minimappa per spostare l’inquadratura e i pulsanti +/−, la rotellina o il gesto a due dita per zoomare. In verticale le schede occupano quasi tutta l’altezza disponibile e sul Web conservano testi leggibili anche a densità 3×. Dalla sede puoi comporre squadre, acquistare distributori da tenere in magazzino e consultare il consuntivo delle consegne. I salvataggi della città 64×40 conservano il layout originale.
 
 **Obiettivo v1.0:** una partita completa su Windows e web, in cui il giocatore parte con una sola macchina, costruisce una rete redditizia e raggiunge un traguardo chiaro. Durata di riferimento: 45–90 minuti, da confermare con i playtest.
 
