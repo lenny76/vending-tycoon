@@ -548,6 +548,15 @@ func center_camera_on(world_point: Vector2) -> void:
 	_clamp_camera()
 
 
+# Centro del lotto sede `site_id` nel MONDO (px), per il tasto «Sede» di
+# Main (issue #15). Vector2.ZERO se il sito non esiste nel layout attivo.
+func hq_site_world_center(site_id: String) -> Vector2:
+	for site in _layout.get("hq_sites", []):
+		if String(site.get("id", "")) == site_id:
+			return _tile_rect(site["rect"]).get_center()
+	return Vector2.ZERO
+
+
 # Rettangolo del MONDO visibile in questo momento (px mondo), centrato sulla
 # camera. NON è clipato ai bordi mappa: è la minimap a ritagliarlo per la
 # sua viewport. Lettura pura, nessun effetto collaterale (la minimap lo
@@ -576,6 +585,25 @@ func _screen_to_world(s: Vector2) -> Vector2:
 # chiamanti trattano il dict vuoto come "bloccato".
 func _location_of(id: String) -> Dictionary:
 	return game._location(id)
+
+
+# Distributori della locazione (contratto #10: loc["machines"] Array di dict
+# macchina nell'ordine degli slot). Difensivo prima di #10: se "machines" non
+# è un Array si ripiega sul vecchio loc["machine"] singolo (dict o null).
+func _machines_of(loc: Dictionary) -> Array:
+	var mv: Variant = loc.get("machines", null)
+	if typeof(mv) == TYPE_ARRAY:
+		return mv
+	var single: Variant = loc.get("machine", null)
+	if single != null:
+		return [single]
+	return []
+
+
+# Numero di slot fisici mostrati per la locazione: "max_machines" (#10) con
+# fallback al numero di macchine installate, minimo 1.
+func _max_machines_of(loc: Dictionary, machines: Array) -> int:
+	return maxi(1, int(loc.get("max_machines", maxi(1, machines.size()))))
 
 
 # --- Input -----------------------------------------------------------------
@@ -766,7 +794,7 @@ func _handle_click(s: Vector2) -> void:
 	# (bando / accordo diretto / rinnovo).
 	if loc.is_empty() or not bool(loc["unlocked"]) or bool(loc["concessione"]["scaduta"]):
 		district_clicked.emit(d["id"])
-	elif loc["machine"] == null:
+	elif _machines_of(loc).is_empty():
 		game.buy_machine(d["id"])
 	else:
 		machine_clicked.emit(d["id"])
@@ -1268,16 +1296,29 @@ func _draw_pad_and_machine(c: CanvasItem, d: Dictionary) -> void:
 	var loc: Dictionary = _location_of(String(d["id"]))
 	if loc.is_empty():
 		return  # locazione non nell'economia attiva: nessun pad da mostrare
-	var pad := _tile_rect(MapData.pad_for_in(_layout, d))
-	if bool(loc["unlocked"]) and loc["machine"] != null:
-		_draw_machine(c, pad, loc["machine"])
-	elif bool(loc["unlocked"]):
-		# Lotto libero: tratteggiino giallo per suggerire "piazza qui"
-		c.draw_rect(pad, Color(0.08, 0.10, 0.15, 0.80))
-		c.draw_rect(pad, MapData.COL["highlight"], false, 2.0)
-		var cc := pad.get_center()
-		c.draw_line(cc + Vector2(-6, 0), cc + Vector2(6, 0), MapData.COL["highlight"], 2.0)
-		c.draw_line(cc + Vector2(0, -6), cc + Vector2(0, 6), MapData.COL["highlight"], 2.0)
+	if not bool(loc["unlocked"]):
+		return  # locazione bloccata: nessun pad
+	var machines: Array = _machines_of(loc)
+	var max_machines: int = _max_machines_of(loc, machines)
+	var pads: Array = MapData.pads_for_in(_layout, d, max_machines)
+	var slots := mini(max_machines, pads.size())
+	for i in range(slots):
+		var pad := _tile_rect(pads[i])
+		if i < machines.size():
+			_draw_machine(c, pad, machines[i])
+		else:
+			_draw_free_slot(c, pad)
+
+
+# Slot libero "piazza qui": fondo scuro, bordo highlight e croce gialla
+# centrata (stesso stile del vecchio pad singolo, adattato al pad 3×2).
+func _draw_free_slot(c: CanvasItem, pad: Rect2) -> void:
+	c.draw_rect(pad, Color(0.08, 0.10, 0.15, 0.80))
+	c.draw_rect(pad, MapData.COL["highlight"], false, 2.0)
+	var cc := pad.get_center()
+	var arm := minf(6.0, minf(pad.size.x, pad.size.y) * 0.25)
+	c.draw_line(cc + Vector2(-arm, 0), cc + Vector2(arm, 0), MapData.COL["highlight"], 2.0)
+	c.draw_line(cc + Vector2(0, -arm), cc + Vector2(0, arm), MapData.COL["highlight"], 2.0)
 
 
 func _draw_machine(c: CanvasItem, pad: Rect2, m: Dictionary) -> void:
@@ -1310,34 +1351,102 @@ func _draw_machine(c: CanvasItem, pad: Rect2, m: Dictionary) -> void:
 		c.draw_rect(bar, pcol.lightened(0.28))
 
 
+# Rettangolo del badge avviso (coordinate mondo in px) ancorato al PROPRIO
+# lotto: centrato sull'asse della macchina, sul lato del pad rivolto alla
+# strada (top/bottom/left/right = dove il pad tocca il bordo del lotto) e
+# clampato dentro i bordi del lotto (2 px di margine) così non sconfina mai
+# sui lotti vicini. Funzione pura: testabile senza istanziare la scena.
+static func machine_alert_rect(pad: Rect2, lot: Rect2, text_size: Vector2) -> Rect2:
+	var h := 18.0
+	var w := text_size.x + 17.0  # padding sinistro 12 + destro 5
+	var gap := 2.0
+	var margin := 2.0
+	var center := pad.get_center()
+	var side := "top"
+	if pad.position.y <= lot.position.y + 0.5:
+		side = "top"
+	elif pad.end.y >= lot.end.y - 0.5:
+		side = "bottom"
+	elif pad.position.x <= lot.position.x + 0.5:
+		side = "left"
+	elif pad.end.x >= lot.end.x - 0.5:
+		side = "right"
+	var x := center.x - w / 2.0
+	var y := center.y - h / 2.0
+	if side == "top":
+		y = pad.position.y - h - gap
+		if lot.size.x >= w + margin * 2.0:
+			x = clampf(x, lot.position.x + margin, lot.end.x - margin - w)
+	elif side == "bottom":
+		y = pad.end.y + gap
+		if lot.size.x >= w + margin * 2.0:
+			x = clampf(x, lot.position.x + margin, lot.end.x - margin - w)
+	elif side == "left":
+		x = pad.position.x - w - gap
+		if lot.size.y >= h + margin * 2.0:
+			y = clampf(y, lot.position.y + margin, lot.end.y - margin - h)
+	elif side == "right":
+		x = pad.end.x + gap
+		if lot.size.y >= h + margin * 2.0:
+			y = clampf(y, lot.position.y + margin, lot.end.y - margin - h)
+	return Rect2(Vector2(x, y).floor(), Vector2(w, h))
+
+
+# Testo del badge avviso aggregato per locazione (funzione pura, testabile
+# senza scena). Priorità: Guasto (almeno una macchina rotta) > Vuoto (almeno
+# una con stock 0) > Scorte basse (almeno una non rotta con 0 < stock <=
+# MACHINE_CAPACITY/4). "" se nessuna macchina merita un avviso.
+static func machine_alert_text(machines: Array) -> String:
+	if machines.is_empty():
+		return ""
+	var empty := false
+	var low := false
+	for m in machines:
+		if typeof(m) != TYPE_DICTIONARY:
+			continue
+		var md: Dictionary = m
+		if bool(md.get("broken", false)):
+			return "Guasto"
+		var stock := int(md.get("stock", 0))
+		if stock == 0:
+			empty = true
+		elif float(stock) <= GameData.MACHINE_CAPACITY / 4.0:
+			low = true
+	if empty:
+		return "Vuoto"
+	if low:
+		return "Scorte basse"
+	return ""
+
+
 func _draw_machine_alert(c: CanvasItem, d: Dictionary) -> void:
 	var loc: Dictionary = _location_of(String(d["id"]))
-	if loc.is_empty() or not bool(loc["unlocked"]) or loc["machine"] == null \
+	if loc.is_empty() or not bool(loc["unlocked"]) \
 			or bool(loc["concessione"]["scaduta"]):
 		return
-	var m: Dictionary = loc["machine"]
-	var text := ""
-	var accent := Color8(255, 142, 128)
-	if bool(m["broken"]):
-		text = "Guasto"
-	elif int(m["stock"]) == 0:
-		text = "Vuoto"
-	elif int(m["stock"]) <= GameData.MACHINE_CAPACITY / 4.0:
-		text = "Scorte basse"
-		accent = Color8(255, 215, 120)
-	else:
+	var machines: Array = _machines_of(loc)
+	var text := machine_alert_text(machines)
+	if text.is_empty():
 		return
+	# Guasto/Vuoto rossi, Scorte basse gialle (come il badge storico).
+	var accent := Color8(255, 215, 120) if text == "Scorte basse" else Color8(255, 142, 128)
 
 	var font := ThemeDB.fallback_font
-	var center := _tile_rect(MapData.pad_for_in(_layout, d)).get_center()
-	var text_width := ceilf(font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x)
-	var badge := Rect2(center + Vector2(48, -9), Vector2(text_width + 19, 19))
+	var lot := _tile_rect(d["rect"])
+	# Badge ancorato al primo slot (pad del primo slot == pad_for_in per un
+	# solo slot: geometria identica al comportamento storico).
+	var max_machines: int = _max_machines_of(loc, machines)
+	var pads: Array = MapData.pads_for_in(_layout, d, max_machines)
+	var pad_tiles: Rect2 = pads[0] if not pads.is_empty() else MapData.pad_for_in(_layout, d)
+	var pad := _tile_rect(pad_tiles)
+	var text_size := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 12)
+	var badge := machine_alert_rect(pad, lot, text_size)
 	c.draw_rect(Rect2(badge.position + Vector2(1, 2), badge.size), Color(0, 0, 0, 0.45))
 	c.draw_rect(badge, Color8(24, 30, 43))
 	c.draw_rect(badge, accent, false, 1.0)
 	c.draw_rect(Rect2(badge.position + Vector2(6, 4), Vector2(2, 6)), accent)
-	c.draw_rect(Rect2(badge.position + Vector2(6, 12), Vector2(2, 2)), accent)
-	c.draw_string(font, badge.position + Vector2(13, 14), text, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, accent)
+	c.draw_rect(Rect2(badge.position + Vector2(6, 11), Vector2(2, 2)), accent)
+	c.draw_string(font, badge.position + Vector2(12, 13), text, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, accent)
 
 
 func _draw_citizens(c: CanvasItem) -> void:

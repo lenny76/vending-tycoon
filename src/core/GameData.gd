@@ -22,36 +22,41 @@ const PRODUCTS := [
 # Entrambi hanno una durata; alla scadenza c'è un periodo di grazia per il
 # rinnovo, altrimenti si perde la locazione (e il distributore).
 # "preferiti" = prodotti con domanda bonus in quella locazione.
+# "traffic" = potenziale di persone/transito al giorno; "max_machines" =
+# distributori installabili nel cliente (2-4), scelto in modo esplicito e
+# sempre entro gli slot fisici del lotto (uno slot da 3 tile sul fronte
+# strada, vedi MapData.pads_for_in). Ogni distributore in più copre la
+# richiesta di un altro prodotto oppure divide quella dello stesso prodotto.
 const LOCATIONS := [
-	{"id": "station",  "name": "Stazione", "traffic": 120, "tipo": "pubblico", "canone": 16.0, "durata": 30, "rep_min": 0,  "preferiti": ["coffee", "snack"]},
-	{"id": "office",   "name": "Ufficio",  "traffic": 85,  "tipo": "privato",  "patto": 450.0, "durata": 45, "rep_min": 0,  "preferiti": ["coffee", "energy"]},
-	{"id": "park",     "name": "Parco",    "traffic": 60,  "tipo": "pubblico", "canone": 5.0,  "durata": 30, "rep_min": 52, "preferiti": ["water", "snack"]},
-	{"id": "school",   "name": "Scuola",   "traffic": 100, "tipo": "pubblico", "canone": 10.0, "durata": 30, "rep_min": 58, "preferiti": ["snack", "sandwich"]},
-	{"id": "hospital", "name": "Ospedale", "traffic": 90,  "tipo": "pubblico", "canone": 14.0, "durata": 30, "rep_min": 65, "preferiti": ["water", "sandwich"]},
-	{"id": "gym",      "name": "Palestra", "traffic": 55,  "tipo": "privato",  "patto": 210.0, "durata": 45, "rep_min": 0,  "preferiti": ["water", "energy"]},
+	{"id": "station",  "name": "Stazione", "traffic": 120, "max_machines": 2, "tipo": "pubblico", "canone": 16.0, "durata": 30, "rep_min": 0,  "preferiti": ["coffee", "snack"]},
+	{"id": "office",   "name": "Ufficio",  "traffic": 85,  "max_machines": 3, "tipo": "privato",  "patto": 450.0, "durata": 45, "rep_min": 0,  "preferiti": ["coffee", "energy"]},
+	{"id": "park",     "name": "Parco",    "traffic": 60,  "max_machines": 2, "tipo": "pubblico", "canone": 5.0,  "durata": 30, "rep_min": 52, "preferiti": ["water", "snack"]},
+	{"id": "school",   "name": "Scuola",   "traffic": 100, "max_machines": 2, "tipo": "pubblico", "canone": 10.0, "durata": 30, "rep_min": 58, "preferiti": ["snack", "sandwich"]},
+	{"id": "hospital", "name": "Ospedale", "traffic": 90,  "max_machines": 3, "tipo": "pubblico", "canone": 14.0, "durata": 30, "rep_min": 65, "preferiti": ["water", "sandwich"]},
+	{"id": "gym",      "name": "Palestra", "traffic": 55,  "max_machines": 2, "tipo": "privato",  "patto": 210.0, "durata": 45, "rep_min": 0,  "preferiti": ["water", "energy"]},
 ]
 
 # La città v2 aggiunge sei contratti. "ritmo" contiene i moltiplicatori
 # del transito nei feriali, il sabato e la domenica, nell'ordine.
 const EXPANDED_LOCATIONS := [
-	{"id": "supermarket", "name": "Supermercato", "traffic": 92, "tipo": "privato", "patto": 330.0, "durata": 45, "rep_min": 0, "preferiti": ["water", "snack"], "ritmo": [1.0, 1.35, 1.15]},
-	{"id": "stadium", "name": "Stadio", "traffic": 73, "tipo": "pubblico", "canone": 10.0, "durata": 30, "rep_min": 58, "preferiti": ["soda", "water"], "ritmo": [0.65, 1.85, 1.35]},
-	{"id": "university", "name": "Università", "traffic": 114, "tipo": "pubblico", "canone": 13.0, "durata": 30, "rep_min": 56, "preferiti": ["coffee", "sandwich"], "ritmo": [1.10, 0.60, 0.35]},
-	{"id": "factory", "name": "Fabbrica", "traffic": 78, "tipo": "privato", "patto": 270.0, "durata": 45, "rep_min": 0, "preferiti": ["coffee", "energy"], "ritmo": [1.10, 0.65, 0.40]},
-	{"id": "mall", "name": "Centro commerciale", "traffic": 125, "tipo": "privato", "patto": 510.0, "durata": 45, "rep_min": 0, "preferiti": ["soda", "snack"], "ritmo": [0.90, 1.40, 1.25]},
-	{"id": "bus_terminal", "name": "Autostazione", "traffic": 88, "tipo": "pubblico", "canone": 9.0, "durata": 30, "rep_min": 52, "preferiti": ["coffee", "water"], "ritmo": [1.10, 0.85, 0.75]},
-	{"id": "market", "name": "Mercato", "traffic": 95, "tipo": "pubblico", "canone": 11.0, "durata": 30, "rep_min": 52, "preferiti": ["water", "snack"], "ritmo": [0.85, 1.65, 1.40]},
-	{"id": "clinic", "name": "Clinica", "traffic": 73, "tipo": "privato", "patto": 300.0, "durata": 45, "rep_min": 0, "preferiti": ["water", "coffee"], "ritmo": [1.20, 0.65, 0.50]},
-	{"id": "library", "name": "Biblioteca", "traffic": 59, "tipo": "pubblico", "canone": 6.0, "durata": 30, "rep_min": 52, "preferiti": ["coffee", "water"], "ritmo": [1.10, 0.95, 0.50]},
-	{"id": "museum", "name": "Museo", "traffic": 85, "tipo": "pubblico", "canone": 10.0, "durata": 30, "rep_min": 57, "preferiti": ["water", "sandwich"], "ritmo": [0.80, 1.40, 1.45]},
-	{"id": "sports_center", "name": "Palazzetto", "traffic": 80, "tipo": "pubblico", "canone": 9.0, "durata": 30, "rep_min": 55, "preferiti": ["water", "energy"], "ritmo": [0.85, 1.45, 1.30]},
-	{"id": "bakery", "name": "Panificio", "traffic": 58, "tipo": "privato", "patto": 230.0, "durata": 45, "rep_min": 0, "preferiti": ["coffee", "soda"], "ritmo": [1.0, 1.15, 0.60]},
-	{"id": "cinema", "name": "Cinema", "traffic": 90, "tipo": "privato", "patto": 380.0, "durata": 45, "rep_min": 0, "preferiti": ["soda", "snack"], "ritmo": [0.75, 1.65, 1.35]},
-	{"id": "workshop", "name": "Officina", "traffic": 61, "tipo": "privato", "patto": 235.0, "durata": 45, "rep_min": 0, "preferiti": ["coffee", "energy"], "ritmo": [1.20, 0.80, 0.35]},
-	{"id": "swimming_pool", "name": "Piscina", "traffic": 76, "tipo": "pubblico", "canone": 9.0, "durata": 30, "rep_min": 54, "preferiti": ["water", "energy"], "ritmo": [0.85, 1.45, 1.25]},
-	{"id": "post_office", "name": "Posta", "traffic": 74, "tipo": "pubblico", "canone": 8.0, "durata": 30, "rep_min": 52, "preferiti": ["water", "coffee"], "ritmo": [1.15, 0.8, 0.45]},
-	{"id": "hotel", "name": "Albergo", "traffic": 98, "tipo": "privato", "patto": 415.0, "durata": 45, "rep_min": 0, "preferiti": ["water", "sandwich"], "ritmo": [0.90, 1.30, 1.20]},
-	{"id": "coworking", "name": "Coworking", "traffic": 70, "tipo": "privato", "patto": 280.0, "durata": 45, "rep_min": 0, "preferiti": ["coffee", "sandwich"], "ritmo": [1.25, 0.55, 0.40]},
+	{"id": "supermarket", "name": "Supermercato", "traffic": 92, "max_machines": 2, "tipo": "privato", "patto": 330.0, "durata": 45, "rep_min": 0, "preferiti": ["water", "snack"], "ritmo": [1.0, 1.35, 1.15]},
+	{"id": "stadium", "name": "Stadio", "traffic": 73, "max_machines": 2, "tipo": "pubblico", "canone": 10.0, "durata": 30, "rep_min": 58, "preferiti": ["soda", "water"], "ritmo": [0.65, 1.85, 1.35]},
+	{"id": "university", "name": "Università", "traffic": 114, "max_machines": 4, "tipo": "pubblico", "canone": 13.0, "durata": 30, "rep_min": 56, "preferiti": ["coffee", "sandwich"], "ritmo": [1.10, 0.60, 0.35]},
+	{"id": "factory", "name": "Fabbrica", "traffic": 78, "max_machines": 3, "tipo": "privato", "patto": 270.0, "durata": 45, "rep_min": 0, "preferiti": ["coffee", "energy"], "ritmo": [1.10, 0.65, 0.40]},
+	{"id": "mall", "name": "Centro commerciale", "traffic": 125, "max_machines": 2, "tipo": "privato", "patto": 510.0, "durata": 45, "rep_min": 0, "preferiti": ["soda", "snack"], "ritmo": [0.90, 1.40, 1.25]},
+	{"id": "bus_terminal", "name": "Autostazione", "traffic": 88, "max_machines": 3, "tipo": "pubblico", "canone": 9.0, "durata": 30, "rep_min": 52, "preferiti": ["coffee", "water"], "ritmo": [1.10, 0.85, 0.75]},
+	{"id": "market", "name": "Mercato", "traffic": 95, "max_machines": 2, "tipo": "pubblico", "canone": 11.0, "durata": 30, "rep_min": 52, "preferiti": ["water", "snack"], "ritmo": [0.85, 1.65, 1.40]},
+	{"id": "clinic", "name": "Clinica", "traffic": 73, "max_machines": 2, "tipo": "privato", "patto": 300.0, "durata": 45, "rep_min": 0, "preferiti": ["water", "coffee"], "ritmo": [1.20, 0.65, 0.50]},
+	{"id": "library", "name": "Biblioteca", "traffic": 59, "max_machines": 2, "tipo": "pubblico", "canone": 6.0, "durata": 30, "rep_min": 52, "preferiti": ["coffee", "water"], "ritmo": [1.10, 0.95, 0.50]},
+	{"id": "museum", "name": "Museo", "traffic": 85, "max_machines": 3, "tipo": "pubblico", "canone": 10.0, "durata": 30, "rep_min": 57, "preferiti": ["water", "sandwich"], "ritmo": [0.80, 1.40, 1.45]},
+	{"id": "sports_center", "name": "Palazzetto", "traffic": 80, "max_machines": 3, "tipo": "pubblico", "canone": 9.0, "durata": 30, "rep_min": 55, "preferiti": ["water", "energy"], "ritmo": [0.85, 1.45, 1.30]},
+	{"id": "bakery", "name": "Panificio", "traffic": 58, "max_machines": 2, "tipo": "privato", "patto": 230.0, "durata": 45, "rep_min": 0, "preferiti": ["coffee", "soda"], "ritmo": [1.0, 1.15, 0.60]},
+	{"id": "cinema", "name": "Cinema", "traffic": 90, "max_machines": 2, "tipo": "privato", "patto": 380.0, "durata": 45, "rep_min": 0, "preferiti": ["soda", "snack"], "ritmo": [0.75, 1.65, 1.35]},
+	{"id": "workshop", "name": "Officina", "traffic": 61, "max_machines": 2, "tipo": "privato", "patto": 235.0, "durata": 45, "rep_min": 0, "preferiti": ["coffee", "energy"], "ritmo": [1.20, 0.80, 0.35]},
+	{"id": "swimming_pool", "name": "Piscina", "traffic": 76, "max_machines": 3, "tipo": "pubblico", "canone": 9.0, "durata": 30, "rep_min": 54, "preferiti": ["water", "energy"], "ritmo": [0.85, 1.45, 1.25]},
+	{"id": "post_office", "name": "Posta", "traffic": 74, "max_machines": 2, "tipo": "pubblico", "canone": 8.0, "durata": 30, "rep_min": 52, "preferiti": ["water", "coffee"], "ritmo": [1.15, 0.8, 0.45]},
+	{"id": "hotel", "name": "Albergo", "traffic": 98, "max_machines": 3, "tipo": "privato", "patto": 415.0, "durata": 45, "rep_min": 0, "preferiti": ["water", "sandwich"], "ritmo": [0.90, 1.30, 1.20]},
+	{"id": "coworking", "name": "Coworking", "traffic": 70, "max_machines": 2, "tipo": "privato", "patto": 280.0, "durata": 45, "rep_min": 0, "preferiti": ["coffee", "sandwich"], "ritmo": [1.25, 0.55, 0.40]},
 ]
 
 const LEGACY_WORLD := 1
@@ -114,4 +119,17 @@ static func product_by_id(id: String) -> Dictionary:
 	for p in PRODUCTS:
 		if p["id"] == id:
 			return p
+	return {}
+
+
+# Definizione di una locazione per id (LOCATIONS + EXPANDED_LOCATIONS).
+# Helper di sola lettura usato da GameState/SaveSystem per lookup (es.
+# max_machines di una locazione salvata). Id sconosciuto => {}.
+static func location_def(id: String) -> Dictionary:
+	for d in LOCATIONS:
+		if String(d["id"]) == id:
+			return d
+	for d in EXPANDED_LOCATIONS:
+		if String(d["id"]) == id:
+			return d
 	return {}

@@ -12,7 +12,10 @@ extends SceneTree
 #     esatta), slider dell'offerta; perdita con offerta minima (stazione
 #     bloccata, cassa intatta, log «Bando perso») e vittoria con offerta al
 #     limite alto del range (canone = offerta propria, first-price).
-#  3. Vista Rete con il margine della Stazione.
+#  3. Vista Rete con il margine della Stazione; rinnovo delle concessioni
+#     scadute (v0.9) dalla vista Rete («Rinnova…» + suggerimento in cima) e
+#     dal pannello del distributore («Rinnova concessione…»): il pulsante
+#     apre il modal di rinnovo esistente e il rinnovo scala cassa e giorni.
 #  4. Pannello del distributore v0.4.1:
 #     - sezioni PRODOTTO / SCORTE riconoscibili e suggerimento del giorno 1;
 #     - icone del catalogo, unità presenti/mancanti, costo unitario e totale;
@@ -20,7 +23,8 @@ extends SceneTree
 #     - spiegazioni visibili a pieno / fondi insufficienti / guasto;
 #     - cambio prodotto con conferma (nessuna perdita accidentale di scorte)
 #       e annullamento che lascia tutto invariato.
-#  5. Obiettivi e finale di sconfitta (blocco dell'avanzamento giorno).
+#  5. Nessuna modalità carriera: il pulsante degli obiettivi non esiste e
+#     l'avanzamento giorno resta sempre possibile (anche in stato irrecuperabile).
 #  6. Layout responsivo (v0.6.0): helper PURI portrait/landscape con size
 #     arbitrari (fit della mappa: portrait full-screen COVER, landscape
 #     resta min(assi)×0.92; clamp modal/pannello/menu), clamp applicato con
@@ -31,6 +35,14 @@ extends SceneTree
 #     non clipata) e gesti touch nativi: pan a un dito, pinch ancorato al
 #     punto medio, tap → click, nessun ghost click dopo drag/pinch, eventi
 #     mouse emulati dal motore ignorati (il desktop resta invariato).
+#  8. Multi-distributore per locazione (issue #12): intestazione «Potenziale
+#     N passaggi/giorno · Distributori k/max», selettore slot con prodotto/
+#     scorte/stato, comandi (prodotto, scorte, prezzo, riparazione) sullo
+#     slot selezionato, domanda per prodotto con «non coperto»/preferiti e
+#     bacino condiviso senza raddoppio, CTA «Installa distributore» /
+#     «Installa dal magazzino», «Rimuovi distributore» con rimborso €175,
+#     riga «Posti: fino a N distributori» in bando/accordo, conteggio totale
+#     distributori nella vista Rete e lista magazzino con k<max.
 #
 # Usa un percorso di salvataggio ISOLATO (univoco per run) e lo ripulisce a
 # fine test: non tocca i dati del giocatore.
@@ -155,6 +167,25 @@ func _run() -> void:
 		if button.text == "Prova il giro di consegne":
 			_finish("Il simulatore stradale non deve essere esposto nel menu.")
 			return
+	# Link alla repo (issue #16): presente a menu aperto, in basso a sinistra,
+	# con l'URL giusto (non viene cliccato: aprirebbe davvero il browser).
+	var repo_link := _find_button(app.menu_root, "Codice su GitHub")
+	if repo_link == null or not repo_link.visible:
+		_finish("Il menu deve mostrare il link «Codice su GitHub» (issue #16).")
+		return
+	if app.REPO_URL != "https://github.com/lenny76/vending-tycoon":
+		_finish("REPO_URL deve puntare alla pagina GitHub della repo.")
+		return
+	var vp_menu: Vector2 = app.get_viewport_rect().size
+	var link_rect := repo_link.get_global_rect()
+	if link_rect.position.y < vp_menu.y * 0.6 or link_rect.position.x > vp_menu.x * 0.5 \
+			or link_rect.end.y > vp_menu.y + 0.5:
+		_finish("Il link GitHub deve stare nell'angolo in basso a sinistra del menu (%s su %s)." \
+				% [str(link_rect), str(vp_menu)])
+		return
+	if link_rect.size.y < 44.0:
+		_finish("Il link GitHub deve avere target touch di almeno 44 px (trovati %.0f)." % link_rect.size.y)
+		return
 	_click(app.menu_settings.get_global_rect().get_center())
 	await process_frame
 	if not app.menu_settings_contents.visible or app.menu_contents.visible or app._volume_sliders.size() != 3:
@@ -289,6 +320,63 @@ func _run() -> void:
 		_finish("La vista Rete non mostra il margine della Stazione.")
 		return
 
+	# --- Rinnovo dalla vista Rete (v0.9): con concessione scaduta la riga
+	# espone «Rinnova…» e in cima al modal un suggerimento; il pulsante apre il
+	# modal di rinnovo esistente e rinnova davvero (cassa, giorni, contatore).
+	# Il flusso riprende subito dopo: la Stazione è di nuovo rinnovata, quindi
+	# i clic sulla mappa possono piazzare il distributore come prima.
+	app._hide_modal()
+	game._location("station")["concessione"]["scaduta"] = true
+	var fee: float = game.renew_cost("station")
+	var cash_before_renew: float = game.cash
+	var day_before_renew: int = game.day
+	var station_durata := int(game._location("station")["durata"])
+	for button in app.find_children("*", "Button", true, false):
+		if button.text == "Rete":
+			_click(button.get_global_rect().get_center())
+			break
+	if not app.modal_panel.visible:
+		_finish("Il pulsante Rete non riapre il riepilogo dopo la scadenza.")
+		return
+	await process_frame  # il layout dei nodi appena costruiti arriva al frame successivo
+	if not _modal_has_text(app, "Concessioni scadute: premi «Rinnova…»"):
+		_finish("La vista Rete non suggerisce come rinnovare le concessioni scadute.")
+		return
+	var rete_renew_btn := _find_button(app.modal_panel, "Rinnova…")
+	if rete_renew_btn == null:
+		_finish("La riga della Stazione scaduta non ha il pulsante «Rinnova…».")
+		return
+	_click(rete_renew_btn.get_global_rect().get_center())
+	if not (app.modal_panel.visible and _modal_has_text(app, "Concessione scaduta — Stazione")):
+		# Click sintetico assorbito: attiviamo il segnale (stesso handler reale).
+		rete_renew_btn.pressed.emit()
+	if not app.modal_panel.visible or not _modal_has_text(app, "Concessione scaduta — Stazione"):
+		_finish("«Rinnova…» dalla vista Rete non apre il modal di rinnovo della Stazione.")
+		return
+	var renew_modal_btn := _find_button(app.modal_panel, "Rinnova (€")
+	if renew_modal_btn == null:
+		_finish("Il modal di rinnovo non mostra il pulsante «Rinnova (€…)».")
+		return
+	renew_modal_btn.pressed.emit()
+	var renewed_c: Dictionary = game._location("station")["concessione"]
+	if bool(renewed_c["scaduta"]):
+		_finish("Il rinnovo dalla vista Rete deve togliere la scadenza.")
+		return
+	if int(renewed_c["rinnovi"]) != 1:
+		_finish("Il rinnovo dalla vista Rete deve contare un rinnovo (trovati %d)." % int(renewed_c["rinnovi"]))
+		return
+	if int(renewed_c["scade_al"]) != day_before_renew + station_durata:
+		_finish("Dopo il rinnovo la concessione deve durare %d giorni (scade_al %d, atteso %d)." \
+				% [station_durata, int(renewed_c["scade_al"]), day_before_renew + station_durata])
+		return
+	if not is_equal_approx(game.cash, cash_before_renew - fee):
+		_finish("Il rinnovo dalla vista Rete deve scalare €%.2f (trovata variazione €%.2f)." \
+				% [fee, cash_before_renew - game.cash])
+		return
+	if app.modal_panel.visible:
+		_finish("Dopo il rinnovo dalla vista Rete il modal deve chiudersi.")
+		return
+
 	# Seconda città cliccabile: concede la locazione, poi piazza la macchina.
 	app._hide_modal()
 	_click(station_point)
@@ -297,12 +385,14 @@ func _run() -> void:
 	if machine.is_empty():
 		_finish("I clic sulla mappa non hanno piazzato il distributore alla Stazione.")
 		return
-	var options: Array[Node] = app.panel.find_children("*", "OptionButton", true, false)
-	if options.is_empty() or options[0].item_count != GameData.PRODUCTS.size():
+	# Issue #12: il pannello può contenere più OptionButton (selettore slot);
+	# il catalogo prodotti si riconosce dal numero di voci.
+	var prod_opt := _product_option_of(app)
+	if prod_opt == null:
 		_finish("Il distributore non mostra il catalogo dei prodotti.")
 		return
-	for index in range(options[0].item_count):
-		var icon: Texture2D = options[0].get_item_icon(index)
+	for index in range(prod_opt.item_count):
+		var icon: Texture2D = prod_opt.get_item_icon(index)
 		if icon == null or icon.get_size() != Vector2(16, 16):
 			_finish("Icona del prodotto mancante o di dimensione errata.")
 			return
@@ -381,6 +471,37 @@ func _run() -> void:
 		_finish("A scorte piene il pannello deve spiegare che non c'è nulla da comprare.")
 		return
 
+	# --- Rinnovo dal pannello (v0.9): concessione scaduta con il pannello già
+	# aperto — il CTA prominente «Rinnova concessione…» apre il modal di
+	# rinnovo; dopo il rinnovo la scadenza torna via e il pannello continua.
+	# I controlli successivi sulla cassa sono relativi (cash_coffee), quindi
+	# l'addebito del rinnovo non li sballa.
+	game._location("station")["concessione"]["scaduta"] = true
+	app._rebuild_panel()
+	await process_frame  # i controlli appena ricostruiti hanno bisogno del layout
+	var panel_renew_btn := _find_button(app.panel, "Rinnova concessione…")
+	if panel_renew_btn == null:
+		_finish("Con concessione scaduta il pannello deve mostrare «Rinnova concessione…».")
+		return
+	_click(panel_renew_btn.get_global_rect().get_center())
+	if not (app.modal_panel.visible and _modal_has_text(app, "Concessione scaduta — Stazione")):
+		# Click sintetico fragile: attiviamo il segnale (stesso handler reale).
+		panel_renew_btn.pressed.emit()
+	if not app.modal_panel.visible or not _modal_has_text(app, "Concessione scaduta — Stazione"):
+		_finish("«Rinnova concessione…» dal pannello non apre il modal di rinnovo della Stazione.")
+		return
+	var panel_renew_modal_btn := _find_button(app.modal_panel, "Rinnova (€")
+	if panel_renew_modal_btn == null:
+		_finish("Il modal di rinnovo aperto dal pannello non mostra «Rinnova (€…)».")
+		return
+	panel_renew_modal_btn.pressed.emit()
+	if bool(game._location("station")["concessione"]["scaduta"]):
+		_finish("Il rinnovo dal pannello deve togliere la scadenza.")
+		return
+	if app.modal_panel.visible:
+		_finish("Dopo il rinnovo dal pannello il modal deve chiudersi.")
+		return
+
 	# --- Cambio prodotto: conferma obbligatoria con scorte a bordo ------------
 	var coffee_index := -1
 	for i in range(GameData.PRODUCTS.size()):
@@ -423,8 +544,8 @@ func _run() -> void:
 	if not is_equal_approx(float(machine["price"]), float(GameData.product_by_id("coffee")["price"])):
 		_finish("Confermando, il prezzo deve tornare al listino del nuovo prodotto.")
 		return
-	var opt_after: Array[Node] = app.panel.find_children("*", "OptionButton", true, false)
-	if opt_after.is_empty() or opt_after[0].selected != coffee_index:
+	var opt_after := _product_option_of(app)
+	if opt_after == null or opt_after.selected != coffee_index:
 		_finish("Dopo il cambio, il selettore del pannello deve mostrare il nuovo prodotto.")
 		return
 
@@ -474,20 +595,32 @@ func _run() -> void:
 
 	app._hide_panel()
 	await process_frame
-	if not _click_button(app, "Obiettivi") or not app.modal_panel.visible:
-		_finish("Il pulsante Obiettivi non apre il progresso della carriera.")
-		return
+	# Nessuna modalità carriera: il pulsante degli obiettivi non deve più esistere.
+	var old_objectives_title := "Obiett" + "ivi"
+	for node in app.find_children("*", "Button", true, false):
+		var button := node as Button
+		if button.text.contains(old_objectives_title) or button.text.contains("Obiett."):
+			_finish("Il pulsante degli obiettivi non deve più esistere (carriera rimossa).")
+			return
 	app._hide_modal()
-	# Stato irrecuperabile: nessuna macchina vende, cassa a zero → sconfitta.
+	if app.next_day.disabled or app.auto_day.disabled:
+		_finish("Avanza giorno e Auto devono restare abilitati senza carriera.")
+		return
+	# Stato irrecuperabile: nessuna macchina vende e cassa a zero. Senza la
+	# vecchia sconfitta di carriera il giorno avanza comunque e la UI resta attiva.
 	machine["broken"] = true
 	machine["stock"] = 0
 	game.cash = 0.0
+	var day_before: int = int(game.day)
 	game.advance_day()
-	if not app.showing_career_end or not app.next_day.disabled:
-		_finish("La sconfitta non mostra il finale o non blocca l'avanzamento.")
+	if int(game.day) != day_before + 1:
+		_finish("Senza carriera il giorno deve avanzare anche in stato irrecuperabile.")
 		return
-	if not _click_button(app.modal_panel, "Torna al menu") or not app.menu_root.visible:
-		_finish("Il finale non permette di tornare al menu.")
+	if app.next_day.disabled or app.auto_day.disabled:
+		_finish("Senza finale di carriera Avanza giorno e Auto devono restare abilitati.")
+		return
+	if app.modal_panel.visible:
+		_finish("Non deve comparire alcun finale di carriera dopo il giorno.")
 		return
 
 	# --- Layout responsivo applicato (v0.6.0): clamp con size fittizie --------
@@ -804,10 +937,465 @@ func _run() -> void:
 	map.hq_site_clicked.disconnect(_on_map_click)
 	app.show()
 	map.reset_camera_view()
+
+	# --- Modali compatti (issue #7): niente testo ridondante né scroll annidati -
+	# Caso tipico: una sede con squadra e UNA concessione attiva con distributore.
+	# Per ciascun modal principale si verifica, dopo il layout reale:
+	#  - nessuno ScrollContainer annidato nel contenuto;
+	#  - il bordo inferiore dei figli del contenuto rientra nell'altezza interna
+	#    del modal 500×490 (bounds reali, tolleranza 2 px: non dipende dai font);
+	#  - il pannello non cresce oltre 490 px in desktop 1280×720.
+	app._hide_modal()
+	app._hide_panel()
+	app.seed_input.text = "12345"
+	app._start_new_game()
+	await process_frame
+	game.cash = 2000.0
+	game.reputation = 60.0
+	if not game.buy_hq("hq_centro") or not game.manage_hq("buy_van") \
+			or not game.manage_hq("hire"):
+		_finish("Fixture modali (issue #7): impossibile preparare sede e squadra.")
+		return
+	game.sign_agreement("gym")
+	if not bool(game._location("gym")["unlocked"]):
+		_finish("Fixture modali (issue #7): impossibile attivare la concessione Palestra.")
+		return
+	game.buy_machine("gym")
+	if game._location("gym")["machine"] == null:
+		_finish("Fixture modali (issue #7): impossibile installare il distributore.")
+		return
+	game.restock("gym")
+	root.size = Vector2i(1280, 720)
+	await process_frame
+	await process_frame
+	app._layout_responsive(Vector2(1280, 720))
+
+	# Rete con 1 concessione attiva.
+	app._hide_modal()
+	app._show_network()
+	await process_frame
+	await process_frame
+	var fit_err := _modal_fit_error(app)
+	if not fit_err.is_empty():
+		_finish("Vista Rete (issue #7): " + fit_err)
+		return
+	# Controllo sintetico di compattezza: descrizione breve (niente coda
+	# didattica sugli esclusi) e voci a zero omesse dal dettaglio.
+	var net_desc := _modal_label_with(app, "Margine: incassi meno scorte")
+	if net_desc == null or net_desc.text.length() > 90 \
+			or net_desc.text.contains("Acquisti, vendite"):
+		_finish("La descrizione della Rete non è stata accorciata (issue #7).")
+		return
+	if _modal_has_text(app, "Incassi €0.00") or _modal_has_text(app, "Canoni €0.00") \
+			or _modal_has_text(app, "Riparazioni €0.00"):
+		_finish("La vista Rete deve omettere le voci a zero (issue #7).")
+		return
+
+	# Bando pubblico: righe unite, nessuna frase didattica lunga, child count ridotto.
+	app._hide_modal()
+	app._on_district_clicked("station")
+	await process_frame
+	await process_frame
+	fit_err = _modal_fit_error(app)
+	if not fit_err.is_empty():
+		_finish("Bando (issue #7): " + fit_err)
+		return
+	if _modal_has_text(app, "Offrire meno rischia") \
+			or _modal_has_text(app, "Vincendo paghi") \
+			or _modal_has_text(app, "Durata: "):
+		_finish("Il bando contiene ancora righe ridondanti (issue #7).")
+		return
+	if app.modal_panel.get_child(0).get_child_count() > 14:
+		_finish("Il bando ha ancora troppe righe nel modal (%d; issue #7)." \
+				% app.modal_panel.get_child(0).get_child_count())
+		return
+
+	# Squadra consegne (senza scroll interno nel caso tipico).
+	app._hide_modal()
+	app._show_hq_site("hq_centro")
+	app._show_delivery_team("hq_centro")
+	await process_frame
+	await process_frame
+	fit_err = _modal_fit_error(app)
+	if not fit_err.is_empty():
+		_finish("Squadra consegne (issue #7): " + fit_err)
+		return
+
+	# Magazzino distributori (senza scroll interno nel caso tipico).
+	app._hide_modal()
+	app._show_hq_site("hq_centro")
+	app._show_machine_warehouse("hq_centro")
+	await process_frame
+	await process_frame
+	fit_err = _modal_fit_error(app)
+	if not fit_err.is_empty():
+		_finish("Magazzino (issue #7): " + fit_err)
+		return
+
+	# Rinnovo concessione scaduta.
+	app._hide_modal()
+	game._location("gym")["concessione"]["scaduta"] = true
+	app._on_district_clicked("gym")
+	await process_frame
+	await process_frame
+	fit_err = _modal_fit_error(app)
+	if not fit_err.is_empty():
+		_finish("Rinnovo (issue #7): " + fit_err)
+		return
+	if not _modal_has_text(app, "Concessione scaduta — Palestra"):
+		_finish("Il modal di rinnovo non mostra il titolo della concessione scaduta.")
+		return
+
+	# --- Tasto «Sede» (issue #15): visibile con sede, nascosto senza, centra ---
+	app._hide_modal()
+	# Zoom in: la vista diventa più piccola del mondo e il clamp ai bordi
+	# non forza la centratura, così la misura è attendibile.
+	app.city_map.camera.zoom = Vector2(2.0, 2.0)
+	if not app.map_home.visible:
+		_finish("Con sede acquistata il tasto «Sede» deve essere visibile (issue #15).")
+		return
+	if app.minimap_view.owned_hq_id != game.hq_site_id:
+		_finish("Il minimappa deve evidenziare la sede possedata (owned_hq_id).")
+		return
+	# Vista spostata all'angolo nord-ovest: il tasto deve riportarla sulla sede.
+	app.city_map.center_camera_on(Vector2(0.0, 0.0))
+	var sede_center: Vector2 = app.city_map.hq_site_world_center(game.hq_site_id)
+	if sede_center == Vector2.ZERO:
+		_finish("hq_site_world_center deve trovare la sede acquistata nel layout attivo.")
+		return
+	app._on_map_home_pressed()
+	await process_frame
+	var camera_pos: Vector2 = app.city_map.camera.position
+	if not camera_pos.is_equal_approx(sede_center):
+		_finish("Il tasto «Sede» non centra la vista sulla sede (atteso %s, trovato %s)." \
+				% [str(sede_center), str(camera_pos)])
+		return
+	# Vendita della sede: il tasto sparisce; al ri-acquisto torna.
+	if not game.sell_hq(game.hq_site_id):
+		_finish("Fixture issue #15: vendita della sede non riuscita.")
+		return
+	await process_frame
+	if app.map_home.visible:
+		_finish("Senza sede il tasto «Sede» deve essere nascosto (issue #15).")
+		return
+	if not game.buy_hq("hq_centro"):
+		_finish("Fixture issue #15: ri-acquisto della sede non riuscito.")
+		return
+	await process_frame
+	if not app.map_home.visible:
+		_finish("Dopo il ri-acquisto il tasto «Sede» deve tornare visibile (issue #15).")
+		return
+
+	# --- Multi-distributore per locazione (issue #12) --------------------------
+	# Partita dedicata (seme 777): accordo alla Palestra (2 slot) e sede per
+	# il magazzino. Copre intestazione k/max, selettore slot, comandi per slot,
+	# domanda (coperta / non coperta / preferiti, bacino condiviso senza
+	# raddoppio), CTA di installazione (cassa e magazzino), rimozione con
+	# rimborso e conferma, limite di slot, riga «Posti» del bando e conteggio
+	# totale della vista Rete.
+	app._hide_modal()
+	app._hide_panel()
+	app.seed_input.text = "777"
+	app._start_new_game()
+	await process_frame
+	game.cash = 5000.0
+	if not game.buy_hq("hq_centro"):
+		_finish("Fixture issue #12: impossibile acquistare la sede.")
+		return
+	game.sign_agreement("gym")
+	if not bool(game._location("gym")["unlocked"]):
+		_finish("Fixture issue #12: impossibile attivare la concessione Palestra.")
+		return
+	var gym_max: int = game.location_max_machines("gym")
+	if gym_max != 2:
+		_finish("Fixture issue #12: la Palestra deve avere 2 slot (trovati %d)." % gym_max)
+		return
+
+	# k=0: intestazione con potenziale e slot, domanda «non coperto», CTA cassa.
+	app._on_machine_clicked("gym")
+	await process_frame
+	if not _panel_has_text(app, "Potenziale") or not _panel_has_text(app, "passaggi/giorno"):
+		_finish("L'intestazione del pannello deve mostrare il potenziale giornaliero (issue #12).")
+		return
+	if not _panel_has_text(app, "Distributori 0/%d" % gym_max):
+		_finish("L'intestazione deve mostrare 0/%d distributori installati (issue #12)." % gym_max)
+		return
+	if not _panel_has_text(app, "non coperto"):
+		_finish("Senza distributori la domanda va evidenziata come «non coperto» (issue #12).")
+		return
+	if int(game.hq_machines) != 0:
+		_finish("Fixture issue #12: il magazzino dovrebbe essere vuoto.")
+		return
+	var install_cash := _find_button(app.panel, "Installa distributore")
+	if install_cash == null or install_cash.disabled:
+		_finish("Con k<max e fondi il pannello deve offrire «Installa distributore» (issue #12).")
+		return
+	var cash_gym: float = game.cash
+	install_cash.pressed.emit()
+	if game.machine_count("gym") != 1 \
+			or not is_equal_approx(game.cash, cash_gym - GameData.MACHINE_COST):
+		_finish("La CTA cassa deve installare un distributore a €%.2f (issue #12)." % GameData.MACHINE_COST)
+		return
+	if not _panel_has_text(app, "Distributori 1/%d" % gym_max):
+		_finish("Dopo l'installazione l'intestazione deve mostrare 1/%d (issue #12)." % gym_max)
+		return
+
+	# Magazzino (issue #12): con k<max la CTA diventa «Installa dal magazzino»
+	# e buy_machine consuma la macchina pronta (pattern già esistente).
+	if not game.manage_warehouse("buy"):
+		_finish("Fixture issue #12: impossibile caricare il magazzino.")
+		return
+	await process_frame
+	var install_wh := _find_button(app.panel, "Installa dal magazzino")
+	if install_wh == null or install_wh.disabled:
+		_finish("Con una macchina a magazzino il pannello deve offrire «Installa dal magazzino (1 disponibili)» (issue #12).")
+		return
+	var cash_wh: float = game.cash
+	var wh_before := int(game.hq_machines)
+	install_wh.pressed.emit()
+	if game.machine_count("gym") != 2 or int(game.hq_machines) != wh_before - 1:
+		_finish("La CTA magazzino deve installare la macchina pronta (issue #12).")
+		return
+	if not is_equal_approx(game.cash, cash_wh):
+		_finish("Installare dal magazzino non deve addebitare la cassa (issue #12).")
+		return
+	if _find_button(app.panel, "Installa") != null:
+		_finish("A k=max la CTA di installazione deve sparire (issue #12).")
+		return
+
+	# Selettore slot: una voce per macchina installata, con prodotto/scorte/stato.
+	var slot_opt: OptionButton = null
+	for node in app.panel.find_children("*", "OptionButton", true, false):
+		var opt_node := node as OptionButton
+		if opt_node.item_count == 2 and opt_node.get_item_text(0).begins_with("Slot 1"):
+			slot_opt = opt_node
+			break
+	if slot_opt == null or not slot_opt.get_item_text(1).begins_with("Slot 2"):
+		_finish("Con 2 distributori il pannello deve mostrare il selettore degli slot (issue #12).")
+		return
+	slot_opt.select(1)
+	if app._selected_slot != 1:
+		slot_opt.item_selected.emit(1)
+	if app._selected_slot != 1:
+		_finish("Selezionare lo slot 2 deve portare il pannello su quello slot (issue #12).")
+		return
+
+	# Comandi per slot: il cambio prodotto su slot 2 non tocca lo slot 1.
+	app._on_product_selected("gym", coffee_index, 1)
+	if String(game.machine_at("gym", 1)["product_id"]) != "coffee":
+		_finish("Il cambio prodotto deve applicarsi allo slot selezionato (issue #12).")
+		return
+	if String(game.machine_at("gym", 0)["product_id"]) != "water":
+		_finish("Il cambio prodotto su uno slot non deve toccare gli altri slot (issue #12).")
+		return
+
+	# Bacino condiviso (issue #12): stesso prodotto su due slot = una sola
+	# stima di domanda (niente raddoppio) e riga «coperta».
+	app._on_product_selected("gym", coffee_index, 0)
+	if String(game.machine_at("gym", 0)["product_id"]) != "coffee":
+		_finish("Fixture issue #12: il secondo slot non è passato al Caffè.")
+		return
+	await process_frame
+	var dem_coffee: Dictionary = game.location_product_demands("gym")["coffee"]
+	if int(dem_coffee["machines"]) != 2:
+		_finish("La domanda deve contare 2 distributori di Caffè (issue #12).")
+		return
+	var fc_coffee: Dictionary = game.forecast_for_product("gym", "coffee")
+	if not _panel_has_text(app, "~%d vendite/giorno" % int(fc_coffee["sales"])):
+		_finish("La stima del bacino condiviso non deve raddoppiare con due slot (issue #12).")
+		return
+	var coffee_covered := false
+	for label_node in app.panel.find_children("*", "Label", true, false):
+		var lbl := label_node as Label
+		if "Caffè" in lbl.text and "vendite/giorno" in lbl.text:
+			coffee_covered = not ("non coperto" in lbl.text)
+	if not coffee_covered:
+		_finish("Il prodotto coperto da 2 slot non deve risultare «non coperto» (issue #12).")
+		return
+	if not _panel_has_text(app, "non coperto"):
+		_finish("Un prodotto con domanda e senza slot deve restare evidenziato «non coperto» (issue #12).")
+		return
+	var gym_favs: Array = game._location("gym")["preferiti"]
+	if not gym_favs.is_empty() and int(game.location_product_demands("gym")[String(gym_favs[0])]["sales"]) > 0 \
+			and not _panel_has_text(app, "preferito"):
+		_finish("I prodotti preferiti del luogo vanno evidenziati nella domanda (issue #12).")
+		return
+
+	# Rifornisce lo slot 2 dal pannello (caffè: 40 × €0.50 = €20.00).
+	var restock12 := _find_button(app.panel, "Compra scorte")
+	if restock12 == null or restock12.disabled:
+		_finish("«Compra scorte» dello slot selezionato deve essere raggiungibile (issue #12).")
+		return
+	var cash_restock: float = game.cash
+	restock12.pressed.emit()
+	if int(game.machine_at("gym", 1)["stock"]) != GameData.MACHINE_CAPACITY:
+		_finish("Il rifornimento deve riempire lo slot selezionato (issue #12).")
+		return
+	if int(game.machine_at("gym", 0)["stock"]) != 0:
+		_finish("Il rifornimento non deve toccare gli altri slot (issue #12).")
+		return
+	if not is_equal_approx(game.cash, cash_restock - 20.0):
+		_finish("Il rifornimento del Caffè deve scalare €20.00 (issue #12).")
+		return
+
+	# Rimozione: annullamento invariato, conferma con rimborso €175.00 e
+	# pannello persistente (rievocato dopo l'azione, slot adattato).
+	var cash_before_rm: float = game.cash
+	var remove12 := _find_button(app.panel, "Rimuovi distributore")
+	if remove12 == null:
+		_finish("Con k>0 il pannello deve offrire «Rimuovi distributore» (issue #12).")
+		return
+	remove12.pressed.emit()
+	if not app.machine_remove_confirm.visible:
+		_finish("La rimozione deve chiedere conferma (issue #12).")
+		return
+	app.machine_remove_confirm.get_cancel_button().pressed.emit()
+	await process_frame
+	if game.machine_count("gym") != 2 or not is_equal_approx(game.cash, cash_before_rm):
+		_finish("Annullare la rimozione deve lasciare tutto invariato (issue #12).")
+		return
+	if not app.panel.visible:
+		_finish("Annullare la rimozione non deve chiudere il pannello (issue #12).")
+		return
+	remove12.pressed.emit()
+	if not app.machine_remove_confirm.visible:
+		_finish("Il secondo tentativo di rimozione deve riaprire la conferma (issue #12).")
+		return
+	app.machine_remove_confirm.get_ok_button().pressed.emit()
+	await process_frame
+	if game.machine_count("gym") != 1:
+		_finish("Confermando, la rimozione deve togliere uno slot (issue #12).")
+		return
+	if not is_equal_approx(game.cash, cash_before_rm + GameData.MACHINE_WAREHOUSE_RESALE):
+		_finish("La rimozione deve rimborsare €%.2f (issue #12)." % GameData.MACHINE_WAREHOUSE_RESALE)
+		return
+	if app._selected_slot != 0:
+		_finish("Dopo la rimozione lo slot selezionato deve riadattarsi (issue #12).")
+		return
+	if not app.panel.visible or not _panel_has_text(app, "Distributori 1/%d" % gym_max):
+		_finish("Dopo la rimozione il pannello deve restare aperto e aggiornato (issue #12).")
+		return
+
+	# Limite di slot (issue #12): si arriva a k=max e oltre non si può andare.
+	if not game.buy_machine("gym"):
+		_finish("Fixture issue #12: impossibile reinstallare un distributore.")
+		return
+	if game.machine_count("gym") != gym_max:
+		_finish("Fixture issue #12: la locazione dovrebbe essere al limite.")
+		return
+	if game.buy_machine("gym"):
+		_finish("Oltre max_machines non si devono poter installare altri distributori (issue #12).")
+		return
+	if not _log_has_text(game, "Limite di distributori raggiunto"):
+		_finish("Il limite di slot deve lasciare una traccia nel log (issue #12).")
+		return
+
+	# Bando con i posti (issue #12): la riga info del bando dichiara il numero
+	# massimo di distributori della locazione.
+	app._hide_panel()
+	app._on_district_clicked("station")
+	await process_frame
+	await process_frame
+	if not _modal_has_text(app, "Posti: fino a %d distributori" % game.location_max_machines("station")):
+		_finish("Il bando deve dichiarare «Posti: fino a N distributori» (issue #12).")
+		return
+	app._hide_modal()
+
+	# Vista Rete (issue #12): il conteggio totale somma gli slot di tutte le
+	# locazioni, non le sole macchine «principali».
+	var expected_fleet := 0
+	for loc_net in game.locations:
+		expected_fleet += game.machine_count(String(loc_net["id"]))
+	app._show_network()
+	await process_frame
+	await process_frame
+	if not _modal_has_text(app, "Distributori totali: %d" % expected_fleet):
+		_finish("La vista Rete deve contare tutti i distributori installati (issue #12).")
+		return
+	app._hide_modal()
+
+	# Magazzino sede (issue #12): la lista degli installabili usa k<max, non
+	# «locazione vuota»: con gym al limite non compare, con uno slot libero sì.
+	app._show_machine_warehouse("hq_centro")
+	await process_frame
+	await process_frame
+	if _find_button(app.modal_panel, "Installa: Palestra") != null:
+		_finish("A k=max la Palestra non deve più comparire tra gli slot liberi (issue #12).")
+		return
+	if not _modal_has_text(app, "Nessuna concessione attiva con uno slot libero."):
+		_finish("Senza slot liberi il magazzino deve spiegarlo (issue #12).")
+		return
+	app._hide_modal()
+	game.remove_machine("gym", 0)
+	app._show_machine_warehouse("hq_centro")
+	await process_frame
+	await process_frame
+	if _find_button(app.modal_panel, "Installa: Palestra") == null:
+		_finish("Con k<max la locazione deve restare installabile dal magazzino (issue #12).")
+		return
+	app._hide_modal()
+
 	_finish("")
 
 
 # --- Helper -------------------------------------------------------------------
+
+# Controllo strutturale dei modali compatti (issue #7). Ritorna "" se il modal
+# visibile è a posto, altrimenti una descrizione dell'errore. Verifica:
+#  - nessuno ScrollContainer annidato nei casi tipici (o, se presente, che il
+#    contenuto non superi di più di 8 px l'altezza visibile dello scroll);
+#  - il pannello resta 500×490 in desktop (non cresce per il contenuto);
+#  - il bordo inferiore dei figli del contenuto rientra nell'altezza interna
+#    del pannello (bounds reali, tolleranza 2 px: indipendente dai font).
+func _modal_fit_error(app) -> String:
+	var modal: Control = app.modal_panel
+	if not modal.visible:
+		return "modal non visibile."
+	var scrolls: Array[Node] = modal.find_children("*", "ScrollContainer", true, false)
+	for node in scrolls:
+		var sc := node as ScrollContainer
+		var inner := sc.get_child(0) as Control if sc.get_child_count() > 0 else null
+		if inner != null and inner.get_combined_minimum_size().y > sc.size.y + 8.0:
+			return "ScrollContainer interno oltre l'altezza visibile (%.1f > %.1f + 8)." \
+					% [inner.get_combined_minimum_size().y, sc.size.y]
+	if not scrolls.is_empty():
+		return "ScrollContainer annidato nel modal nel caso tipico (%d)." % scrolls.size()
+	if modal.size.y > 490.5:
+		return "il modal supera i 490 px di altezza (%.1f)." % modal.size.y
+	if modal.get_child_count() == 0:
+		return "modal vuoto."
+	var content := modal.get_child(0) as Control
+	if content == null:
+		return "contenuto del modal non trovato."
+	var bottom := 0.0
+	for node in content.get_children():
+		var child := node as Control
+		if child == null or not child.visible:
+			continue
+		bottom = maxf(bottom, child.position.y + child.size.y)
+	if bottom > content.size.y + 2.0:
+		return "contenuto oltre l'altezza del modal (%.1f > %.1f)." % [bottom, content.size.y]
+	return ""
+
+
+# Selettore del catalogo prodotti (issue #12): l'OptionButton con una voce
+# per prodotto di GameData. Il selettore slot ne ha meno (una per macchina)
+# e la priorità consegne una fissa: il catalogo si riconosce dal conteggio.
+func _product_option_of(app) -> OptionButton:
+	for node in app.panel.find_children("*", "OptionButton", true, false):
+		var opt := node as OptionButton
+		if opt.item_count == GameData.PRODUCTS.size():
+			return opt
+	return null
+
+
+func _modal_label_with(app, text: String) -> Label:
+	for node in app.modal_panel.find_children("*", "Label", true, false):
+		var label := node as Label
+		if text in label.text:
+			return label
+	return null
+
 
 func _panel_has_text(app, text: String) -> bool:
 	for label in app.panel.find_children("*", "Label", true, false):
@@ -922,7 +1510,7 @@ func _finish(failure: String) -> void:
 		if FileAccess.file_exists(path):
 			DirAccess.remove_absolute(path)
 	if failure.is_empty():
-		print("OK: menu, asta a offerta libera (perdita minima + vittoria first-price, stima di domanda), rete, pannello distributore v0.4.1 (sezioni, scorte, acquisto a riempimento, spiegazioni, cambio prodotto con conferma), obiettivi, finale, layout responsivo v0.6.0 (helper puri, clamp pannelli, resize live) e navigazione mappa v0.8.1 (API camera pubblica + pinch/pan/tap touch nativi, niente ghost click, emulazioni ignorate) verificati tramite eventi GUI.")
+		print("OK: menu, asta a offerta libera (perdita minima + vittoria first-price, stima di domanda), rete, pannello distributore v0.4.1 (sezioni, scorte, acquisto a riempimento, spiegazioni, cambio prodotto con conferma), assenza del pulsante degli obiettivi e avanzamento sempre attivo, layout responsivo v0.6.0 (helper puri, clamp pannelli, resize live), navigazione mappa v0.8.1 (API camera pubblica + pinch/pan/tap touch nativi, niente ghost click, emulazioni ignorate) e multi-distributore issue #12 (slot, domanda coperta/non coperta, magazzino, rimozione con rimborso, conteggi rete) verificati tramite eventi GUI.")
 		quit()
 	else:
 		push_error(failure)

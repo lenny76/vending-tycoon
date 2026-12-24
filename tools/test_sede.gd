@@ -1,7 +1,6 @@
 extends SceneTree
 
 const MAIN := preload("res://src/Main.tscn")
-const Rules := preload("res://src/core/CareerRules.gd")
 const MapView := preload("res://src/map/CityMap.gd")
 var _failures := 0
 
@@ -56,7 +55,9 @@ func _run() -> void:
 	app._hide_modal()
 	game.advance_day()
 	_check(game.cash == 192.0 and game.hq_cost_7d() == 8.0, "mantenimento giornaliero addebitato una volta")
-	_check(float(Rules.objectives(game)["margin"]) == -8.0, "il margine include il mantenimento")
+	_check(is_equal_approx(float(game.location_finances("@sede")["maintenance"]), 8.0) \
+			and is_equal_approx(float(game.location_finances("@sede")["net"]), -8.0), \
+			"il conto della sede include il mantenimento nel margine")
 	app._on_hq_site_clicked("hq_quartiere")
 	var sell := _button(app, "Vendi sede")
 	if sell != null:

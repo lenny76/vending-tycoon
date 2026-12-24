@@ -1,0 +1,476 @@
+extends SceneTree
+
+# ---------------------------------------------------------------------------
+# Test headless del core multi-distributori (issue #10).
+# Eseguire con:
+#   godot --headless --path . --script tools/test_multi_distributori.gd
+# Copre:
+#  1. Limite max_machines (station 2, university 4), alias machine/machines[0].
+#  2. Domanda con prodotti diversi (ognuna macchina vende la formula piena).
+#  3. Domanda con stesso prodotto (bacino condiviso, niente raddoppio).
+#  4. Reputazione: sold-out bonus e penalità una sola volta per locazione.
+#  5. Guasto deterministico per slot (slot 0 usa _breakdown_roll(id),
+#     slot > 0 usa _breakdown_roll("id#slot")).
+#  6. set_product/set_price/restock/repair per slot; remove_machine.
+#  7. Consegne multi-macchina (una sosta per locazione, linee per slot).
+#  8. location_product_demands vs forecast_for_product.
+#  9. Snapshot con "machines" e legacy con solo "machine".
+# 10. Perdita concessione con più macchine e stall_indicator.
+# ---------------------------------------------------------------------------
+
+var _failures := 0
+var _instances: Array = []
+var _save_path := ""
+
+
+func _init() -> void:
+	_save_path = "user://test_multi_distributori_%d.json" % OS.get_process_id()
+	SaveSystem.save_path = _save_path
+	_cleanup_files()
+	_test_limite_max_machines()
+	_test_domanda_prodotti_diversi()
+	_test_domanda_stesso_prodotto()
+	_test_reputazione()
+	_test_giusto_deterministico()
+	_test_slot_setters_remove()
+	_test_consegne_multi_macchina()
+	_test_location_product_demands()
+	_test_snapshot()
+	_test_perdita_concessione()
+	_cleanup_files()
+	print("=== Fine test: %d fallimenti ===" % _failures)
+	quit(1 if _failures > 0 else 0)
+
+
+# --- Helpers ----------------------------------------------------------------
+
+func _check(cond: bool, msg: String) -> void:
+	if cond:
+		print("OK: " + msg)
+	else:
+		_failures += 1
+		push_error(msg)
+
+
+func _new_game():
+	var g = load("res://src/core/GameState.gd").new()
+	g.world_version = GameData.CURRENT_WORLD
+	g.call("_ready")
+	_instances.append(g)
+	return g
+
+
+func _unlock(g, id: String) -> void:
+	g.reputation = 100.0
+	var def: Dictionary = GameData.location_def(id)
+	if String(def["tipo"]) == "pubblico":
+		g.submit_bid(id, g.rival_bid(id))
+	else:
+		g.sign_agreement(id)
+
+
+func _cleanup_files() -> void:
+	for suffix in ["", ".bak", ".tmp"]:
+		var path: String = _save_path + String(suffix)
+		if FileAccess.file_exists(path):
+			DirAccess.remove_absolute(path)
+
+
+# --- 1. Limite max_machines ---------------------------------------------------
+
+func _test_limite_max_machines() -> void:
+	print("-- Limite max_machines --")
+	var g = _new_game()
+	_unlock(g, "station")
+	var loc: Dictionary = g._location("station")
+	_check(g.buy_machine("station") == true, "stazione: prima macchina installata")
+	_check(loc["machine"] != null, "stazione: alias machine non null")
+	_check(loc["machine"] == loc["machines"][0], "stazione: alias == machines[0]")
+	loc["machine"]["stock"] = 5
+	_check(int(loc["machines"][0]["stock"]) == 5, "stazione: mutare l'alias modifica machines[0]")
+	_check(g.buy_machine("station") == true, "stazione: seconda macchina installata (max 2)")
+	_check(g.machine_count("station") == 2, "stazione: 2 macchine")
+	var cash: float = g.cash
+	_check(g.buy_machine("station") == false, "stazione: terza macchina rifiutata (max 2)")
+	_check(g.machine_count("station") == 2, "stazione: ancora 2 macchine")
+	_check(g.cash == cash, "stazione: nessun addebito al limite")
+	# university ha max_machines 4 (cassa sufficiente)
+	var gu = _new_game()
+	_unlock(gu, "university")
+	for i in range(4):
+		_check(gu.buy_machine("university") == true, "università: acquisto %d ok" % (i + 1))
+	_check(gu.machine_count("university") == 4, "università: 4 macchine")
+	_check(gu.buy_machine("university") == false, "università: quinta rifiutata")
+	# installazione dal magazzino
+	var g2 = _new_game()
+	_unlock(g2, "gym")
+	g2.hq_machines = 1
+	_check(g2.buy_machine("gym") == true, "installazione dal magazzino")
+	_check(g2.hq_machines == 0, "magazzino svuotato")
+	# fondi insufficienti
+	var g3 = _new_game()
+	_unlock(g3, "park")
+	g3.cash = 10.0
+	_check(g3.buy_machine("park") == false, "fondi insufficienti rifiutata")
+	_check(g3.cash == 10.0, "nessun addebito con fondi insufficienti")
+
+
+# --- 2. Domanda con prodotti diversi -----------------------------------------
+
+func _test_domanda_prodotti_diversi() -> void:
+	print("-- Domanda con prodotti diversi --")
+	var g = _new_game()
+	_unlock(g, "gym")
+	g.buy_machine("gym")
+	g.buy_machine("gym")
+	g.set_product("gym", "water", 0)
+	g.set_product("gym", "coffee", 1)
+	g.restock("gym", 0)
+	g.restock("gym", 1)
+	var fw: Dictionary = g.forecast_for_product("gym", "water")
+	var fc: Dictionary = g.forecast_for_product("gym", "coffee")
+	_check(int(fw["sales"]) > 0 and int(fc["sales"]) > 0, "forecasting utile per i due prodotti")
+	g.advance_day()
+	var loc: Dictionary = g._location("gym")
+	var m0: Dictionary = loc["machines"][0]
+	var m1: Dictionary = loc["machines"][1]
+	_check(int(m0["stock"]) == GameData.MACHINE_CAPACITY - int(fw["sales"]),
+		"macchina water vende la formula piena (%d)" % int(fw["sales"]))
+	_check(int(m1["stock"]) == GameData.MACHINE_CAPACITY - int(fc["sales"]),
+		"macchina coffee vende la formula piena (%d)" % int(fc["sales"]))
+
+
+# --- 3. Domanda con stesso prodotto -------------------------------------------
+
+func _test_domanda_stesso_prodotto() -> void:
+	print("-- Domanda con stesso prodotto --")
+	var g = _new_game()
+	_unlock(g, "gym")
+	g.buy_machine("gym")
+	g.buy_machine("gym")
+	g.set_product("gym", "water", 0)
+	g.set_product("gym", "water", 1)
+	g.restock("gym", 0)
+	g.restock("gym", 1)
+	var fw: Dictionary = g.forecast_for_product("gym", "water")
+	var expected: int = clampi(roundi(float(fw["interested"])), 0, 2 * GameData.MACHINE_CAPACITY)
+	g.advance_day()
+	var loc: Dictionary = g._location("gym")
+	var m0: Dictionary = loc["machines"][0]
+	var m1: Dictionary = loc["machines"][1]
+	var sold: int = (GameData.MACHINE_CAPACITY - int(m0["stock"])) + (GameData.MACHINE_CAPACITY - int(m1["stock"]))
+	_check(sold == expected, "totale vendite == bacino (atteso %d, ottenuto %d)" % [expected, sold])
+	# Stock limitato su una: l'eccesso va all'altra
+	var g2 = _new_game()
+	_unlock(g2, "gym")
+	g2.buy_machine("gym")
+	g2.buy_machine("gym")
+	g2.set_product("gym", "water", 0)
+	g2.set_product("gym", "water", 1)
+	g2.restock("gym", 0)
+	g2.restock("gym", 1)
+	var loc2: Dictionary = g2._location("gym")
+	loc2["machines"][0]["stock"] = 5
+	g2.advance_day()
+	var n0: int = int(loc2["machines"][0]["stock"])
+	var n1: int = int(loc2["machines"][1]["stock"])
+	var sold0: int = 5 - n0
+	var sold1: int = GameData.MACHINE_CAPACITY - n1
+	_check(sold0 <= 5, "macchina 0 non supera lo stock 5")
+	_check(sold0 + sold1 == mini(expected, 5 + GameData.MACHINE_CAPACITY),
+		"stock limitato: totale = min(bacino, scorte totali)")
+	_check(sold1 <= GameData.MACHINE_CAPACITY, "macchina 1 rispetto la capienza")
+	# prezzo migliore su una => quota maggiore
+	var g3 = _new_game()
+	_unlock(g3, "gym")
+	g3.buy_machine("gym")
+	g3.buy_machine("gym")
+	g3.set_product("gym", "water", 0)
+	g3.set_product("gym", "water", 1)
+	g3.restock("gym", 0)
+	g3.restock("gym", 1)
+	g3.set_price("gym", 0.5, 1)
+	g3.advance_day()
+	var loc3: Dictionary = g3._location("gym")
+	var n0b: int = int(loc3["machines"][0]["stock"])
+	var n1b: int = int(loc3["machines"][1]["stock"])
+	_check((GameData.MACHINE_CAPACITY - n1b) >= (GameData.MACHINE_CAPACITY - n0b),
+		"quota del prezzo migliore >= quota dell'altra")
+
+
+# --- 4. Reputazione ----------------------------------------------------------
+
+func _test_reputazione() -> void:
+	print("-- Reputazione --")
+	var g = _new_game()
+	_unlock(g, "gym")
+	g.reputation = 50.0
+	g.buy_machine("gym")
+	g.buy_machine("gym")
+	g.set_product("gym", "water", 0)
+	g.set_product("gym", "water", 1)
+	g.restock("gym", 0)
+	g.restock("gym", 1)
+	var loc: Dictionary = g._location("gym")
+	loc["machines"][0]["stock"] = 3
+	loc["machines"][1]["stock"] = 4
+	g.advance_day()
+	_check(int(loc["machines"][0]["stock"]) == 0 and int(loc["machines"][1]["stock"]) == 0,
+		"entrambe le macchine a sold-out")
+	_check(is_equal_approx(g.reputation, 50.0 + GameData.REP_SOLD_OUT_BONUS),
+		"bonus sold-out una sola volta (reputazione %.2f)" % g.reputation)
+	# nessuna vendita: penalità una sola volta
+	var g2 = _new_game()
+	_unlock(g2, "gym")
+	g2.reputation = 50.0
+	g2.buy_machine("gym")
+	g2.set_product("gym", "water", 0)
+	g2.advance_day()
+	_check(is_equal_approx(g2.reputation, 50.0 - GameData.REP_NOSALE_PENALTY),
+		"penalità una sola volta (reputazione %.2f)" % g2.reputation)
+	var found_nosale := false
+	for l in g2.log_lines:
+		if String(l).contains("nessuna vendita"):
+			found_nosale = true
+	_check(found_nosale, "log di nessuna vendita registrato")
+
+
+# --- 5. Guasto deterministico ------------------------------------------------
+
+func _test_giusto_deterministico() -> void:
+	print("-- Guasto deterministico --")
+	var g = _new_game()
+	_unlock(g, "gym")
+	g.buy_machine("gym")
+	g.buy_machine("gym")
+	g.set_product("gym", "water", 0)
+	g.set_product("gym", "water", 1)
+	g.restock("gym", 0)
+	g.restock("gym", 1)
+	var loc: Dictionary = g._location("gym")
+	loc["machines"][0]["condition"] = 24.0
+	loc["machines"][1]["condition"] = 24.0
+	g.advance_day()
+	var exp0: bool = g._breakdown_roll("gym")
+	var exp1: bool = g._breakdown_roll("gym#1")
+	_check(bool(loc["machines"][0]["broken"]) == exp0,
+		"slot 0 usa il seed di locazione (atteso %s)" % str(exp0))
+	_check(bool(loc["machines"][1]["broken"]) == exp1,
+		"slot 1 usa il seed id#1 (atteso %s)" % str(exp1))
+
+
+# --- 6. Slot, set_price, restock, repair, remove_machine ---------------------
+
+func _test_slot_setters_remove() -> void:
+	print("-- Slot, set_price, restock, repair, remove_machine --")
+	var g = _new_game()
+	_unlock(g, "gym")
+	g.buy_machine("gym")
+	g.buy_machine("gym")
+	var loc: Dictionary = g._location("gym")
+	g.set_product("gym", "water", 0)
+	g.set_product("gym", "coffee", 1)
+	var m0: Dictionary = loc["machines"][0]
+	var m1: Dictionary = loc["machines"][1]
+	_check(String(m0["product_id"]) == "water" and String(m1["product_id"]) == "coffee",
+		"set_product per slot 0 e 1")
+	g.set_price("gym", 1.5, 1)
+	_check(float(m1["price"]) == 1.5 and float(m0["price"]) == 1.0, "set_price slot 1 non tocca slot 0")
+	g.set_price("gym", 9.9)
+	_check(float(m0["price"]) == 9.9 and float(m1["price"]) == 1.5, "set_price default slot 0")
+	g.restock("gym", 1)
+	_check(int(m1["stock"]) == GameData.MACHINE_CAPACITY, "restock slot 1")
+	_check(int(m0["stock"]) == 0, "restock slot 0 non toccato")
+	m1["broken"] = true
+	g.repair("gym", 1)
+	_check(not bool(m1["broken"]) and float(m1["condition"]) == 100.0, "repair slot 1")
+	var cash: float = g.cash
+	var ok: bool = g.remove_machine("gym", 1)
+	_check(ok, "remove_machine slot 1")
+	_check(g.machine_count("gym") == 1, "dopo rimozione 1 macchina")
+	_check(loc["machine"] != null and int(loc["machine"]["stock"]) == int(loc["machines"][0]["stock"]),
+		"alias aggiornato dopo la rimozione")
+	_check(is_equal_approx(g.cash, cash + GameData.MACHINE_WAREHOUSE_RESALE), "rimborso MACHINE_WAREHOUSE_RESALE")
+	var ok2: bool = g.remove_machine("gym", 0)
+	_check(ok2 and g.machine_count("gym") == 0 and loc["machine"] == null,
+		"ultima rimozione: alias null")
+	_check(not g.remove_machine("gym", 5), "slot fuori range no-op")
+
+
+# --- 7. Consegne multi-macchina ----------------------------------------------
+
+func _test_consegne_multi_macchina() -> void:
+	print("-- Consegne multi-macchina --")
+	var g = _new_game()
+	_unlock(g, "gym")
+	g.buy_machine("gym")
+	g.buy_machine("gym")
+	g.set_product("gym", "water", 0)
+	g.set_product("gym", "water", 1)
+	var loc: Dictionary = g._location("gym")
+	loc["machines"][0]["stock"] = 20
+	loc["machines"][1]["stock"] = 20
+	g.hq_vehicles = 1
+	g.hq_staff = 1
+	g.hq_site_id = "hq_centro"
+	var plan: Dictionary = g.delivery_capacity(g.day)
+	# candidate_id aggiunge la locazione non sbloccata (park non sbloccata)
+	var planc: Dictionary = g.delivery_capacity(g.day, "park")
+	_check(int(planc["requested"]) == int(plan["requested"]) + 1, "candidate_id aggiunge la locazione non sbloccata")
+	var stops: Array = plan["stops"]
+	_check(int(stops.size()) == 1, "una sola sosta per la locazione con 2 macchine")
+	var stop: Dictionary = stops[0]
+	_check(int(stop["units"]) == 40, "units = somma unità mancanti (40)")
+	_check(int(stop["lines"].size()) == 2, "due linee (uno per macchina)")
+	if int(stop["lines"].size()) == 2:
+		var l0: Dictionary = stop["lines"][0]
+		var l1: Dictionary = stop["lines"][1]
+		_check(int(l0["slot"]) == 0 and int(l0["units"]) == 20 and String(l0["product_id"]) == "water",
+			"linea slot 0: 20 unità di water")
+		_check(int(l1["slot"]) == 1 and int(l1["units"]) == 20 and String(l1["product_id"]) == "water",
+			"linea slot 1: 20 unità di water")
+	_check(is_equal_approx(float(plan["cost"]),
+		20 * float(GameData.product_by_id("water")["cost"]) * 2.0), "costo totale = somma linee")
+	# _auto_deliver applica le linee agli slot giusti
+	g._auto_deliver()
+	loc = g._location("gym")
+	_check(int(loc["machines"][0]["stock"]) == GameData.MACHINE_CAPACITY, "macchina 0 rifornita a 40")
+	_check(int(loc["machines"][1]["stock"]) == GameData.MACHINE_CAPACITY, "macchina 1 rifornita a 40")
+	var fin: Dictionary = g.location_finances("gym")
+	var expected_cost: float = 40 * float(GameData.product_by_id("water")["cost"])
+	_check(is_equal_approx(float(fin["stock_cost"]), expected_cost), "stock_cost = somma linee")
+	# macchina rotta esclusa
+	var g2 = _new_game()
+	_unlock(g2, "gym")
+	g2.buy_machine("gym")
+	g2.buy_machine("gym")
+	g2.set_product("gym", "water", 0)
+	g2.set_product("gym", "water", 1)
+	var loc2: Dictionary = g2._location("gym")
+	loc2["machines"][1]["broken"] = true
+	loc2["machines"][0]["stock"] = 20
+	g2.hq_vehicles = 1
+	g2.hq_staff = 1
+	g2.hq_site_id = "hq_centro"
+	var plan2: Dictionary = g2.delivery_capacity(g2.day)
+	var stops2: Array = plan2["stops"]
+	_check(int(stops2.size()) == 1 and int(stops2[0]["units"]) == 20, "solo la macchina non rotta è candidata")
+	if int(stops2.size()) == 1:
+		_check(int(stops2[0]["lines"][0]["slot"]) == 0, "la linea riguarda solo lo slot 0")
+	# tutte le macchine rotte => nessuna sosta
+	var g3 = _new_game()
+	_unlock(g3, "gym")
+	g3.buy_machine("gym")
+	g3.buy_machine("gym")
+	g3.hq_vehicles = 1
+	g3.hq_staff = 1
+	g3.hq_site_id = "hq_centro"
+	var loc3: Dictionary = g3._location("gym")
+	loc3["machines"][0]["broken"] = true
+	loc3["machines"][1]["broken"] = true
+	var plan3: Dictionary = g3.delivery_capacity(g3.day)
+	_check(int(plan3["stops"].size()) == 0, "tutte le macchine rotte => nessuna sosta")
+
+
+# --- 8. location_product_demands ---------------------------------------------
+
+func _test_location_product_demands() -> void:
+	print("-- location_product_demands --")
+	var g = _new_game()
+	_unlock(g, "gym")
+	g.buy_machine("gym")
+	g.set_product("gym", "water", 0)
+	g.restock("gym", 0)
+	var demands: Dictionary = g.location_product_demands("gym")
+	var f: Dictionary = g.forecast_for_product("gym", "water")
+	_check(demands.has("water"), "location_product_demands contiene ogni prodotto")
+	_check(is_equal_approx(float(demands["water"]["interested"]), float(f["interested"])),
+		"interested coincide con forecast_for_product")
+	_check(int(demands["water"]["sales"]) == int(f["sales"]), "sales coincide con forecast_for_product")
+	_check(int(demands["water"]["machines"]) == 1, "machines contate per prodotto")
+	_check(g.location_product_demands("inesistente").is_empty(), "locazione sconosciuta => {}")
+
+
+# --- 9. Snapshot --------------------------------------------------------------
+
+func _test_snapshot() -> void:
+	print("-- Snapshot --")
+	var g = _new_game()
+	_unlock(g, "gym")
+	g.buy_machine("gym")
+	g.buy_machine("gym")
+	g.set_product("gym", "water", 0)
+	var snap: Dictionary = g._build_snapshot()
+	var entry: Dictionary = {}
+	for l in snap["locations"]:
+		if String(l["id"]) == "gym":
+			entry = l
+	_check(entry.has("machines") and (entry["machines"] as Array).size() == 2,
+		"snapshot scrive machines (2)")
+	_check(entry["machine"] == entry["machines"][0], "alias machine = machines[0]")
+	SaveSystem.write_snapshot(snap)
+	var res: Error = g.load_saved_game()
+	_check(res == OK, "round-trip snapshot con 2 macchine")
+	var loc: Dictionary = g._location("gym")
+	_check((loc["machines"] as Array).size() == 2, "macchine ripristinate (2)")
+	_check(loc["machine"] == loc["machines"][0], "alias ripristinata")
+	# legacy: solo "machine"
+	var legacy: Dictionary = g._build_snapshot()
+	for l in legacy["locations"]:
+		l.erase("machines")
+	_check(SaveSystem.validate_snapshot(legacy) == OK, "legacy senza machines valido")
+	# macchine oltre il max
+	var bad: Dictionary = snap.duplicate(true)
+	for l in bad["locations"]:
+		if String(l["id"]) == "gym":
+			var extra: Dictionary = {"product_id": "water", "stock": 0, "price": 1.0, "condition": 100.0, "broken": false}
+			l["machines"].append(extra)
+	_check(SaveSystem.validate_snapshot(bad) == ERR_FILE_CORRUPT, "machines oltre max rifiutato")
+	# machines non array
+	var bad2: Dictionary = snap.duplicate(true)
+	for l in bad2["locations"]:
+		if String(l["id"]) == "gym":
+			l["machines"] = "nope"
+	_check(SaveSystem.validate_snapshot(bad2) == ERR_FILE_CORRUPT, "machines non array rifiutato")
+	# secondo elemento con prodotto ignoto
+	var bad3: Dictionary = snap.duplicate(true)
+	for l in bad3["locations"]:
+		if String(l["id"]) == "gym":
+			var m: Dictionary = l["machines"][1]
+			m["product_id"] = "inesistente"
+			l["machines"][1] = m
+	_check(SaveSystem.validate_snapshot(bad3) == ERR_FILE_CORRUPT, "prodotto ignoto nel secondo elemento rifiutato")
+	# legacy machine invalida ancora rifiutata
+	var bad4: Dictionary = snap.duplicate(true)
+	for l in bad4["locations"]:
+		if String(l["id"]) == "gym":
+			l["machine"] = {"product_id": "inesistente", "stock": 0, "price": 1.0, "condition": 100.0, "broken": false}
+	_check(SaveSystem.validate_snapshot(bad4) == ERR_FILE_CORRUPT, "legacy machine con prodotto ignoto rifiutata")
+
+
+# --- 10. Perdita concessione e stall_indicator ------------------------------
+
+func _test_perdita_concessione() -> void:
+	print("-- Perdita concessione e stall_indicator --")
+	var g = _new_game()
+	_unlock(g, "gym")
+	g.buy_machine("gym")
+	g.buy_machine("gym")
+	var loc: Dictionary = g._location("gym")
+	loc["concessione"]["scaduta"] = true
+	g.abandon_concession("gym")
+	_check(g.machine_count("gym") == 0, "dopo la perdita le macchine sono 0")
+	_check(loc["machine"] == null and (loc["machines"] as Array).is_empty(), "alias null e machines vuoto")
+	var g2 = _new_game()
+	_unlock(g2, "gym")
+	g2.buy_machine("gym")
+	g2.buy_machine("gym")
+	var loc2: Dictionary = g2._location("gym")
+	loc2["machines"][0]["broken"] = true
+	loc2["machines"][1]["broken"] = true
+	var st: Dictionary = g2.stall_indicator()
+	_check(not bool(st["stuck"]), "tutte le macchine rotte ma cassa sufficiente")
+	g2.cash = GameData.REPAIR_COST - 1.0
+	var st2: Dictionary = g2.stall_indicator()
+	_check(bool(st2["stuck"]), "cassa insufficiente con macchine rotte => stuck")
+	_check(is_equal_approx(float(st2["needed"]), GameData.REPAIR_COST), "needed = REPAIR_COST per macchina rotta")

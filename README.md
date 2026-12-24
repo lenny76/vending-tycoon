@@ -29,13 +29,14 @@ La build web è automatica: a ogni push su `main`, GitHub Actions esporta il gio
 - La prima partita ti guida dalla concessione al primo giorno di vendite.
 - Click su un quartiere bloccato → **bando** (luoghi pubblici: asta a offerta libera — stabilisci tu il canone giornaliero e lo paghi se vinci — con requisiti di reputazione) o **accordo diretto** (luoghi privati: patto una tantum)
 - Click su uno slot libero → compra un distributore (€250)
+- **Più distributori per cliente:** ogni locazione accetta fino a un massimo (campo `max_machines`); il pannello mostra la domanda stimata per prodotto (con prodotti non coperti evidenziati), l'elenco delle macchine con slot, e permette di aggiungere (€250, o dal magazzino) e rimuovere (rimborso) distribori; consegne: una sosta per cliente con righe per macchina.
 - Click su un distributore → scegli il **Prodotto** e premi **Compra scorte** per acquistare e caricare le unità mancanti. Lo stesso pannello permette di riparare la macchina e modificare il prezzo di vendita.
-- **Le concessioni scadono**: hai 7 giorni di grazia per rinnovarle, poi perdi locazione e distributore
+- **Le concessioni scadono**: hai 7 giorni di grazia per rinnovarle, poi perdi locazione e distributore. Per rinnovare tocca il **lotto rosso con ⚠** sulla mappa, oppure usa **Rinnova…** nella vista Rete o **Rinnova concessione…** nel pannello del distributore.
 - **Preferenze**: ogni luogo gradisce certi prodotti (+25% domanda) — scegli con cura
 - **Avanza giorno** → incassi, canoni, variazione della cassa e motivi delle vendite mancate. **Auto** fa scorrere una giornata ogni 20 secondi: l'orologio attraversa quattro fasce e sulla mappa cambiano il traffico visivo e le zone più frequentate. Le vendite e i canoni si contabilizzano alla fine del giorno. I pannelli sospendono l'orologio; **Pausa**, il menu o il cambio di finestra fermano l'avanzamento. La partita non avanza a gioco chiuso.
 - **Rete** → margini di cassa degli ultimi sette giorni e avvisi su scorte, guasti e rinnovi.
-- **Obiettivi** → vinci mantenendo per tre giorni consecutivi almeno tre distributori operativi, €80 di margine negli ultimi sette giorni e reputazione 55. Dopo la vittoria puoi continuare in gestione libera.
-- Trascina = sposta la mappa · rotellina = zoom · su mobile verticale la mappa va a schermo intero
+- La partita è in **gestione libera**: non ci sono obiettivi né schermate di fine partita, si continua finché vuoi.
+- Trascina = sposta la mappa · rotellina = zoom · il tasto **Sede** riporta la visuale sulla tua sede · su mobile verticale la mappa va a schermo intero
 
 ## Simulatore di consegne senza finestra
 
@@ -61,8 +62,10 @@ src/
   map/CityMap.gd         renderer mappa + input (pan/zoom/click, cittadini)
 assets/                  sprite di gioco e sorgenti ArtCraft modificabili
 tools/fetch_engine.ps1   download e verifica del motore Godot 4.8
-tools/test_*.gd          test headless per interfaccia, concessioni, salvataggio, economia, carriera, layout e audio
+tools/test_*.gd          test headless per interfaccia, concessioni, salvataggio, economia, layout, audio e mappa
 ```
+
+Per eseguire i test headless (la stessa suite della CI): `godot --headless --path . --script tools/test_<nome>.gd`. La riga finale «=== Fine test: 0 fallimenti ===» e il codice di uscita 0 indicano successo.
 
 ## 🗺️ Roadmap
 

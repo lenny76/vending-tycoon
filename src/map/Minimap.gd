@@ -7,6 +7,9 @@ const STREET := Color8(97, 113, 122)
 const VIEW := Color8(255, 220, 117)
 
 var city: Node2D
+# ID della sede posseduta (vincibile dal gioco): il lotto corrispondente
+# viene disegnato in modo distintivo sulla minimappa.
+var owned_hq_id: String = ""
 var _last_view := Rect2()
 var _last_layout: Dictionary = {}
 var _mouse_drag := false
@@ -18,6 +21,12 @@ func _ready() -> void:
 	tooltip_text = "Tocca o trascina per centrare la mappa. Il riquadro giallo indica la vista attuale."
 	resized.connect(queue_redraw)
 	visibility_changed.connect(_reset_pointer)
+
+
+# Sincronizza il sito sede posseduto (e ridisegna).
+func set_owned_hq(id: String) -> void:
+	owned_hq_id = id
+	queue_redraw()
 
 
 func _reset_pointer() -> void:
@@ -73,7 +82,13 @@ func _draw() -> void:
 		var color: Color = district["color"]
 		draw_rect(_plot_tiles(district["rect"], map, world), color.lerp(BG, 0.35))
 	for site in city._layout.get("hq_sites", []):
-		draw_rect(_plot_tiles(site["rect"], map, world), Color8(179, 147, 79), false, 1.0)
+		var r := _plot_tiles(site["rect"], map, world)
+		if String(site.get("id", "")) == owned_hq_id:
+			# Sede posseduta: colore distintivo + bordo accent.
+			draw_rect(r, Color8(126, 196, 230))
+			draw_rect(r, Color8(52, 120, 160), true, 2.0)
+		else:
+			draw_rect(r, Color8(179, 147, 79), false, 1.0)
 	draw_rect(map, Color8(107, 138, 139), false, 1.0)
 	var viewport: Rect2 = city.camera_world_view()
 	var visible_world := viewport.intersection(Rect2(Vector2.ZERO, world))

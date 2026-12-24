@@ -50,7 +50,6 @@ extends RefCounted
 # ---------------------------------------------------------------------------
 
 const SCHEMA_VERSION := 1
-const CareerRules := preload("res://src/core/CareerRules.gd")
 
 # Percorso del salvataggio principale (autosave, sovrascrivibile dai test).
 static var save_path := "user://vending_save.json"
@@ -220,14 +219,9 @@ static func validate_snapshot(data: Variant) -> Error:
 		var count: Variant = dict.get("hq_" + key, 0)
 		if not _is_int(count) or int(count) < 0 or int(count) > int(site.get(key, 0)):
 			return ERR_FILE_CORRUPT
-	var result: Variant = dict.get("career_result", "active")
-	var goal_days: Variant = dict.get("goal_days", 0)
-	if typeof(result) != TYPE_STRING or result not in ["active", "won", "lost", "sandbox"]:
-		return ERR_FILE_CORRUPT
-	if not _is_int(goal_days) or int(goal_days) < 0 or int(goal_days) > CareerRules.REQUIRED_DAYS:
-		return ERR_FILE_CORRUPT
-	if (result in ["won", "sandbox"]) != (int(goal_days) == CareerRules.REQUIRED_DAYS):
-		return ERR_FILE_CORRUPT
+	# Campi legacy della modalità carriera ("career_result", "goal_days"):
+	# la modalità è stata rimossa. Gli snapshot nuovi non li scrivono; quelli
+	# precedenti che li contengono restano validi e vengono ignorati al load.
 	return OK
 
 
@@ -253,9 +247,28 @@ static func _validate_location(entry: Variant) -> bool:
 		return false
 	if not _is_int(con.get("rinnovi", null)) or int(con["rinnovi"]) < 0:
 		return false
+	# Macchine: campo opzionale "machines" (Array canonico, una voce per
+	# slot) e/o l'alias legacy "machine" (singola macchina o null).
+	var machines_v: Variant = loc.get("machines", null)
+	if machines_v != null:
+		if typeof(machines_v) != TYPE_ARRAY:
+			return false
+		var max_m: int = _location_max_machines_for_id(String(loc["id"]))
+		if int(machines_v.size()) > max_m:
+			return false
+		for m in machines_v:
+			if not _validate_machine_dict(m):
+				return false
 	var m: Variant = loc.get("machine", null)
 	if m == null:
 		return true
+	return _validate_machine_dict(m)
+
+
+# Validazione di una singola macchina (campi: product_id, stock, price,
+# condition, broken). Stessa regola per l'alias "machine" e per ogni
+# elemento di "machines".
+static func _validate_machine_dict(m: Variant) -> bool:
 	if typeof(m) != TYPE_DICTIONARY:
 		return false
 	var mac: Dictionary = m
@@ -278,6 +291,15 @@ static func _validate_location(entry: Variant) -> bool:
 	if typeof(mac.get("broken", null)) != TYPE_BOOL:
 		return false
 	return true
+
+
+# max_machines di una locazione nel salvataggio: lookup GameData via
+# location_def; id locazione ignoto => 4 (limite generico).
+static func _location_max_machines_for_id(id: String) -> int:
+	var def := GameData.location_def(id)
+	if def.is_empty():
+		return 4
+	return int(def.get("max_machines", 1))
 
 
 # Storico finanziario (campo opzionale v0.3.0): chiavi = id locazione (stringa),

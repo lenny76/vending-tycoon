@@ -73,7 +73,6 @@ signal changed
 signal save_failed(error: Error)
 
 const MAX_LOG_LINES := 60
-const CareerRules := preload("res://src/core/CareerRules.gd")
 const CityRhythm := preload("res://src/core/CityRhythm.gd")
 # Finestra mobile di location_finances: ultimi N giorni, giorno corrente incluso.
 const FINANCE_WINDOW_DAYS := 7
@@ -95,8 +94,6 @@ const MISS_REASON_CASH := "cassa insufficiente per acquistare le scorte"
 var cash := GameData.STARTING_CASH
 var day := 1
 var reputation := 50.0
-var career_result := "active"
-var goal_days := 0
 
 # Seme di partita (v0.5.0): genera layout di mappa alternativi in modo
 # deterministico (stesso seme => stesso layout). 0 = layout predefinito/
@@ -109,9 +106,9 @@ var hq_vehicles := 0
 var hq_staff := 0
 # Distributori pronti in magazzino (slice "magazzino", in sviluppo): limitati
 # dai posti del lotto sede (GameData.HQ_SITES[...].storage) e persistiti nel
-# campo "hq_machines" dello snapshot. Lo stato serve già a CareerRules
-# (can_recover); la gestione acquisti/installazioni (manage_warehouse) è
-# demandata alla slice dedicata — vedi il contratto riportato all'orchestratore.
+# campo "hq_machines" dello snapshot. La gestione acquisti/installazioni
+# (manage_warehouse) è demandata alla slice dedicata — vedi il contratto
+# riportato all'orchestratore.
 var hq_machines := 0
 
 var locations: Array = []
@@ -178,8 +175,6 @@ func start_new_game(seed: int = 0) -> Error:
 	var previous_cash := cash
 	var previous_day := day
 	var previous_reputation := reputation
-	var previous_result := career_result
-	var previous_goal_days := goal_days
 	var previous_locations := locations.duplicate()
 	var previous_log := log_lines.duplicate()
 	var previous_finanze: Dictionary = finanze_storico.duplicate(true)
@@ -198,8 +193,6 @@ func start_new_game(seed: int = 0) -> Error:
 		cash = previous_cash
 		day = previous_day
 		reputation = previous_reputation
-		career_result = previous_result
-		goal_days = previous_goal_days
 		locations = previous_locations
 		log_lines.assign(previous_log)
 		finanze_storico = previous_finanze
@@ -310,8 +303,8 @@ func _apply_loaded_snapshot(snapshot: Dictionary) -> void:
 	day = int(snapshot["day"])
 	cash = float(snapshot["cash"])
 	reputation = clampf(float(snapshot["reputation"]), 0.0, 100.0)
-	career_result = snapshot.get("career_result", "active")
-	goal_days = int(snapshot.get("goal_days", 0))
+	# La vecchia modalità carriera è stata rimossa: eventuali campi legacy
+	# presenti nello snapshot vengono ignorati (vedi SaveSystem.validate_snapshot).
 	# Seme di partita (v0.5.0): campo OPZIONALE. Assente (salvataggi
 	# v0.4.x) o null => 0, layout predefinito/legacy. Copia difensiva: la
 	# validazione strutturale è già avvenuta in SaveSystem.validate_snapshot.
@@ -338,8 +331,6 @@ func _reset_state() -> void:
 	cash = GameData.STARTING_CASH
 	day = 1
 	reputation = 50.0
-	career_result = "active"
-	goal_days = 0
 	seed = 0  # start_new_game lo riassegna subito dopo (o ne genera uno casuale)
 	world_version = GameData.CURRENT_WORLD
 	hq_site_id = ""
@@ -358,20 +349,26 @@ func _reset_state() -> void:
 func _build_snapshot() -> Dictionary:
 	var locs: Array = []
 	for loc in locations:
+		# Snapshot multi-macchina (issue #10): "machines" e' l'Array
+		# canonico; "machine" e' l'alias legacy di machines[0] (o null).
+		var machines: Array = []
+		if loc.has("machines") and loc["machines"] is Array:
+			for m in loc["machines"]:
+				machines.append({
+					"product_id": String(m["product_id"]),
+					"stock": int(m["stock"]),
+					"price": float(m["price"]),
+					"condition": float(m["condition"]),
+					"broken": bool(m["broken"]),
+				})
 		var machine = null
-		if loc["machine"] != null:
-			var m: Dictionary = loc["machine"]
-			machine = {
-				"product_id": String(m["product_id"]),
-				"stock": int(m["stock"]),
-				"price": float(m["price"]),
-				"condition": float(m["condition"]),
-				"broken": bool(m["broken"]),
-			}
+		if not machines.is_empty():
+			machine = machines[0]
 		var c: Dictionary = loc["concessione"]
 		locs.append({
 			"id": String(loc["id"]),
 			"unlocked": bool(loc["unlocked"]),
+			"machines": machines,
 			"machine": machine,
 			"concessione": {
 				"attiva": bool(c["attiva"]),
@@ -386,8 +383,6 @@ func _build_snapshot() -> Dictionary:
 		"day": day,
 		"cash": cash,
 		"reputation": reputation,
-		"career_result": career_result,
-		"goal_days": goal_days,
 		"seed": seed,
 		"world_version": world_version,
 		"hq_site_id": hq_site_id,
@@ -459,15 +454,27 @@ func _apply_snapshot(snapshot: Dictionary) -> void:
 		c["canone"] = float(ec["canone"])
 		c["scade_al"] = int(ec["scade_al"])
 		c["rinnovi"] = int(ec["rinnovi"])
-		if entry["machine"] != null:
+		if entry.has("machines") and entry["machines"] is Array:
+			loc["machines"] = []
+			for em in entry["machines"]:
+				loc["machines"].append({
+					"product_id": String(em["product_id"]),
+					"stock": int(em["stock"]),
+					"price": float(em["price"]),
+					"condition": float(em["condition"]),
+					"broken": bool(em["broken"]),
+				})
+		elif entry.has("machine") and entry["machine"] != null:
 			var em: Dictionary = entry["machine"]
-			loc["machine"] = {
+			loc["machines"] = [{
 				"product_id": String(em["product_id"]),
 				"stock": int(em["stock"]),
 				"price": float(em["price"]),
 				"condition": float(em["condition"]),
 				"broken": bool(em["broken"]),
-			}
+			}]
+		# Risincronizza l'alias legacy dopo il rebuild delle macchine.
+		_sync_machine_alias(loc)
 	log_lines.clear()
 	for line in snapshot["log_lines"]:
 		log_lines.append(String(line))
@@ -534,7 +541,9 @@ func _init_locations() -> void:
 			"preferiti": loc["preferiti"],
 			"durata": int(loc["durata"]),
 			"unlocked": false,
+			"machines": [],
 			"machine": null,
+			"max_machines": int(loc.get("max_machines", 1)),
 			"concessione": {
 				"attiva": false,
 				"scaduta": false,
@@ -552,6 +561,79 @@ func _location(id: String) -> Dictionary:
 		if loc["id"] == id:
 			return loc
 	return {}
+
+
+# max_machines della locazione (valore da GameData, fallback 1).
+func _location_max_machines(loc: Dictionary) -> int:
+	if loc.has("max_machines"):
+		return int(loc["max_machines"])
+	var def := GameData.location_def(String(loc["id"]))
+	return int(def.get("max_machines", 1))
+
+
+# Mantiene l'alias legacy "machine" (= machines[0] o null) sincronizzato.
+func _sync_machine_alias(loc: Dictionary) -> void:
+	if loc.has("machines") and loc["machines"] is Array:
+		if loc["machines"].is_empty():
+			loc["machine"] = null
+		else:
+			loc["machine"] = loc["machines"][0]
+
+
+# Macchina allo slot indicato ({} se fuori range o slot non valido).
+func _machine_at(loc: Dictionary, slot: int) -> Dictionary:
+	if loc.is_empty() or not loc.has("machines") or not loc["machines"] is Array:
+		return {}
+	if slot < 0 or slot >= int(loc["machines"].size()):
+		return {}
+	return loc["machines"][slot]
+
+
+# --- Macchine per locazione (v0.9, multi-distributori) ----------------------
+# Ogni locazione ha un potenziale di macchine (max_machines da GameData).
+# Lo stato macchine è canonico in loc["machines"] (Array di dict, in ordine
+# degli slot); loc["machine"] è l'alias legacy di machines[0] (stessa
+# reference) e viene mantenuto sincronizzato in ogni operazione.
+
+
+# Numero di macchine installate nella locazione.
+func machine_count(location_id: String) -> int:
+	var loc := _location(location_id)
+	if loc.is_empty() or not loc.has("machines") or not loc["machines"] is Array:
+		return 0
+	return int(loc["machines"].size())
+
+
+# max_machines della locazione (da GameData, fallback 1).
+func location_max_machines(location_id: String) -> int:
+	var loc := _location(location_id)
+	if loc.is_empty():
+		return 1
+	return _location_max_machines(loc)
+
+
+# Macchina allo slot indicato: {} se la locazione è sconosciuta, non ha
+# macchine o lo slot è fuori range.
+func machine_at(location_id: String, slot := 0) -> Dictionary:
+	var loc := _location(location_id)
+	return _machine_at(loc, slot)
+
+
+# Rimuove la macchina allo slot (compattando l'array e risincronizzando
+# l'alias). Rimborsa GameData.MACHINE_WAREHOUSE_RESALE in cassa.
+func remove_machine(location_id: String, slot := 0) -> bool:
+	var loc := _location(location_id)
+	if loc.is_empty() or not loc.has("machines") or not loc["machines"] is Array:
+		return false
+	if slot < 0 or slot >= int(loc["machines"].size()):
+		return false
+	var machines: Array = loc["machines"]
+	machines.remove_at(slot)
+	_sync_machine_alias(loc)
+	cash += GameData.MACHINE_WAREHOUSE_RESALE
+	_log("Distributore rimosso da %s (+€%.2f)." % [loc["name"], GameData.MACHINE_WAREHOUSE_RESALE])
+	changed.emit()
+	return true
 
 
 # --- Concessioni: bando (pubblico) e accordo (privato) ----------------------
@@ -601,7 +683,7 @@ func submit_bid(loc_id: String, offer: float) -> void:
 	_activate_concession(loc, int(loc["durata"]))
 	var c: Dictionary = loc["concessione"]
 	c["canone"] = offer
-	_log("🏛 Bando vinto: %s — canone €%.2f/giorno per %d giorni." \
+	_log("Bando vinto: %s — canone €%.2f/giorno per %d giorni." \
 			% [loc["name"], offer, int(loc["durata"])])
 	changed.emit()
 
@@ -617,7 +699,7 @@ func sign_agreement(loc_id: String) -> void:
 		return
 	cash -= patto
 	_activate_concession(loc, int(loc["durata"]))
-	_log("🤝 Accordo firmato: %s — patto una tantum €%.2f, contratto %d giorni." \
+	_log("Accordo firmato: %s — patto una tantum €%.2f, contratto %d giorni." \
 			% [loc["name"], patto, int(loc["durata"])])
 	changed.emit()
 
@@ -654,7 +736,7 @@ func renew_concession(loc_id: String) -> void:
 	c["scaduta"] = false
 	c["scade_al"] = day + int(loc["durata"])
 	c["rinnovi"] = int(c["rinnovi"]) + 1
-	_log("🔄 Concessione rinnovata: %s (-€%.2f) — valida fino al giorno %d." \
+	_log("Concessione rinnovata: %s (-€%.2f) — valida fino al giorno %d." \
 			% [loc["name"], fee, int(c["scade_al"])])
 	changed.emit()
 
@@ -670,6 +752,9 @@ func abandon_concession(loc_id: String) -> void:
 
 func _release_location(loc: Dictionary) -> void:
 	loc["unlocked"] = false
+	# Il potenziale di macchine passa con la concessione: al ripristino
+	# (nuova partita / load) le macchine tornano a essere piatte.
+	loc["machines"] = []
 	loc["machine"] = null
 	# La priorità appartiene alla concessione: perso il distributore, un
 	# nuovo installatore riparte dal default "normal" (nessuna eredità).
@@ -749,7 +834,7 @@ func hq_offer(site_id: String) -> Dictionary:
 		return {}
 	var offer := site.duplicate()
 	offer["owned"] = hq_site_id == site_id
-	offer["can_buy"] = hq_site_id.is_empty() and cash >= float(site["price"]) and career_result in ["active", "sandbox"]
+	offer["can_buy"] = hq_site_id.is_empty() and cash >= float(site["price"])
 	offer["resale"] = _round2(float(site["price"]) * GameData.HQ_RESALE_FRACTION)
 	if offer["owned"]:
 		offer["resale"] += hq_vehicles * GameData.VEHICLE_RESALE
@@ -769,7 +854,7 @@ func buy_hq(site_id: String) -> bool:
 
 
 func sell_hq(site_id: String) -> bool:
-	if hq_site_id != site_id or career_result not in ["active", "sandbox"]:
+	if hq_site_id != site_id:
 		return false
 	var offer := hq_offer(site_id)
 	if offer.is_empty():
@@ -797,7 +882,7 @@ func hq_daily_cost() -> float:
 
 func manage_warehouse(action: String, preview := false) -> bool:
 	var offer := hq_offer(hq_site_id)
-	if offer.is_empty() or career_result not in ["active", "sandbox"]:
+	if offer.is_empty():
 		return false
 	match action:
 		"buy":
@@ -823,7 +908,7 @@ func manage_warehouse(action: String, preview := false) -> bool:
 
 func manage_hq(action: String, preview := false) -> bool:
 	var offer := hq_offer(hq_site_id)
-	if offer.is_empty() or career_result not in ["active", "sandbox"]:
+	if offer.is_empty():
 		return false
 	var delta := 0.0
 	var text := ""
@@ -874,15 +959,13 @@ func delivery_priority(location_id: String) -> String:
 	return "normal"
 
 
-# Imposta la priorità di consegna. Riuscita solo con locazione nota,
-# distributore installato e carriera attiva/sandbox; il valore deve essere in
-# DELIVERY_PRIORITIES. Ritorna true (ed emette "changed", con autosave) solo
-# se la priorità CAMBIA davvero: le chiamate ridondanti sono no-op.
+# Imposta la priorità di consegna. Riuscita solo con locazione nota e
+# distributore installato; il valore deve essere in DELIVERY_PRIORITIES.
+# Ritorna true (ed emette "changed", con autosave) solo se la priorità CAMBIA
+# davvero: le chiamate ridondanti sono no-op.
 func set_delivery_priority(location_id: String, priority: String) -> bool:
 	var loc := _location(location_id)
-	if loc.is_empty() or loc["machine"] == null:
-		return false
-	if career_result not in ["active", "sandbox"]:
+	if loc.is_empty() or machine_count(location_id) <= 0:
 		return false
 	if not DELIVERY_PRIORITIES.has(priority):
 		return false
@@ -905,7 +988,39 @@ static func _priority_label(priority: String) -> String:
 			return "normale"
 
 
-# Piano aggregato: nessuna distanza o tappa stradale influenza la carriera.
+# Linee di consegna per una locazione: le unità assegnate alla locazione
+# vengono distribuite tra le sue macchine non rotte con scorte
+# mancanti, in ordine di slot, ciascuna fino alla capienza
+# (MACHINE_CAPACITY). Una macchina rotta non viene rifornita.
+func _location_delivery_lines(loc_id: String, units: int) -> Array:
+	var lines: Array = []
+	if units <= 0:
+		return lines
+	var loc := _location(loc_id)
+	if loc.is_empty():
+		return lines
+	var machines: Array = loc["machines"] if loc.has("machines") else []
+	var remaining := int(units)
+	for i in range(machines.size()):
+		if remaining <= 0:
+			break
+		var m: Dictionary = machines[i]
+		if bool(m["broken"]):
+			continue
+		var stock: int = int(m["stock"])
+		if stock >= GameData.MACHINE_CAPACITY:
+			continue
+		var cap: int = GameData.MACHINE_CAPACITY - stock
+		var u: int = mini(cap, remaining)
+		if u > 0:
+			var prod := GameData.product_by_id(String(m["product_id"]))
+			lines.append({"slot": i, "product_id": String(m["product_id"]),
+				"units": u, "cost": u * float(prod["cost"])})
+			remaining -= u
+	return lines
+
+
+# Piano aggregato: nessuna distanza o tappa stradale influenza le consegne.
 # L'ordine di rifornimento segue la priorità di consegna (alta → normale →
 # bassa), a parità di priorità le macchine più povere di scorte, a parità di
 # scorte gli id alfabetici. Il cliente ipotetico del preventivo (candidate_id,
@@ -916,16 +1031,46 @@ func delivery_capacity(on_day: int, candidate_id := "") -> Dictionary:
 	var max_units := teams * GameData.VEHICLE_CAPACITY
 	var candidates: Array[Dictionary] = []
 	for loc in locations:
-		var m: Variant = loc["machine"]
 		var c: Dictionary = loc["concessione"]
-		if not loc["unlocked"] or m == null or m["broken"] or not c["attiva"] or c["scaduta"] or int(c["scade_al"]) < on_day:
+		if not loc["unlocked"] or not c["attiva"] or c["scaduta"] or int(c["scade_al"]) < on_day:
 			continue
-		var stock := int(m["stock"])
-		if stock > GameData.MACHINE_CAPACITY / 2.0:
+		var machines: Array = loc["machines"] if loc.has("machines") else []
+		if machines.is_empty():
 			continue
-		var product := GameData.product_by_id(String(m["product_id"]))
-		candidates.append({"id": loc["id"], "name": loc["name"], "stock": stock,
-			"need": GameData.MACHINE_CAPACITY - stock, "price": float(product["cost"]),
+		# Solo le macchine non rotte possono essere rifornite.
+		var attivi: Array = []
+		for i in range(machines.size()):
+			if not bool(machines[i]["broken"]):
+				attivi.append(i)
+		if attivi.is_empty():
+			continue
+		# Almeno una macchina non rotta con stock <= metà capacità (soglia
+		# attuale): la locazione è candidata al rifornimento.
+		var sotto_soglia := false
+		for i in attivi:
+			if int(machines[i]["stock"]) <= GameData.MACHINE_CAPACITY / 2.0:
+				sotto_soglia = true
+				break
+		if not sotto_soglia:
+			continue
+		# Macchine non rotte con scorte mancanti: definiscono stock (min)
+		# e need (somma delle unità mancanti).
+		var stock_min: int = GameData.MACHINE_CAPACITY
+		var need: int = 0
+		var price: float = 0.0
+		for i in attivi:
+			var st: int = int(machines[i]["stock"])
+			if st < GameData.MACHINE_CAPACITY:
+				if st < stock_min:
+					stock_min = st
+				need += GameData.MACHINE_CAPACITY - st
+				if price <= 0.0:
+					var prod := GameData.product_by_id(String(machines[i]["product_id"]))
+					price = float(prod["cost"])
+		if need <= 0:
+			continue
+		candidates.append({"id": loc["id"], "name": loc["name"], "stock": stock_min,
+			"need": need, "price": price,
 			"priority": delivery_priority(String(loc["id"]))})
 	# Il preventivo del contratto ipotizza la macchina standard appena
 	# installata e vuota, senza comprare il contratto né alterare le scorte.
@@ -953,9 +1098,11 @@ func delivery_capacity(on_day: int, candidate_id := "") -> Dictionary:
 		needed += demand
 		var units := mini(demand, max_units - used) if stops.size() < max_stops else 0
 		if units > 0:
-			stops.append({"id": customer["id"], "name": customer["name"], "units": units})
+			var lines: Array = _location_delivery_lines(String(customer["id"]), units)
+			stops.append({"id": customer["id"], "name": customer["name"], "units": units, "lines": lines})
 			used += units
-			cost += units * float(customer["price"])
+			for l in lines:
+				cost += float(l["cost"])
 		if units < demand:
 			# Ragione del buco (v0.8.3): senza soste il giro ha saturato le
 			# fermate, altrimenti ha finito il carico disponibile.
@@ -973,65 +1120,77 @@ func hq_delivery_cost_7d() -> float:
 	return float(location_finances(HQ_FINANCE_ID)["stock_cost"])
 
 
-func buy_machine(location_id: String) -> void:
+func buy_machine(location_id: String) -> bool:
 	var loc := _location(location_id)
-	if loc.is_empty() or not loc["unlocked"] or loc["machine"] != null:
-		return
+	if loc.is_empty() or not loc["unlocked"]:
+		return false
 	if bool(loc["concessione"]["scaduta"]):
 		_log("Concessione sospesa a %s: rinnova prima di piazzare un distributore." % loc["name"])
 		changed.emit()
-		return
+		return false
+	var machines: Array = loc["machines"]
+	if machines.size() >= _location_max_machines(loc):
+		# Limite di distributori della locazione (max_machines da GameData):
+		# rifiuto senza addebiti.
+		_log("Limite di distributori raggiunto per %s." % loc["name"])
+		changed.emit()
+		return false
 	var from_warehouse := hq_machines > 0
 	if not from_warehouse and cash < GameData.MACHINE_COST:
 		_log("Fondi insufficienti per il distributore (€%.2f)." % GameData.MACHINE_COST)
 		changed.emit()
-		return
+		return false
 	if from_warehouse:
 		hq_machines -= 1
 	else:
 		cash -= GameData.MACHINE_COST
-	loc["machine"] = {
+	var m: Dictionary = {
 		"product_id": "water",
 		"stock": 0,
 		"price": 1.00,
 		"condition": 100.0,
 		"broken": false,
 	}
+	machines.append(m)
+	_sync_machine_alias(loc)
 	if from_warehouse:
 		_log("Distributore installato dal magazzino a %s. Riforniscilo!" % loc["name"])
 	else:
 		_log("Nuovo distributore a %s (-€%.2f). Riforniscilo!" % [loc["name"], GameData.MACHINE_COST])
 	changed.emit()
+	return true
 
 
-func set_product(location_id: String, product_id: String) -> void:
+func set_product(location_id: String, product_id: String, slot := 0) -> void:
 	var loc := _location(location_id)
-	if loc.is_empty() or loc["machine"] == null:
+	var m: Dictionary = _machine_at(loc, slot)
+	if loc.is_empty() or m.is_empty():
 		return
 	var prod := GameData.product_by_id(product_id)
 	if prod.is_empty():
 		return
-	loc["machine"]["product_id"] = product_id
-	loc["machine"]["price"] = float(prod["price"])
-	loc["machine"]["stock"] = 0
+	m["product_id"] = product_id
+	m["price"] = float(prod["price"])
+	m["stock"] = 0
 	_log("Prodotto impostato: %s. Ricorda di rifornire." % prod["name"])
 	changed.emit()
 
 
-func set_price(location_id: String, price: float) -> void:
+func set_price(location_id: String, price: float, slot := 0) -> void:
 	var loc := _location(location_id)
-	if loc.is_empty() or loc["machine"] == null:
+	var m: Dictionary = _machine_at(loc, slot)
+	if loc.is_empty() or m.is_empty():
 		return
-	loc["machine"]["price"] = price
+	m["price"] = price
 	# Nota: non emettiamo "changed" qui per non far rebuildare la UI ad ogni tick
 	# dello slider; il valore è comunque persistito nella macchina.
 
 
-func restock(location_id: String) -> void:
+func restock(location_id: String, slot := 0) -> void:
 	var loc := _location(location_id)
-	if loc.is_empty() or loc["machine"] == null:
+	var m: Dictionary = _machine_at(loc, slot)
+	if loc.is_empty() or m.is_empty():
 		return
-	var m: Dictionary = loc["machine"]
 	if m["broken"]:
 		_log("La macchina di %s è rotta: ripara prima di rifornire." % loc["name"])
 		changed.emit()
@@ -1055,11 +1214,11 @@ func restock(location_id: String) -> void:
 	changed.emit()
 
 
-func repair(location_id: String) -> void:
+func repair(location_id: String, slot := 0) -> void:
 	var loc := _location(location_id)
-	if loc.is_empty() or loc["machine"] == null:
+	var m: Dictionary = _machine_at(loc, slot)
+	if loc.is_empty() or m.is_empty():
 		return
-	var m: Dictionary = loc["machine"]
 	if cash < GameData.REPAIR_COST:
 		_log("Fondi insufficienti per la riparazione (€%.2f)." % GameData.REPAIR_COST)
 		changed.emit()
@@ -1114,17 +1273,23 @@ func _auto_deliver() -> void:
 			summary["missed"].append({"id": String(customer["id"]), "name": String(customer["name"]),
 				"units": int(customer["need"]), "reason": MISS_REASON_CASH})
 		last_delivery_report = summary
-		_log("⚠ Consegne sospese: servono €%.2f per acquistare le scorte." % total_cost)
+		_log("Consegne sospese: servono €%.2f per acquistare le scorte." % total_cost)
 		return
 	for delivery in plan["stops"]:
 		var loc := _location(String(delivery["id"]))
 		var units := int(delivery["units"])
-		var prod := GameData.product_by_id(String(loc["machine"]["product_id"]))
-		var cost := units * float(prod["cost"])
-		loc["machine"]["stock"] = int(loc["machine"]["stock"]) + units
+		var delivered_cost := 0.0
+		for line in delivery["lines"]:
+			# Le unità della fermata vanno alle macchine giuste
+			# (slot indicati dalle linee), non alla macchina unica.
+			var m: Dictionary = machine_at(String(delivery["id"]), int(line["slot"]))
+			if m.is_empty():
+				continue
+			m["stock"] = int(m["stock"]) + int(line["units"])
+			delivered_cost += float(line["cost"])
 		var rec := _finance_record(String(loc["id"]))
-		rec["stock_cost"] = float(rec["stock_cost"]) + cost
-		_log("🚚 Consegna automatica a %s: +%d unità (-€%.2f)." % [loc["name"], units, cost])
+		rec["stock_cost"] = float(rec["stock_cost"]) + delivered_cost
+		_log("Consegna automatica a %s: +%d unità (-€%.2f)." % [loc["name"], units, delivered_cost])
 		summary["stops"].append({"id": String(delivery["id"]), "name": String(delivery["name"]), "units": units})
 	for missed in plan["missed"]:
 		summary["missed"].append({"id": String(missed["id"]), "name": String(missed["name"]),
@@ -1134,15 +1299,13 @@ func _auto_deliver() -> void:
 	if not plan["missed"].is_empty():
 		_log("Consegne: %d distributori non coperti del tutto." % plan["missed"].size())
 	if not summary["stops"].is_empty() or not summary["missed"].is_empty():
-		_log("📦 Riepilogo consegne giorno %d: %d soste · %d clienti scoperti · scorte €%.2f." \
+		_log("Riepilogo consegne giorno %d: %d soste · %d clienti scoperti · scorte €%.2f." \
 				% [day, summary["stops"].size(), summary["missed"].size(), total_cost])
 	cash -= total_cost
 	_day_delivery_cost = total_cost
 
 
 func advance_day() -> void:
-	if career_result == "won" or career_result == "lost":
-		return
 	day += 1
 	# Il giro automatico parte dalla sede al mattino, prima delle vendite:
 	# le scorte consegnate oggi sono disponibili per la giornata.
@@ -1160,10 +1323,10 @@ func advance_day() -> void:
 				_log("%s: nessuna vendita — concessione sospesa." % loc["name"])
 			if day > scade_al + GameData.GRACE_DAYS:
 				_release_location(loc)
-				_log("❌ Concessione perso: %s. Il distributore è stato rimosso." % loc["name"])
+				_log("Concessione perso: %s. Il distributore è stato rimosso." % loc["name"])
 				reputation = clampf(reputation - GameData.REP_LOSS_PENALTY, 0.0, 100.0)
 			elif day == scade_al + GameData.GRACE_DAYS:
-				_log("⚠ Ultimo giorno per rinnovare la concessione di %s!" % loc["name"])
+				_log("Ultimo giorno per rinnovare la concessione di %s!" % loc["name"])
 			continue
 		if day > scade_al:
 			# Difensivo: scadenza già superata senza sospensione (stato
@@ -1172,11 +1335,11 @@ func advance_day() -> void:
 			c["scaduta"] = true
 			if loc["machine"] != null:
 				_log("%s: nessuna vendita — concessione sospesa." % loc["name"])
-			_log("⚠ Concessione scaduta: %s. Rinnova entro il giorno %d." \
+			_log("Concessione scaduta: %s. Rinnova entro il giorno %d." \
 					% [loc["name"], scade_al + GameData.GRACE_DAYS])
 			continue
 		if scade_al - day == 3:
-			_log("⚠ La concessione di %s scade tra 3 giorni." % loc["name"])
+			_log("La concessione di %s scade tra 3 giorni." % loc["name"])
 		# Il giorno esatto della scadenza è ancora produttivo: incassi e
 		# canone valgono anche per oggi; la sospensione parte da domani.
 		if String(loc["tipo"]) == "pubblico":
@@ -1184,8 +1347,8 @@ func advance_day() -> void:
 			# Canone giornaliero: assegnato al giorno (costo ricorrente).
 			var rent_rec := _finance_record(String(loc["id"]))
 			rent_rec["rent"] = float(rent_rec["rent"]) + float(c["canone"])
-		if loc["machine"] != null:
-			var day_revenue := _simulate_machine(loc)
+		if machine_count(String(loc["id"])) > 0:
+			var day_revenue := _simulate_location(loc)
 			revenue += day_revenue
 			if day_revenue > 0.0:
 				# Incassi: assegnati al giorno della vendita.
@@ -1193,7 +1356,7 @@ func advance_day() -> void:
 				rev_rec["revenue"] = float(rev_rec["revenue"]) + day_revenue
 		if day == scade_al:
 			c["scaduta"] = true
-			_log("⚠ Concessione scaduta: %s. Rinnova entro il giorno %d." \
+			_log("Concessione scaduta: %s. Rinnova entro il giorno %d." \
 					% [loc["name"], scade_al + GameData.GRACE_DAYS])
 	cash += revenue
 	cash -= canone_total
@@ -1208,28 +1371,7 @@ func advance_day() -> void:
 		hq_line += " · consegne €%.2f" % _day_delivery_cost
 	_log("— Giorno %d: incassi €%.2f · canoni €%.2f%s · variazione %+.2f € · saldo €%.2f —" \
 			% [day, revenue, canone_total, hq_line, revenue - canone_total - hq_cost - _day_delivery_cost, cash])
-	if _session_active and career_result == "active":
-		_update_career()
 	changed.emit()
-
-
-func _update_career() -> void:
-	if CareerRules.meets_objectives(CareerRules.objectives(self)):
-		goal_days += 1
-		if goal_days == CareerRules.REQUIRED_DAYS:
-			career_result = "won"
-			_log("Hai raggiunto tutti gli obiettivi: impresa riuscita!")
-	else:
-		goal_days = 0
-		if not CareerRules.can_recover(self):
-			career_result = "lost"
-			_log("Impresa chiusa: nessuna macchina può vendere e la cassa non permette di ripartire.")
-
-
-func continue_career() -> void:
-	if career_result == "won":
-		career_result = "sandbox"
-		changed.emit()
 
 
 func _simulate_machine(loc: Dictionary) -> float:
@@ -1267,7 +1409,7 @@ func _simulate_machine(loc: Dictionary) -> float:
 	# simulazione (e i test headless) è riproducibile: niente randf() globale.
 	if float(m["condition"]) < 25.0 and _breakdown_roll(String(loc["id"])):
 		m["broken"] = true
-		_log("⚠ La macchina di %s si è rotta! Ripara al più presto." % loc["name"])
+		_log("La macchina di %s si è rotta! Ripara al più presto." % loc["name"])
 
 	# Andare a sold out segnala domanda alta: reputazione in lieve crescita
 	# (delta come costante di GameData, v0.6.0).
@@ -1275,6 +1417,158 @@ func _simulate_machine(loc: Dictionary) -> float:
 		reputation = clampf(reputation + GameData.REP_SOLD_OUT_BONUS, 0.0, 100.0)
 
 	return revenue
+
+
+# Simula la locazione (tutte le sue macchine). Con una sola macchina il
+# comportamento resta quello storico (_simulate_machine, che legge
+# l'alias loc["machine"] == machines[0]). Con più macchine la domanda è
+# raggruppata per prodotto con bacino condiviso.
+func _simulate_location(loc: Dictionary) -> float:
+	var machines: Array = loc["machines"] if loc.has("machines") else []
+	if machines.is_empty():
+		return 0.0
+	if machines.size() == 1:
+		return _simulate_machine(loc)
+	return _simulate_location_multi(loc)
+
+
+# Simula una locazione con più macchine. La reputazione entra nel fattore
+# di domanda una sola volta per locazione (rep_factor catturato a inizio
+# della locazione and a tutte le sue macchine).
+func _simulate_location_multi(loc: Dictionary) -> float:
+	var rep_factor := 0.6 + reputation / 125.0
+	var machines: Array = loc["machines"]
+	# (a) macchina rotta: log attuale; non partecipa alla domanda.
+	for i in range(machines.size()):
+		if bool(machines[i]["broken"]):
+			_log("%s: nessuna vendita — distributore guasto." % loc["name"])
+	# (b) macchine non rotte: slot e interested (con rep_factor della
+	# locazione, una sola volta per locazione).
+	var slots: Array = []
+	var interested: Array = []
+	for i in range(machines.size()):
+		var m: Dictionary = machines[i]
+		if bool(m["broken"]):
+			continue
+		var prod := GameData.product_by_id(String(m["product_id"]))
+		if prod.is_empty():
+			continue
+		var traffic := _traffic_for(loc, day)
+		var price: float = maxf(float(m["price"]), 0.01)
+		var price_factor := clampf(pow(float(prod["price"]) / price, GameData.ELASTICITY), 0.2, 2.5)
+		var cond_factor := 0.3 + 0.7 * (float(m["condition"]) / 100.0)
+		var pref: Array = loc["preferiti"]
+		var pref_mult := GameData.PREFERRED_BONUS if pref.has(String(m["product_id"])) else 1.0
+		var inter := float(traffic) * float(prod["appeal"]) * price_factor * rep_factor * cond_factor \
+				* GameData.CONVERSION * pref_mult
+		slots.append(i)
+		interested.append(inter)
+	# (c) raggruppa per product_id (ordine di prima apparizione).
+	var order: Array = []
+	var groups: Dictionary = {}
+	for k in range(slots.size()):
+		var pid: String = String(machines[slots[k]]["product_id"])
+		if not groups.has(pid):
+			groups[pid] = []
+			order.append(pid)
+		groups[pid].append(k)
+	# (d) vendite per macchina (slot -> unità).
+	var sales_of: Dictionary = {}
+	for pid in order:
+		var g: Array = groups[pid]
+		if g.size() == 1:
+			# Gruppo di una macchina: identico a oggi.
+			var s: int = slots[g[0]]
+			var m: Dictionary = machines[s]
+			var solo_sales: int = clampi(roundi(float(interested[g[0]])), 0, int(m["stock"]))
+			sales_of[s] = solo_sales
+		else:
+			# Gruppo con più macchine dello stesso prodotto: bacino
+			# condiviso (max interested); totale = clampi(roundi(bacino),
+			# 0, somma stock); ripartito proporzionalmente a interested,
+			# con tetto a stock e ridistribuzione dei resti (metodo dei
+			# resti più grandi, slot come spareggio).
+			var bacino := 0.0
+			for k in g:
+				bacino = maxf(bacino, float(interested[k]))
+			var sum_stock: int = 0
+			for k in g:
+				sum_stock += int(machines[slots[k]]["stock"])
+			var total: int = clampi(roundi(bacino), 0, sum_stock)
+			if total <= 0:
+				for k in g:
+					sales_of[slots[k]] = 0
+				continue
+			var sum_inter: float = 0.0
+			for k in g:
+				sum_inter += float(interested[k])
+			var raw: Dictionary = {}
+			for k in g:
+				raw[slots[k]] = float(total) * float(interested[k]) / sum_inter
+			var sorted_slots: Array = []
+			for k in g:
+				sorted_slots.append(slots[k])
+			sorted_slots.sort_custom(func(a: int, b: int) -> bool:
+				var fa: float = float(raw[a]) - float(int(raw[a]))
+				var fb: float = float(raw[b]) - float(int(raw[b]))
+				if fa > fb:
+					return true
+				if fa < fb:
+					return false
+				return a < b)
+			var assigned: int = 0
+			var alloc: Dictionary = {}
+			for k in sorted_slots:
+				var cap: int = int(machines[k]["stock"])
+				var base: int = mini(int(raw[k]), cap)
+				alloc[k] = base
+				assigned += base
+			var left: int = total - assigned
+			var guard := 0
+			while left > 0 and guard < 1000:
+				for k in sorted_slots:
+					if left <= 0:
+						break
+					if int(alloc[k]) < int(machines[k]["stock"]):
+						alloc[k] += 1
+						left -= 1
+				guard += 1
+			for k in sorted_slots:
+				sales_of[k] = int(alloc[k])
+	# (e) applica le vendite, usura e rottura per macchina (ordine slot).
+	var revenue: float = 0.0
+	var total_sales: int = 0
+	var sold_out := false
+	for k in range(slots.size()):
+		var s: int = slots[k]
+		var m: Dictionary = machines[s]
+		var sales: int = int(sales_of.get(s, 0))
+		if sales > 0:
+			total_sales += sales
+			revenue += float(sales) * maxf(float(m["price"]), 0.01)
+			m["stock"] = int(m["stock"]) - sales
+			m["condition"] = clampf(float(m["condition"]) - GameData.WEAR_PER_DAY - float(sales) * GameData.WEAR_PER_SALE, 0.0, 100.0)
+			# Rischio guasto: seed per (giorno, locazione, slot).
+			if float(m["condition"]) < 25.0 and _breakdown_roll(_machine_breakdown_id(loc, s)):
+				m["broken"] = true
+				_log("La macchina di %s si è rotta! Ripara al più presto." % loc["name"])
+		if int(m["stock"]) == 0:
+			sold_out = true
+	# (f) reputazione/log una volta per locazione.
+	if total_sales <= 0:
+		reputation = clampf(reputation - GameData.REP_NOSALE_PENALTY, 0.0, 100.0)
+		_log("%s: nessuna vendita — motivo." % loc["name"])
+	elif sold_out:
+		reputation = clampf(reputation + GameData.REP_SOLD_OUT_BONUS, 0.0, 100.0)
+	return revenue
+
+
+# Seed di rotura per una macchina: slot 0 usa l'id della locazione,
+# slot > 0 usa "id#slot".
+func _machine_breakdown_id(loc: Dictionary, slot: int) -> String:
+	if slot <= 0:
+		return String(loc["id"])
+	return "%s#%d" % [String(loc["id"]), slot]
 
 
 # Sorteggio guasto deterministico: stesso (giorno, locazione) => stesso
@@ -1320,6 +1614,42 @@ func forecast_for_product(loc_id: String, product_id: String) -> Dictionary:
 		"sales": sales,
 		"revenue": float(sales) * price,
 	}
+
+
+# Stima per prodotto della domanda in una locazione (issue #10): per ogni
+# prodotto di GameData replica forecast_for_product (prezzo di listino,
+# macchina nuova, reputazione corrente, traffico del giorno on_day;
+# default on_day < 0 => day+1) e conta le macchine non rotte installate
+# con quel prodotto.
+func location_product_demands(location_id: String, on_day := -1) -> Dictionary:
+	var out: Dictionary = {}
+	var loc := _location(location_id)
+	if loc.is_empty():
+		return out
+	if on_day < 0:
+		on_day = day + 1
+	var traffic := _traffic_for(loc, on_day)
+	var rep_factor := 0.6 + reputation / 125.0
+	var counts: Dictionary = {}
+	if loc.has("machines") and loc["machines"] is Array:
+		for m in loc["machines"]:
+			if not bool(m["broken"]):
+				var pid: String = String(m["product_id"])
+				counts[pid] = int(counts.get(pid, 0)) + 1
+	for p in GameData.PRODUCTS:
+		var pid: String = String(p["id"])
+		var pref: Array = loc["preferiti"]
+		var pref_mult := GameData.PREFERRED_BONUS if pref.has(pid) else 1.0
+		var interested: float = float(traffic) * float(p["appeal"]) * rep_factor \
+				* GameData.CONVERSION * pref_mult
+		var sales: int = clampi(roundi(interested), 0, GameData.MACHINE_CAPACITY)
+		out[pid] = {
+			"name": String(p["name"]),
+			"interested": interested,
+			"sales": sales,
+			"machines": int(counts.get(pid, 0)),
+		}
+	return out
 
 
 # Il giorno 1 è lunedì. Le previsioni e le vendite effettive condividono
@@ -1368,19 +1698,21 @@ func stall_indicator() -> Dictionary:
 		if not bool(loc["unlocked"]) or bool(loc["concessione"]["scaduta"]):
 			continue
 		active += 1
-		if loc["machine"] == null:
+		var machines: Array = loc["machines"] if loc.has("machines") else []
+		if machines.is_empty():
 			needed = minf(needed, (0.0 if hq_machines > 0 else GameData.MACHINE_COST) + _cheapest_restock())
 			continue
-		var m: Dictionary = loc["machine"]
-		if not bool(m["broken"]) and int(m["stock"]) > 0:
-			selling = true
-		if bool(m["broken"]):
-			needed = minf(needed, GameData.REPAIR_COST)
-		else:
-			var missing: int = GameData.MACHINE_CAPACITY - int(m["stock"])
-			var prod := GameData.product_by_id(String(m["product_id"]))
-			if missing > 0 and not prod.is_empty():
-				needed = minf(needed, missing * float(prod["cost"]))
+		# Locazione con macchine: vende se almeno una non rotta con scorta.
+		for m in machines:
+			if not bool(m["broken"]) and int(m["stock"]) > 0:
+				selling = true
+			if bool(m["broken"]):
+				needed = minf(needed, GameData.REPAIR_COST)
+			else:
+				var missing: int = GameData.MACHINE_CAPACITY - int(m["stock"])
+				var prod := GameData.product_by_id(String(m["product_id"]))
+				if missing > 0 and not prod.is_empty():
+					needed = minf(needed, missing * float(prod["cost"]))
 	# C'è almeno una macchina che venderà domani: non c'è stallo.
 	if selling or active == 0:
 		return result

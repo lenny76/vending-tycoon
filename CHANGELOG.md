@@ -2,6 +2,22 @@
 
 Le novità e le correzioni rilevanti per chi gioca vengono raccolte sotto **In sviluppo** fino al prossimo rilascio. Al rilascio, le voci passano in una sezione con numero di versione e data.
 
+## In sviluppo
+
+- **Rinnovo più chiaro:** dalla vista Rete e dal pannello del distributore c'è un pulsante per aprire il rinnovo di una concessione scaduta, con il costo indicato; resta possibile anche toccare il lotto rosso sulla mappa.
+- **Avvisi del distributore al posto giusto:** «Scorte basse», «Vuoto» e «Guasto» compaiono sul bordo del lotto del distributore, senza finire sopra il lotto vicino.
+- **Modali più compatti:** meno testo e niente riquadri scorrevoli annidati; i pannelli restano leggibili in una schermata.
+- **Gestione libera:** rimossa per ora la modalità carriera (pulsante Obiettivi, schermata finale e blocchi dell'avanzamento giorno); la partita continua sempre e i vecchi salvataggi restano caricabili.
+- **Icone della barra in alto:** cassa, giorno e reputazione hanno icone disegnate (moneta, calendario, stella) visibili anche senza font emoji; la reputazione mostra un suggerimento al passaggio del mouse.
+- **Niente più simboli mancanti nei testi:** sostituite le emoji e i simboli assenti dal font di Godot (dado seme → «Casuale», «Avanza giorno ▶» → «Avanza giorno »», chiusura «✕» → «×», titoli modali senza 🏛/🤝/⚠, «🔄 Rinnova» → «Rinnova»): su web e sistemi senza font emoji non restano più spazi vuoti. Lo stesso vale per i prefissi emoji dei registri eventi (log di consegna, rinnovo, scadenze).
+- **Slot multipli sulla mappa:** i lotti che possono ospitare più distributori mostrano anche gli slot vuoti («piazza qui») accanto alle macchine installate; l'avviso del lotto — guasto, vuoto o scorte basse — è unico e aggregato per cliente, con priorità al problema più grave.
+- **Tasto «Sede»:** accanto ai controlli della minimappa, riporta la visuale sulla tua sede acquistata; appare solo quando possiedi una sede.
+- **Link «Codice su GitHub»:** nel menu principale, in basso a sinistra, apre la pagina della repo del progetto.
+- **Distributori multipli per cliente (core):** ogni locazione accetta fino a `max_machines` (espliciti in GameData); acquisto (€250) o rimozione con rimborso; consegne una sosta per cliente con righe per macchina; domanda per prodotto con bacino condiviso quando più macchine dello stesso prodotto; snapshot con `machines` (alias legacy compatibile).
+- **UI pannello multi-distributore:** il pannello del lotto mostra il potenziale, k/max, la selezione macchina (prodotto, scorte, stato), le stime domanda per prodotto (coperti/non coperti), installazione (€250 o dal magazzino) e rimozione con rimborso; bando/accordo con max distribori; magazzino e Rete aggiornati.
+- **Grafica flat moderno (in arrivo):** nuovi asset (guida palette, distributore 3 stati, 24 insegne, passanti, tiles) per l'integrazione della mappa; la città diventa "flat con profondità" (ombrature morbide, palette moderna armonizzata).
+- **Città viva (in arrivo):** LED di stato sui distributori, pop-up vendite, acqua animata, ciclo giorno/notte, folla che segue il ritmo città, nuvole/pioggia.
+
 ## 0.9 - 2026-12-24
 
 - **Salvataggio manuale:** salva una copia separata dall’autosalvataggio e ricaricala dal menu con conferma. La copia manuale resta disponibile anche se inizi una nuova partita.

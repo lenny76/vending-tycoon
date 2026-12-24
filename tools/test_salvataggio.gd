@@ -40,6 +40,7 @@ func _init() -> void:
 	_test_corrotto_con_backup()
 	_test_corrotto_ovunque()
 	_test_schema_non_valido()
+	_test_carriera_legacy_ignorata()
 	_test_nuova_partita_con_fallimento()
 	_test_seme_round_trip()
 	_test_seme_casuale_di_default()
@@ -244,6 +245,30 @@ func _test_schema_non_valido() -> void:
 	_check(g.day == 3 and is_equal_approx(g.cash, 100.0), "snapshot minimo: stato applicato")
 	_check(g.seed == 0, "snapshot minimo senza 'seed': seme 0 (compatibilità legacy)")
 	_check(bool(g.locations[0]["unlocked"]) == false, "snapshot minimo: locazioni ricostruite fresche")
+
+
+func _test_carriera_legacy_ignorata() -> void:
+	print("-- Snapshot legacy con campi carriera: caricato e ignorato --")
+	_cleanup_files()
+	var legacy_result_key := "career" + "_result"
+	var legacy_days_key := "goal" + "_days"
+	var snap: Dictionary = _minimal_snapshot()
+	snap[legacy_result_key] = "won"
+	snap[legacy_days_key] = 14
+	_check(SaveSystem.validate_snapshot(snap) == OK, \
+			"validate_snapshot: campi carriera legacy accettati")
+	_write_raw(SaveSystem.save_path, JSON.stringify(snap))
+	var g = _new_game()
+	var err: Error = g.load_saved_game()
+	_check(err == OK, "load snapshot legacy con campi carriera: OK")
+	_check(g.day == 3 and is_equal_approx(g.cash, 100.0), \
+			"snapshot legacy carriera: stato applicato")
+	# I nuovi salvataggi non scrivono più questi campi.
+	g.cash = 150.0
+	_check(g.save_game() == OK, "salvataggio nuovo dopo load legacy: OK")
+	var text := _read_raw(SaveSystem.save_path)
+	_check(text.find(legacy_result_key) == -1 and text.find(legacy_days_key) == -1, \
+			"nuovo salvataggio senza campi carriera legacy")
 
 
 func _test_nuova_partita_con_fallimento() -> void:

@@ -4,11 +4,12 @@ extends Control
 const PRODUCT_ICONS := preload("res://assets/ui/prodotti.png")
 const PRODUCT_ICON_SIZE := Vector2(16, 16)
 const PRODUCT_ICON_ORDER := ["water", "soda", "coffee", "snack", "energy", "sandwich"]
+# Pagina della repo per il link del menu (issue #16).
+const REPO_URL := "https://github.com/lenny76/vending-tycoon"
 # Sheet degli stati del distributore (stesso asset usato dalla mappa):
 # frame 0 = operativa, 1 = senza scorte, 2 = guasta.
 const MACHINE_SHEET := preload("res://assets/prototipi/distributore_tre_stati.png")
 const MACHINE_FRAME_SIZE := Vector2(32, 32)
-const CareerRules := preload("res://src/core/CareerRules.gd")
 const CityRhythm := preload("res://src/core/CityRhythm.gd")
 const CityActivity := preload("res://src/CityActivity.gd")
 const Minimap := preload("res://src/map/Minimap.gd")
@@ -73,6 +74,8 @@ var minimap_view: Minimap
 var map_zoom_in: Button
 var map_zoom_out: Button
 var map_zoom_reset: Button
+# Tasto «Sede» (issue #15): centra la visuale sulla sede acquistata.
+var map_home: Button
 
 # HUD
 var cash_label: Label
@@ -109,21 +112,31 @@ var selected_loc_id := ""
 var product_confirm: ConfirmationDialog
 var _pending_product_id := ""
 var _confirm_loc_id := ""
+var _confirm_slot := 0
 var _prod_opt: OptionButton
+
+# Multi-distributore per locazione (issue #12): lo slot selezionato nel
+# pannello (clampato a machine_count-1 a ogni rebuild) e la rimozione
+# confermata fuori dal pannello, come il cambio prodotto.
+var _selected_slot := 0
+var machine_remove_confirm: ConfirmationDialog
+var _remove_loc_id := ""
+var _remove_slot := -1
 
 # Modal locazione (bando / accordo diretto / rinnovo concessione)
 var modal_backdrop: ColorRect
 var modal_panel: PanelContainer
 var modal_loc_id := ""
-var showing_career_end := false
 
 var menu_root: ColorRect
 var menu_resume: Button
 var menu_new_game: Button
+# Link alla repo nel menu, in basso a sinistra (issue #16).
+var repo_link_btn: Button
 var menu_status: Label
 # Seme di partita (v0.6.0): campo opzionale del menu per una nuova partita
 # con layout riproducibile; vuoto o non numerico => seme casuale (il core
-# ne genera uno). Il dado 🎲 usa un RandomNumberGenerator dedicato, niente
+# ne genera uno). Il pulsante «Casuale» usa un RandomNumberGenerator dedicato, niente
 # randi() globale.
 var seed_input: LineEdit
 var _seed_rng := RandomNumberGenerator.new()
@@ -153,7 +166,6 @@ var hud_top_v: VBoxContainer
 var hud_top_actions: HBoxContainer
 var hud_notices: VBoxContainer
 var btn_network: Button
-var btn_objectives: Button
 var btn_menu: Button
 var log_panel: PanelContainer
 var build_label: Label
@@ -187,7 +199,7 @@ static func is_portrait_vp(vp_size: Vector2) -> bool:
 	return vp_size.y > vp_size.x
 
 
-# Modal locazione (bando / accordo / rinnovo / rete / obiettivi / finale):
+# Modal locazione (bando / accordo / rinnovo / rete):
 # 500×490 su desktop, clampato al viewport con 16 px di margine complessivo
 # (8 per lato). Il contenuto autowrappa già: in portrait stretta le etichette
 # si avvolgono invece di uscire dal pannello.
@@ -269,10 +281,10 @@ func _refresh_touch_heights() -> void:
 
 # --- Top bar portrait a due righe (v0.7.0) ------------------------------------
 # In portrait (es. 430×930) la riga singola trabocca: il CTA viene tagliato
-# dal bordo destro e Rete/Obiettivi/Menu escono dal viewport (non
-# raggiungibili col dito). La banda scura passa a DUE righe — status sopra
-# (cassa/giorno/reputazione/seme), azioni sotto (Avanza giorno, Rete,
-# Obiettivi, Menu) — con i pulsanti azioni a ≥44 px (P1-5) e il CTA giallo
+# dal bordo destro e Rete/Menu escono dal viewport (non raggiungibili col
+# dito). La banda scura passa a DUE righe — status sopra
+# (cassa/giorno/reputazione/seme), azioni sotto (Avanza giorno, Auto, Rete,
+# Menu) — con i pulsanti azioni a ≥44 px (P1-5) e il CTA giallo
 # invariato. Le righe vivono in hud_top_v dentro la banda; i pulsanti sono
 # ri-parentati tra hud_top_h e hud_top_actions SOLO quando serve (guardia
 # sul parent: resize ripetuti nella stessa orientazione non duplicano né
@@ -283,7 +295,7 @@ const TOP_ROWS_SEP := 4        # separazione tra le due righe della banda
 const TOP_NOTICES_GAP := 2.0   # la VBox notices parte 2 px sotto la banda
 
 func _apply_top_bar_layout(portrait: bool) -> void:
-	var action_btns: Array[Button] = [next_day, auto_day, btn_network, btn_objectives, btn_menu]
+	var action_btns: Array[Button] = [next_day, auto_day, btn_network, btn_menu]
 	if portrait:
 		if hud_top_actions == null:
 			hud_top_actions = HBoxContainer.new()
@@ -360,7 +372,7 @@ func _ready() -> void:
 	_load_impostazioni()
 	_applica_volumi()
 	# Demo per screenshot/test: vince il bando alla Stazione, piazza e rifornisce.
-	if not OS.get_environment("VT_DEMO").is_empty():
+	if _debug_hooks and not OS.get_environment("VT_DEMO").is_empty():
 		# Nessuna sessione di salvataggio: il demo non sovrascrive i progressi.
 		game._reset_state()
 		game.seed = 12345
@@ -386,7 +398,7 @@ func _ready() -> void:
 	_sync_city_clock(true)
 	# Debug per screenshot/test: apre il modal di una locazione.
 	# VT_MODAL=<id> apre il modal; VT_SCADUTA=<id> forza prima la scadenza.
-	var vt_modal: String = OS.get_environment("VT_MODAL")
+	var vt_modal: String = OS.get_environment("VT_MODAL") if _debug_hooks else ""
 	if not vt_modal.is_empty():
 		var mloc: Dictionary = game._location(vt_modal)
 		if not mloc.is_empty():
@@ -400,13 +412,13 @@ func _ready() -> void:
 				mc["scade_al"] = game.day - 3
 				mc["scaduta"] = true
 			_on_district_clicked(vt_modal)
-	if vt_modal.is_empty() and OS.get_environment("VT_DEMO").is_empty():
+	if vt_modal.is_empty() and (not _debug_hooks or OS.get_environment("VT_DEMO").is_empty()):
 		_show_menu()
 	# Smoke test portrait (v0.6.0): con VT_SMOKE_PORTRAIT=1 la finestra viene
 	# portata in verticale (430×930; stretch disattivato: viewport = finestra)
 	# e il gioco si chiude da solo dopo ~5 s: verifica best-effort che
 	# l'adattamento portrait non produca errori di script.
-	if OS.get_environment("VT_SMOKE_PORTRAIT") == "1":
+	if _debug_hooks and OS.get_environment("VT_SMOKE_PORTRAIT") == "1":
 		get_window().size = Vector2i(430, 930)
 		var smoke_timer := get_tree().create_timer(5.0)
 		smoke_timer.timeout.connect(get_tree().quit)
@@ -468,9 +480,13 @@ func _build_hud() -> void:
 	cash_label = _label("", 20)
 	day_label = _label("", 20)
 	rep_label = _label("", 20)
-	top_h.add_child(cash_label)
-	top_h.add_child(day_label)
-	top_h.add_child(rep_label)
+	rep_label.tooltip_text = "Reputazione (0–100): più è alta, più vendi e sblocca i bandi pubblici."
+	rep_label.mouse_filter = Control.MOUSE_FILTER_PASS
+	# Icone disegnate in codice: le emoji non sono nel font predefinito e
+	# senza font di sistema (es. Web) restavano vuote (es. «⭐ 75/100»).
+	_add_top_stat(top_h, "cash", cash_label)
+	_add_top_stat(top_h, "day", day_label)
+	_add_top_stat(top_h, "rep", rep_label)
 
 	# Seme di partita (v0.5.0): base deterministica dei layout di mappa
 	# alternativi. Etichetta discreta, aggiornata in _refresh().
@@ -486,12 +502,13 @@ func _build_hud() -> void:
 	top_h.add_child(spacer)
 
 	next_day = Button.new()
-	next_day.text = "Avanza giorno  ▶"
+	# «»» è nel font di fallback; «▶» (U+25B6) no (issue #14).
+	next_day.text = "Avanza giorno  »"
 	next_day.add_theme_font_size_override("font_size", 15)
 	# CTA primario del turno (v0.7.0, audit P2-6): accento giallo come i CTA
 	# dei modal, testo scuro e varianti hover/pressed; lo stato disabilitato
-	# (finale di carriera) resta leggibile con COL_DIM su grigio scuro —
-	# il font_disabled_color di tema stava sotto AA (audit P1-4).
+	# resta leggibile con COL_DIM su grigio scuro — il font_disabled_color di
+	# tema stava sotto AA (audit P1-4).
 	_style_top_cta(next_day)
 	# Handler dedicato (v0.5.0): prima della simulazione salva i flag guasto,
 	# dopo confronta per triggerare i suoni di guasto/incassi (vedi _on_next_day).
@@ -512,12 +529,6 @@ func _build_hud() -> void:
 	_style_secondary(btn_network)
 	btn_network.pressed.connect(_show_network)
 	top_h.add_child(btn_network)
-
-	btn_objectives = Button.new()
-	btn_objectives.text = "Obiettivi"
-	_style_secondary(btn_objectives)
-	btn_objectives.pressed.connect(_show_objectives)
-	top_h.add_child(btn_objectives)
 
 	btn_menu = Button.new()
 	btn_menu.text = "Menu"
@@ -647,6 +658,11 @@ func _build_minimap(hud: Control) -> void:
 	map_zoom_out = _map_control("−", "Riduci lo zoom", controls, func() -> void: city_map.zoom_step(-1))
 	map_zoom_reset = _map_control("Centra", "Ripristina l’inquadratura iniziale", controls,
 			func() -> void: city_map.reset_camera_view())
+	# Tasto «Sede» (issue #15): visibile solo con una sede acquistata
+	# (aggiornato in _refresh), porta l'inquadratura sul lotto della sede.
+	map_home = _map_control("Sede", "Centra la vista sulla tua sede", controls,
+			func() -> void: _on_map_home_pressed())
+	map_home.visible = false
 	map_zoom_in = _map_control("+", "Ingrandisci la mappa", controls, func() -> void: city_map.zoom_step(1))
 
 
@@ -659,6 +675,23 @@ func _map_control(title: String, description: String, parent: Control, action: C
 	button.pressed.connect(action)
 	parent.add_child(button)
 	return button
+
+
+# Tasto «Sede» (issue #15): riporta la visuale sulla sede. Se la sede non
+# risulta più nel layout attivo (mai in pratica) non fa nulla.
+func _on_map_home_pressed() -> void:
+	if game.hq_site_id.is_empty():
+		return
+	var center: Vector2 = city_map.hq_site_world_center(game.hq_site_id)
+	if center == Vector2.ZERO:
+		return
+	city_map.center_camera_on(center)
+
+
+# Link «Codice su GitHub» (issue #16): apre la pagina della repo. Legato al
+# click utente così i popup blocker del browser non lo fermano.
+func _on_repo_link_pressed() -> void:
+	OS.shell_open(REPO_URL)
 
 
 # --- Menu partita -----------------------------------------------------------
@@ -687,11 +720,30 @@ func _build_menu() -> void:
 
 	menu_center = CenterContainer.new()
 	menu_scroll.add_child(menu_center)
+
+	# Link alla repo (issue #16): in basso a sinistra, dentro menu_root così
+	# appare solo a menu aperto. Testo esplicito, niente emoji (issue #14);
+	# altezza 44 px come target minimo touch (stesso standard dei controlli
+	# mappa), stile flat per sembrare un link discreto.
+	repo_link_btn = Button.new()
+	repo_link_btn.text = "Codice su GitHub »"
+	repo_link_btn.tooltip_text = "Apri la pagina del progetto su GitHub"
+	repo_link_btn.flat = true
+	repo_link_btn.add_theme_font_size_override("font_size", 13)
+	repo_link_btn.custom_minimum_size = Vector2(0, 44)
+	repo_link_btn.pressed.connect(_on_repo_link_pressed)
+	menu_root.add_child(repo_link_btn)
+	repo_link_btn.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT)
+	repo_link_btn.offset_left = 10.0
+	repo_link_btn.offset_top = -54.0
+	repo_link_btn.offset_right = 260.0
+	repo_link_btn.offset_bottom = -10.0
+
 	var card := PanelContainer.new()
 	menu_center.add_child(card)
 	var contents := VBoxContainer.new()
 	contents.custom_minimum_size.x = 280
-	contents.add_theme_constant_override("separation", 12)
+	contents.add_theme_constant_override("separation", 10)
 	card.add_child(contents)
 	menu_contents = contents
 
@@ -708,7 +760,7 @@ func _build_menu() -> void:
 	menu_new_game.pressed.connect(_request_new_game)
 	contents.add_child(menu_new_game)
 	# Seme di partita (v0.6.0): riga opzionale sotto «Nuova partita». Campo
-	# vuoto o non numerico => seme casuale (lo risolve il core); il dado 🎲
+	# vuoto o non numerico => seme casuale (lo risolve il core); il pulsante
 	# propone un seme casuale da un RNG dedicato (niente randi() globale, per
 	# non interferire con nessun altro flusso del gioco).
 	var seed_row := HBoxContainer.new()
@@ -721,7 +773,9 @@ func _build_menu() -> void:
 	seed_input.tooltip_text = "Lascia vuoto per un seme casuale: lo stesso seme genera la stessa città."
 	seed_row.add_child(seed_input)
 	var seed_dice := Button.new()
-	seed_dice.text = "🎲"
+	# Testo esplicito, niente emoji: il font di fallback non ha i dadi
+	# (issue #14) e «🎲» da solo sarebbe un pulsante vuoto sul web.
+	seed_dice.text = "Casuale"
 	seed_dice.tooltip_text = "Proponi un seme casuale"
 	seed_dice.pressed.connect(_on_seed_dice_pressed)
 	seed_row.add_child(seed_dice)
@@ -756,11 +810,11 @@ func _build_menu() -> void:
 
 func _build_settings(card: PanelContainer) -> void:
 	var contents := VBoxContainer.new()
-	contents.add_theme_constant_override("separation", 14)
+	contents.add_theme_constant_override("separation", 10)
 	card.add_child(contents)
 	menu_settings_contents = contents
 	contents.hide()
-	var title := _label("Impostazioni", 24)
+	var title := _label("Impostazioni", 22)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	contents.add_child(title)
 	# Sezione Volume (v0.5.0): tre slider 0–100%, uno per evento sonoro.
@@ -815,10 +869,10 @@ func _set_menu_settings(open: bool) -> void:
 
 func _build_checkpoint_prompt(card: PanelContainer) -> void:
 	checkpoint_prompt = VBoxContainer.new()
-	checkpoint_prompt.add_theme_constant_override("separation", 14)
+	checkpoint_prompt.add_theme_constant_override("separation", 10)
 	card.add_child(checkpoint_prompt)
 	checkpoint_prompt.hide()
-	checkpoint_title = _label("", 23)
+	checkpoint_title = _label("", 22)
 	checkpoint_prompt.add_child(checkpoint_title)
 	checkpoint_message = _label("", 16)
 	checkpoint_message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -958,15 +1012,14 @@ func _layout_responsive(vp_size: Vector2) -> void:
 	# col dito (vedi _apply_top_bar_layout). In landscape il look attuale
 	# resta invariato (riga singola, font 20, separazione 18).
 	seed_label.visible = not portrait and vp_size.x >= 870.0
-	next_day.text = "Avanza ▶" if vp_size.x < (470.0 if portrait else 400.0) else "Avanza giorno  ▶"
+	next_day.text = "Avanza »" if vp_size.x < (470.0 if portrait else 400.0) else "Avanza giorno  »"
 	next_day.tooltip_text = "Avanza di un giorno"
 	hud_top_h.add_theme_constant_override("separation", 10 if portrait else 18)
 	var stat_size := 16 if portrait else 20
 	cash_label.add_theme_font_size_override("font_size", stat_size)
 	day_label.add_theme_font_size_override("font_size", stat_size)
 	rep_label.add_theme_font_size_override("font_size", stat_size)
-	btn_objectives.text = "Obiett." if portrait and vp_size.x < 360.0 else "Obiettivi"
-	for button in [next_day, auto_day, btn_network, btn_objectives, btn_menu]:
+	for button in [next_day, auto_day, btn_network, btn_menu]:
 		for state in ["normal", "hover", "pressed", "disabled"]:
 			if button.has_theme_stylebox_override(state):
 				var box: StyleBox = button.get_theme_stylebox(state)
@@ -985,7 +1038,10 @@ func _layout_responsive(vp_size: Vector2) -> void:
 	log_panel.offset_top = -94.0 if portrait else -98.0
 	log_panel.offset_bottom = -24.0 if portrait else -28.0
 	minimap_panel.offset_right = -8.0
-	minimap_panel.offset_left = -170.0 if portrait else -192.0
+	# Con il tasto «Sede» (issue #15) la riga dei controlli ha quattro
+	# pulsanti da 44 px (188 + separatori): il pannello deve essere largo
+	# abbastanza anche in portrait, altrimenti l'ultimo si taglia.
+	minimap_panel.offset_left = -206.0 if portrait else -224.0
 	minimap_panel.offset_bottom = log_panel.offset_top - 8.0
 	minimap_panel.offset_top = minimap_panel.offset_bottom - (146.0 if portrait else 162.0)
 	minimap_view.custom_minimum_size.y = 82.0 if portrait else 100.0
@@ -1034,8 +1090,6 @@ func _enter_loaded_game() -> void:
 	menu_root.hide()
 	_refresh_clock_buttons()
 	_sync_city_clock(true)
-	if _career_ended() and not showing_career_end:
-		_show_career_end()
 
 
 func _request_new_game() -> void:
@@ -1045,7 +1099,7 @@ func _request_new_game() -> void:
 		_start_new_game()
 
 
-# Il dado 🎲 propone un seme casuale nel campo di testo: usa un
+# Il pulsante «Casuale» propone un seme casuale nel campo di testo: usa un
 # RandomNumberGenerator dedicato (rng.randomize() + randi_range), niente
 # randi() globale, per non interferire con nessun altro flusso deterministico.
 func _on_seed_dice_pressed() -> void:
@@ -1131,6 +1185,15 @@ func _build_panel() -> void:
 	product_confirm.confirmed.connect(_on_product_change_confirmed)
 	add_child(product_confirm)
 
+	# Conferma rimozione distributore (issue #12): stessa logica del cambio
+	# prodotto — dialog persistente fuori dal pannello, stato in membri.
+	machine_remove_confirm = ConfirmationDialog.new()
+	machine_remove_confirm.title = "Rimuovere il distributore?"
+	machine_remove_confirm.ok_button_text = "Rimuovi"
+	machine_remove_confirm.cancel_button_text = "Mantieni distributore"
+	machine_remove_confirm.confirmed.connect(_on_machine_remove_confirmed)
+	add_child(machine_remove_confirm)
+
 
 func _on_backdrop_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton \
@@ -1140,6 +1203,7 @@ func _on_backdrop_input(event: InputEvent) -> void:
 
 func _on_machine_clicked(loc_id: String) -> void:
 	selected_loc_id = loc_id
+	_selected_slot = 0
 	panel_backdrop.visible = true
 	panel.visible = true
 	_rebuild_panel()
@@ -1153,7 +1217,13 @@ func _hide_panel() -> void:
 	product_confirm.hide()
 	_pending_product_id = ""
 	_confirm_loc_id = ""
+	_confirm_slot = 0
+	# Idem per la conferma di rimozione distributore (issue #12).
+	machine_remove_confirm.hide()
+	_remove_loc_id = ""
+	_remove_slot = -1
 	_prod_opt = null
+	_selected_slot = 0
 	selected_loc_id = ""
 	panel_backdrop.visible = false
 	panel.visible = false
@@ -1171,6 +1241,12 @@ func _rebuild_panel() -> void:
 	var loc: Dictionary = game._location(selected_loc_id)
 	if loc.is_empty():
 		return
+	var lid: String = String(loc["id"])
+	# Multi-distributore (issue #12): lo slot selezionato resta valido finché
+	# la locazione ha abbastanza macchine; dopo una rimozione si riadatta.
+	var k: int = game.machine_count(lid)
+	var max_k: int = game.location_max_machines(lid)
+	_selected_slot = clampi(_selected_slot, 0, maxi(k - 1, 0))
 
 	# Scroll di sicurezza: il pannello resta entro il viewport anche se il
 	# contenuto cresce (avvisi in più), senza mai tagliare le azioni.
@@ -1191,11 +1267,12 @@ func _rebuild_panel() -> void:
 	vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.add_child(vbox)
 
-	# Header: icona dello stato della macchina (come sulla mappa) + nome + chiudi
-	var machine: Variant = loc["machine"]
+	# Header: icona dello stato della macchina selezionata (come sulla mappa)
+	# + nome + chiudi
+	var machine: Dictionary = game.machine_at(lid, _selected_slot)
 	var header := HBoxContainer.new()
 	header.add_theme_constant_override("separation", 10)
-	if machine != null:
+	if not machine.is_empty():
 		var mh: Dictionary = machine
 		var frame := 0
 		if bool(mh["broken"]):
@@ -1217,10 +1294,43 @@ func _rebuild_panel() -> void:
 	header.add_child(sp)
 	if not portrait:
 		var close := Button.new()
-		close.text = "✕"
+		# «×» (moltiplicazione U+00D7) è nel font di fallback; «✕» (U+2715) no.
+		close.text = "×"
 		close.pressed.connect(_hide_panel)
 		header.add_child(close)
 	vbox.add_child(header)
+
+	# Intestazione multi-distributore (issue #12): potenziale di transito del
+	# turno successivo e occupazione degli slot della locazione.
+	var traffic_next := int(game.traffic_for_day(lid, int(game.day) + 1))
+	var head_stats := _label("Potenziale %d passaggi/giorno · Distributori %d/%d" \
+			% [traffic_next, k, max_k], 13)
+	head_stats.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	head_stats.modulate = MapData.COL["highlight"]
+	vbox.add_child(head_stats)
+
+	# Selettore slot (issue #12): compare solo con più distributori installati;
+	# ogni voce riassume prodotto, scorte e stato della macchina.
+	if k > 1:
+		var slot_row := HBoxContainer.new()
+		slot_row.add_theme_constant_override("separation", 8)
+		slot_row.add_child(_label("Slot:", 14))
+		var slot_opt := OptionButton.new()
+		slot_opt.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+		for i in range(k):
+			var sm: Dictionary = game.machine_at(lid, i)
+			var sprod := GameData.product_by_id(String(sm["product_id"]))
+			slot_opt.add_item("Slot %d · %s · %d pezzi · %s" % [
+				i + 1, String(sprod.get("name", "?")), int(sm["stock"]),
+				"Guasto" if bool(sm["broken"]) else "Funzionante"], i)
+		slot_opt.select(_selected_slot)
+		slot_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		slot_opt.item_selected.connect(func(idx: int) -> void:
+			_selected_slot = idx
+			_rebuild_panel()
+		)
+		slot_row.add_child(slot_opt)
+		vbox.add_child(slot_row)
 
 	# Info locazione + concessione
 	var c: Dictionary = loc["concessione"]
@@ -1239,18 +1349,122 @@ func _rebuild_panel() -> void:
 	info.modulate = Color(1, 1, 1, 0.7)
 	vbox.add_child(info)
 
+	# Concessione scaduta (v0.9): anche con il pannello già aperto il rinnovo
+	# deve restare raggiungibile — CTA prominente che apre la stessa finestra
+	# del lotto rosso sulla mappa / «Rinnova…» della vista Rete.
+	if loc["unlocked"] and bool(c["scaduta"]):
+		var renew_btn := Button.new()
+		renew_btn.text = "Rinnova concessione…"
+		renew_btn.pressed.connect(_on_district_clicked.bind(lid))
+		_style_cta(renew_btn, true)
+		vbox.add_child(renew_btn)
+
 	var pref := _label("Preferiti del luogo: %s (+%d%% domanda)" \
 			% [_preferred_names(loc), int((GameData.PREFERRED_BONUS - 1.0) * 100.0)], 12)
 	pref.modulate = COL_DIM
 	vbox.add_child(pref)
 
-	# UI macchina
-	if loc["machine"] != null:
-		_build_machine_ui(vbox, loc, loc["machine"])
+	# UI della macchina dello slot selezionato (issue #12)
+	if k > 0:
+		_build_machine_ui(vbox, loc, game.machine_at(lid, _selected_slot), _selected_slot)
 	else:
 		vbox.add_child(_label("Nessun distributore in questa locazione.", 14))
+
+	# Domanda del luogo + azioni sugli slot (issue #12): solo con concessione
+	# attiva — da concessione sospesa le stime non valgono nulla.
+	if loc["unlocked"] and not bool(c["scaduta"]):
+		_build_demand_ui(vbox, loc)
+		_build_slot_actions_ui(vbox, loc, k, max_k)
 	# I controlli appena ricostruiti seguono la misura touch corrente (P1-5).
 	_refresh_touch_heights()
+
+
+# Domanda stimata della locazione (issue #12): una riga per prodotto con
+# vendite/giorno attese, evidenzia ciò che nessun distributore copre
+# («non coperto») e i prodotti preferiti del luogo.
+func _build_demand_ui(vbox: VBoxContainer, loc: Dictionary) -> void:
+	var lid: String = String(loc["id"])
+	_section(vbox, "DOMANDA DEL LUOGO")
+	var demands: Dictionary = game.location_product_demands(lid)
+	var favs: Array = loc["preferiti"]
+	var shown := 0
+	for pid in demands:
+		var d: Dictionary = demands[pid]
+		var sales := int(d["sales"])
+		var machines := int(d["machines"])
+		if sales <= 0 and machines <= 0:
+			continue
+		shown += 1
+		var tags := PackedStringArray()
+		var col := COL_DIM
+		if machines == 0:
+			tags.append("non coperto")
+			col = Color(1.0, 0.55, 0.45)
+		if favs.has(pid):
+			tags.append("preferito")
+			if machines > 0:
+				col = Color8(120, 200, 130)
+		var line := _label("%s: ~%d vendite/giorno%s" % [
+			String(d["name"]), sales,
+			"" if tags.is_empty() else " · " + " · ".join(tags)], 12)
+		line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		line.modulate = col
+		vbox.add_child(line)
+	if shown == 0:
+		var none := _label("Nessuna domanda stimata per il prossimo turno.", 12)
+		none.modulate = COL_DIM
+		vbox.add_child(none)
+
+
+# Azioni multi-distributore della locazione (issue #12): installazione (da
+# cassa o dal magazzino sede, se disponibile) e rimozione dello slot
+# selezionato con rimborso.
+func _build_slot_actions_ui(vbox: VBoxContainer, loc: Dictionary, k: int, max_k: int) -> void:
+	var lid: String = String(loc["id"])
+	_section(vbox, "DISTRIBUTORI DEL LUOGO")
+	if k < max_k:
+		var hq_stock := int(game.hq_machines)
+		var install := Button.new()
+		if hq_stock > 0:
+			# buy_machine consuma prima il magazzino: stesso pattern del
+			# modal «Magazzino distributori», nessuna logica nuova.
+			install.text = "Installa dal magazzino (%d disponibili)" % hq_stock
+		else:
+			install.text = "Installa distributore (€%.2f)" % GameData.MACHINE_COST
+		install.disabled = hq_stock == 0 and float(game.cash) < GameData.MACHINE_COST
+		install.pressed.connect(func() -> void:
+			game.buy_machine(lid)
+		)
+		_style_cta(install, not install.disabled)
+		vbox.add_child(install)
+	if k > 0:
+		var remove := Button.new()
+		remove.text = "Rimuovi distributore (rimborso €%.2f)" % GameData.MACHINE_WAREHOUSE_RESALE
+		remove.pressed.connect(_on_machine_remove_pressed.bind(lid, _selected_slot))
+		_style_secondary(remove)
+		vbox.add_child(remove)
+
+
+func _on_machine_remove_pressed(loc_id: String, slot: int) -> void:
+	var m: Dictionary = game.machine_at(loc_id, slot)
+	if m.is_empty():
+		return
+	_remove_loc_id = loc_id
+	_remove_slot = slot
+	machine_remove_confirm.dialog_text = \
+			"Il distributore dello slot %d verrà rimosso: le sue %d unità andranno perse.\nTorneranno in cassa €%.2f." \
+			% [slot + 1, int(m["stock"]), GameData.MACHINE_WAREHOUSE_RESALE]
+	machine_remove_confirm.popup_centered()
+
+
+func _on_machine_remove_confirmed() -> void:
+	var lid := _remove_loc_id
+	var slot := _remove_slot
+	_remove_loc_id = ""
+	_remove_slot = -1
+	if lid.is_empty() or slot < 0:
+		return
+	game.remove_machine(lid, slot)
 
 
 # --- UI del distributore (pannello v0.4.1) ----------------------------------
@@ -1260,12 +1474,13 @@ func _rebuild_panel() -> void:
 # costo unitario e totale, e spiega perché l'acquisto è bloccato (pieno,
 # guasto, fondi insufficienti).
 
-func _build_machine_ui(vbox: VBoxContainer, loc: Dictionary, m: Dictionary) -> void:
+func _build_machine_ui(vbox: VBoxContainer, loc: Dictionary, m: Dictionary, slot := 0) -> void:
 	var lid: String = loc["id"]
 	var prod := GameData.product_by_id(m["product_id"])
-	# Le azioni della macchina sono collegate alla locazione, non al
-	# Dictionary temporaneo dei controlli: il rebuild le dealloca subito.
-	var stock := int(game._location(lid)["machine"]["stock"])
+	# Le azioni della macchina sono collegate alla locazione E ALLO SLOT
+	# (issue #12), non al Dictionary temporaneo dei controlli: il rebuild le
+	# dealloca subito. Lo stato si rilegge dal core al momento del rebuild.
+	var stock := int(game.machine_at(lid, slot).get("stock", 0))
 	var missing := GameData.MACHINE_CAPACITY - stock
 	var unit_cost := float(prod["cost"])
 	var total := float(missing) * unit_cost
@@ -1276,7 +1491,7 @@ func _build_machine_ui(vbox: VBoxContainer, loc: Dictionary, m: Dictionary) -> v
 	var prod_row := HBoxContainer.new()
 	prod_row.add_theme_constant_override("separation", 8)
 	prod_row.add_child(_label("Vende:", 14))
-	var prod_opt := _product_option(lid, String(m["product_id"]))
+	var prod_opt := _product_option(lid, String(m["product_id"]), slot)
 	prod_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	prod_row.add_child(prod_opt)
 	vbox.add_child(prod_row)
@@ -1342,7 +1557,7 @@ func _build_machine_ui(vbox: VBoxContainer, loc: Dictionary, m: Dictionary) -> v
 	restock_btn.disabled = missing <= 0 or blocked_broken or blocked_cash
 	_style_cta(restock_btn, not restock_btn.disabled)
 	if missing > 0:
-		restock_btn.pressed.connect(_on_restock_pressed.bind(lid))
+		restock_btn.pressed.connect(_on_restock_pressed.bind(lid, slot))
 	vbox.add_child(restock_btn)
 
 	var explain := _label(_restock_explanation(blocked_broken, missing, total), 12)
@@ -1366,7 +1581,7 @@ func _build_machine_ui(vbox: VBoxContainer, loc: Dictionary, m: Dictionary) -> v
 	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var price_txt := _label("€%.2f" % float(m["price"]), 13)
 	slider.value_changed.connect(func(v: float) -> void:
-		game.set_price(lid, v)
+		game.set_price(lid, v, slot)
 		price_txt.text = "€%.2f" % v
 		price_save_timer.start()
 	)
@@ -1420,7 +1635,7 @@ func _build_machine_ui(vbox: VBoxContainer, loc: Dictionary, m: Dictionary) -> v
 		var repair_btn := Button.new()
 		repair_btn.text = "Ripara (€%.2f)" % GameData.REPAIR_COST
 		repair_btn.disabled = game.cash < GameData.REPAIR_COST
-		repair_btn.pressed.connect(game.repair.bind(lid))
+		repair_btn.pressed.connect(game.repair.bind(lid, slot))
 		vbox.add_child(repair_btn)
 
 	if not String(game.hq_site_id).is_empty() and not bool(loc["concessione"]["scaduta"]):
@@ -1431,7 +1646,6 @@ func _build_machine_ui(vbox: VBoxContainer, loc: Dictionary, m: Dictionary) -> v
 		for title in ["Priorità alta", "Priorità normale", "Priorità bassa"]:
 			priority.add_item(title)
 		priority.select(maxi(0, ids.find(game.delivery_priority(lid))))
-		priority.disabled = _career_ended()
 		priority.item_selected.connect(func(index: int) -> void:
 			game.set_delivery_priority(lid, ids[index])
 		)
@@ -1450,8 +1664,9 @@ func _section(vbox: VBoxContainer, title: String) -> void:
 	vbox.add_child(t)
 
 
-# Selettore prodotto con icone (16×16 dall'atlante prodotti).
-func _product_option(loc_id: String, product_id: String) -> OptionButton:
+# Selettore prodotto con icone (16×16 dall'atlante prodotti). Lo slot
+# (issue #12) identifica la macchina su cui agisce il selettore.
+func _product_option(loc_id: String, product_id: String, slot := 0) -> OptionButton:
 	var prod_opt := OptionButton.new()
 	prod_opt.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	for i in range(GameData.PRODUCTS.size()):
@@ -1466,7 +1681,7 @@ func _product_option(loc_id: String, product_id: String) -> OptionButton:
 		prod_opt.add_icon_item(icon, product["name"], i)
 	prod_opt.select(_product_index(product_id))
 	prod_opt.item_selected.connect(func(idx: int) -> void:
-		_on_product_selected(loc_id, idx)
+		_on_product_selected(loc_id, idx, slot)
 	)
 	return prod_opt
 
@@ -1474,11 +1689,13 @@ func _product_option(loc_id: String, product_id: String) -> OptionButton:
 # Selezione prodotto dall'OptionButton. Con scorte residue il cambio le
 # perderebbe (GameState.set_product azzera lo stock): chiediamo conferma e
 # riportiamo la selezione al prodotto attuale fino alla risposta del giocatore.
-func _on_product_selected(loc_id: String, idx: int) -> void:
+func _on_product_selected(loc_id: String, idx: int, slot := 0) -> void:
 	var loc: Dictionary = game._location(loc_id)
-	if loc.is_empty() or loc["machine"] == null:
+	if loc.is_empty():
 		return
-	var m: Dictionary = loc["machine"]
+	var m: Dictionary = game.machine_at(loc_id, slot)
+	if m.is_empty():
+		return
 	var pid: String = String(GameData.PRODUCTS[idx]["id"])
 	if String(m["product_id"]) == pid:
 		return
@@ -1488,6 +1705,7 @@ func _on_product_selected(loc_id: String, idx: int) -> void:
 			_prod_opt.select(_product_index(String(m["product_id"])))
 		_pending_product_id = pid
 		_confirm_loc_id = loc_id
+		_confirm_slot = slot
 		var old_prod := GameData.product_by_id(String(m["product_id"]))
 		var new_prod := GameData.product_by_id(pid)
 		product_confirm.dialog_text = \
@@ -1495,28 +1713,27 @@ func _on_product_selected(loc_id: String, idx: int) -> void:
 				% [old_prod["name"], new_prod["name"], stock, float(new_prod["price"])]
 		product_confirm.popup_centered()
 	else:
-		game.set_product(loc_id, pid)
+		game.set_product(loc_id, pid, slot)
 
 
-func _on_restock_pressed(loc_id: String) -> void:
+func _on_restock_pressed(loc_id: String, slot := 0) -> void:
 	# Rileggere lo stato al momento del click, non da un Dictionary
 	# temporaneo dei controlli: il rebuild lo dealloca subito.
 	# Diff dello stock (v0.5.0): se il rifornimento è riuscito lo stock è
 	# cresciuto — un solo suono per azione, non per unità acquistate.
 	# Rifornimenti falliti (fondi, macchina rotta, pieno) non cambiano lo
 	# stock e restano silenziosi.
-	var prima := _stock_di(loc_id)
-	game.restock(loc_id)
-	if _stock_di(loc_id) > prima:
+	var prima := _stock_di(loc_id, slot)
+	game.restock(loc_id, slot)
+	if _stock_di(loc_id, slot) > prima:
 		_play_suono("erogazione")
 
 
-# Stock corrente di una locazione (-1 se non c'è distributore): serve al
+# Stock corrente di una locazione/slot (-1 se non c'è distributore): serve al
 # diff prima/dopo del rifornimento.
-func _stock_di(loc_id: String) -> int:
-	var loc: Dictionary = game._location(loc_id)
-	var m: Variant = loc.get("machine", null)
-	if m == null:
+func _stock_di(loc_id: String, slot := 0) -> int:
+	var m: Dictionary = game.machine_at(loc_id, slot)
+	if m.is_empty():
 		return -1
 	return int(m["stock"])
 
@@ -1524,11 +1741,13 @@ func _stock_di(loc_id: String) -> int:
 func _on_product_change_confirmed() -> void:
 	var lid := _confirm_loc_id
 	var pid := _pending_product_id
+	var slot := _confirm_slot
 	_pending_product_id = ""
 	_confirm_loc_id = ""
+	_confirm_slot = 0
 	if lid.is_empty() or pid.is_empty():
 		return
-	game.set_product(lid, pid)
+	game.set_product(lid, pid, slot)
 
 
 # Stile "8-bit" del pulsante d'azione principale: piatto, bordo scuro con
@@ -1580,9 +1799,8 @@ func _style_cta(btn: Button, enabled: bool) -> void:
 # Stile del CTA del turno («Avanza giorno», v0.7.0 audit P2-6): stesso
 # accento giallo dei CTA dei modal (_style_cta / MapData.COL["highlight"]),
 # testo scuro e varianti hover/pressed. Lo stylebox DISABILITATO viene
-# impostato insieme agli altri (a differenza di _style_cta): next_day passa
-# da abilitato a disabilitato in runtime (_refresh), quindi lo stato di
-# finale di carriera deve restare leggibile — COL_DIM su grigio scuro.
+# impostato insieme agli altri (a differenza di _style_cta), così lo stato
+# disabilitato resta leggibile — COL_DIM su grigio scuro.
 func _style_top_cta(btn: Button) -> void:
 	var accent: Color = MapData.COL["highlight"]
 	var ink := Color(0.12, 0.10, 0.04)
@@ -1715,10 +1933,11 @@ func _build_modal() -> void:
 	msb.set_border_width_all(1)
 	msb.border_color = Color8(71, 83, 101)
 	msb.set_corner_radius_all(3)
-	msb.content_margin_top = 12.0
-	msb.content_margin_bottom = 12.0
-	msb.content_margin_left = 16.0
-	msb.content_margin_right = 16.0
+	# Padding compatto (issue #7): più spazio utile dentro i 490 px del modal.
+	msb.content_margin_top = 10.0
+	msb.content_margin_bottom = 10.0
+	msb.content_margin_left = 14.0
+	msb.content_margin_right = 14.0
 	modal_panel.add_theme_stylebox_override("panel", msb)
 	modal_panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	modal_panel.visible = false
@@ -1726,8 +1945,6 @@ func _build_modal() -> void:
 
 
 func _on_modal_backdrop_input(event: InputEvent) -> void:
-	if showing_career_end:
-		return
 	if event is InputEventMouseButton \
 			and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
 		_hide_modal()
@@ -1760,7 +1977,8 @@ func _new_modal_contents(dismissible := true) -> VBoxContainer:
 		modal_panel.remove_child(child)
 		child.queue_free()
 	var contents := VBoxContainer.new()
-	contents.add_theme_constant_override("separation", 10)
+	# Separazione compatta (issue #7): 8 px tra le righe del modal.
+	contents.add_theme_constant_override("separation", 8)
 	if is_portrait_vp(get_viewport_rect().size):
 		var sheet := VBoxContainer.new()
 		sheet.add_theme_constant_override("separation", 8)
@@ -1788,6 +2006,23 @@ func _add_mobile_sheet_close(sheet: VBoxContainer, action: Callable) -> void:
 	sheet.add_child(close)
 
 
+# Aggiunge un blocco di righe al modal SENZA ScrollContainer interno nei casi
+# tipici (issue #7). Solo quando il blocco è davvero lungo (wrap = true) lo
+# racchiude in uno scroll di sicurezza con altezza minima ridotta: in portrait
+# resta comunque lo scroll esterno della scheda come rete di sicurezza.
+func _add_rows_block(contents: VBoxContainer, rows: VBoxContainer, wrap: bool, min_height: float) -> void:
+	rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	if not wrap:
+		contents.add_child(rows)
+		return
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size.y = min_height
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	contents.add_child(scroll)
+	scroll.add_child(rows)
+
+
 func _on_hq_site_clicked(site_id: String) -> void:
 	_show_hq_site(site_id)
 
@@ -1797,42 +2032,31 @@ func _show_hq_site(site_id: String, confirm_sale := false) -> void:
 	if offer.is_empty():
 		return
 	var contents := _new_modal_contents()
-	contents.add_child(_label(String(offer["name"]), 22))
+	contents.add_child(_label(String(offer["name"]), 20))
 	var status := "La tua sede" if bool(offer["owned"]) else "Lotto edificabile · acquisto e costruzione"
-	contents.add_child(_label(status, 16))
-	var details := _label("Acquisto: €%.2f · Sede: €%.2f al giorno\nPosti: %d furgoni · %d operatori · %d distributori" \
-			% [offer["price"], offer["upkeep"], offer["vehicles"], offer["staff"], offer["storage"]], 16)
+	contents.add_child(_label(status, 15))
+	# Dati in una sola riga compatta (issue #7).
+	var details := _label("Acquisto €%.2f · Sede €%.2f/g · Posti: %d furgoni, %d operatori, %d distributori" \
+			% [offer["price"], offer["upkeep"], offer["vehicles"], offer["staff"], offer["storage"]], 14)
 	details.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	contents.add_child(details)
 
-	var note := "La sede parte vuota. Ogni furgone con un operatore forma una squadra di consegna. Puoi sempre rifornire a mano."
+	var note := "Una squadra = furgone + operatore. Puoi anche rifornire a mano."
 	if confirm_sale:
-		note = "Ricavi €%.2f dalla sede, dai furgoni e dalle macchine in magazzino. Gli operatori vengono congedati; macchine installate e contratti restano tuoi." % offer["resale"]
+		note = "Ricavi €%.2f · operatori congedati · macchine installate e contratti restano tuoi." % offer["resale"]
 	elif not bool(offer["owned"]) and not String(game.hq_site_id).is_empty():
-		note = "Possiedi già una sede. Per cambiare lotto devi prima vendere quella attuale."
+		note = "Possiedi già una sede: vendi quella attuale per cambiare lotto."
 	elif not bool(offer["owned"]) and game.cash < float(offer["price"]):
 		note = "Ti mancano €%.2f per acquistare questo lotto." % (float(offer["price"]) - game.cash)
-	var info := _label(note, 14)
+	var info := _label(note, 13)
 	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	info.modulate = COL_DIM
 	contents.add_child(info)
 
-	if bool(offer["owned"]) and not confirm_sale and not _career_ended():
-		var forecast := Button.new()
-		forecast.text = "Squadra e capacità consegne"
-		forecast.pressed.connect(_show_delivery_team.bind(site_id))
-		_style_secondary(forecast)
-		contents.add_child(forecast)
-		var warehouse := Button.new()
-		warehouse.text = "Magazzino distributori"
-		warehouse.pressed.connect(_show_machine_warehouse.bind(site_id))
-		_style_secondary(warehouse)
-		contents.add_child(warehouse)
-
+	# Ordine uniforme (issue #7): azione primaria prima delle secondarie.
 	var action := Button.new()
 	if bool(offer["owned"]):
 		action.text = "Conferma vendita" if confirm_sale else "Vendi sede…"
-		action.disabled = _career_ended()
 		action.pressed.connect(func() -> void:
 			if not confirm_sale:
 				_show_hq_site(site_id, true)
@@ -1848,6 +2072,19 @@ func _show_hq_site(site_id: String, confirm_sale := false) -> void:
 		)
 	contents.add_child(action)
 	_style_top_cta(action)
+
+	if bool(offer["owned"]) and not confirm_sale:
+		var forecast := Button.new()
+		forecast.text = "Squadra e capacità consegne"
+		forecast.pressed.connect(_show_delivery_team.bind(site_id))
+		_style_secondary(forecast)
+		contents.add_child(forecast)
+		var warehouse := Button.new()
+		warehouse.text = "Magazzino distributori"
+		warehouse.pressed.connect(_show_machine_warehouse.bind(site_id))
+		_style_secondary(warehouse)
+		contents.add_child(warehouse)
+
 	var close := Button.new()
 	close.text = "Annulla" if confirm_sale else "Chiudi"
 	close.pressed.connect(func() -> void:
@@ -1865,22 +2102,17 @@ func _show_hq_site(site_id: String, confirm_sale := false) -> void:
 
 
 func _show_delivery_team(site_id: String) -> void:
-	if site_id != String(game.hq_site_id) or site_id.is_empty() or _career_ended():
+	if site_id != String(game.hq_site_id) or site_id.is_empty():
 		return
 	var offer: Dictionary = game.hq_offer(site_id)
 	var tomorrow := int(game.day) + 1
 	var report: Dictionary = game.delivery_capacity(tomorrow)
 	var contents := _new_modal_contents()
 	contents.add_child(_label("Squadra · %s" % offer["name"], 20))
-	var scroll := ScrollContainer.new()
-	scroll.custom_minimum_size.y = 170
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	contents.add_child(scroll)
-	var rows := VBoxContainer.new()
-	rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	rows.add_theme_constant_override("separation", 6)
-	scroll.add_child(rows)
+	# Sintesi compatta fuori da scroll (issue #7): righe unite e separazione 4.
+	var summary_box := VBoxContainer.new()
+	summary_box.add_theme_constant_override("separation", 3)
+	contents.add_child(summary_box)
 	var lines := PackedStringArray([
 		"Furgoni %d/%d · Operatori %d/%d · Squadre attive %d" % [
 			game.hq_vehicles, offer["vehicles"], game.hq_staff, offer["staff"], report["teams"]],
@@ -1889,7 +2121,7 @@ func _show_delivery_team(site_id: String) -> void:
 			game.hq_staff * GameData.STAFF_WAGE],
 		"Giorno %d · %d/%d clienti coperti · %d/%d unità richieste" % [tomorrow,
 			int(report["requested"]) - report["missed"].size(), report["requested"], report["units"], report["needed"]],
-		"Capacità al giorno: %d fermate, %d unità. Scorte stimate: €%.2f." % [
+		"Capacità al giorno: %d fermate, %d unità · scorte stimate €%.2f." % [
 			report["max_stops"], report["max_units"], report["cost"]],
 	])
 	if int(report["requested"]) == 0:
@@ -1910,9 +2142,13 @@ func _show_delivery_team(site_id: String) -> void:
 	for customer in report["missed"]:
 		lines.append("%s · %d unità non coperte" % [customer["name"], customer["units"]])
 	for line in lines:
-		var row := _label(line, 15)
+		var row := _label(line, 13)
 		row.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		rows.add_child(row)
+		summary_box.add_child(row)
+	# Azioni della squadra raggruppate (separazione 4, niente scroll interno).
+	var actions := VBoxContainer.new()
+	actions.add_theme_constant_override("separation", 4)
+	contents.add_child(actions)
 	for choice in [
 		["buy_van", "Compra furgone · €%.2f" % GameData.VEHICLE_PRICE],
 		["sell_van", "Vendi furgone · +€%.2f" % GameData.VEHICLE_RESALE],
@@ -1924,22 +2160,27 @@ func _show_delivery_team(site_id: String) -> void:
 		button.disabled = not game.manage_hq(choice[0], true)
 		button.pressed.connect(_manage_delivery_team.bind(String(choice[0]), site_id))
 		_style_secondary(button)
-		rows.add_child(button)
+		actions.add_child(button)
 	var actual: Dictionary = game.last_delivery_report
 	if not actual.is_empty():
-		_section(rows, "ULTIME CONSEGNE · GIORNO %d" % actual["day"])
+		var report_rows := VBoxContainer.new()
+		report_rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		report_rows.add_theme_constant_override("separation", 3)
+		_section(report_rows, "ULTIME CONSEGNE · GIORNO %d" % actual["day"])
 		var summary := _label("%d clienti serviti · Scorte addebitate: €%.2f" % [
-			actual["stops"].size(), actual["cost"]], 14)
+			actual["stops"].size(), actual["cost"]], 13)
 		summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		rows.add_child(summary)
+		report_rows.add_child(summary)
 		for stop in actual["stops"]:
-			rows.add_child(_label("%s · Consegnate %d unità" % [stop["name"], stop["units"]], 13))
+			report_rows.add_child(_label("%s · Consegnate %d unità" % [stop["name"], stop["units"]], 13))
 		for missed in actual["missed"]:
 			var reason := _label("%s · Mancano %d unità: %s" % [
 				missed["name"], missed["units"], missed["reason"]], 13)
 			reason.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			reason.modulate = COL_ALERT
-			rows.add_child(reason)
+			report_rows.add_child(reason)
+		# Registro tipico (1 cliente) senza scroll; scroll solo se molto lungo.
+		_add_rows_block(contents, report_rows, report_rows.get_child_count() > 4, 85.0)
 	var back := Button.new()
 	back.text = "Torna alla sede"
 	back.pressed.connect(_show_hq_site.bind(site_id))
@@ -1955,13 +2196,13 @@ func _manage_delivery_team(action: String, site_id: String) -> void:
 
 
 func _show_machine_warehouse(site_id: String) -> void:
-	if site_id.is_empty() or site_id != String(game.hq_site_id) or _career_ended():
+	if site_id.is_empty() or site_id != String(game.hq_site_id):
 		return
 	var offer: Dictionary = game.hq_offer(site_id)
 	var contents := _new_modal_contents()
 	contents.add_child(_label("Magazzino distributori", 20))
-	var status := _label("%d/%d distributori pronti da installare. Puoi usarli anche cliccando uno slot libero sulla mappa." % [
-		game.hq_machines, offer["storage"]], 15)
+	var status := _label("%d/%d distributori pronti · installa da qui o da uno slot libero sulla mappa." % [
+		game.hq_machines, offer["storage"]], 13)
 	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	contents.add_child(status)
 	var buy := Button.new()
@@ -1974,15 +2215,18 @@ func _show_machine_warehouse(site_id: String) -> void:
 	sell.disabled = not game.manage_warehouse("sell", true)
 	sell.pressed.connect(_manage_machine_warehouse.bind("sell", site_id))
 	contents.add_child(sell)
-	var scroll := ScrollContainer.new()
-	scroll.custom_minimum_size.y = 95
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	contents.add_child(scroll)
+	# Elenco slot liberi diretto nel modal nei casi tipici (0-2 locazioni);
+	# scroll di sicurezza solo se l'elenco è davvero lungo (issue #7).
 	var rows := VBoxContainer.new()
 	rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	scroll.add_child(rows)
+	rows.add_theme_constant_override("separation", 6)
 	for loc in game.locations:
-		if not bool(loc["unlocked"]) or bool(loc["concessione"]["scaduta"]) or loc["machine"] != null:
+		var wid: String = String(loc["id"])
+		if not bool(loc["unlocked"]) or bool(loc["concessione"]["scaduta"]):
+			continue
+		# Issue #12: uno slot è libero finché k < max_machines, non solo
+		# quando la locazione è completamente vuota.
+		if game.machine_count(wid) >= game.location_max_machines(wid):
 			continue
 		var place := Button.new()
 		place.text = "Installa: %s" % loc["name"]
@@ -1993,6 +2237,7 @@ func _show_machine_warehouse(site_id: String) -> void:
 		var empty := _label("Nessuna concessione attiva con uno slot libero.", 13)
 		empty.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		rows.add_child(empty)
+	_add_rows_block(contents, rows, rows.get_child_count() > 4, 110.0)
 	var back := Button.new()
 	back.text = "Torna alla sede"
 	back.pressed.connect(_show_hq_site.bind(site_id))
@@ -2014,9 +2259,32 @@ func _install_warehouse_machine(loc_id: String, site_id: String) -> void:
 func _show_network() -> void:
 	var contents := _new_modal_contents()
 	contents.add_child(_label("La tua rete · ultimi 7 giorni", 20))
-	var description := _label("Margine: incassi meno scorte, canoni, riparazioni e sede. Acquisti, vendite di immobili, accordi e rinnovi sono esclusi.", 13)
+	# Descrizione ridotta a una riga (issue #7), mantenendo la definizione
+	# di margine usata anche dai test/UI.
+	var description := _label("Margine: incassi meno scorte, canoni, riparazioni e sede.", 13)
 	description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	contents.add_child(description)
+	# Conteggio totale della flotta (issue #12): somma degli slot occupati su
+	# tutte le locazioni, non delle sole macchine «principali».
+	var total_machines := 0
+	for loc_m in game.locations:
+		total_machines += game.machine_count(String(loc_m["id"]))
+	var fleet := _label("Distributori totali: %d" % total_machines, 13)
+	fleet.modulate = COL_DIM
+	contents.add_child(fleet)
+	# Suggerimento rinnovi (v0.9): se una concessione è scaduta, la riga della
+	# rete espone «Rinnova…» e la mappa il lotto rosso — dirlo esplicitamente,
+	# così il rinnovo è raggiungibile anche senza cliccare il lotto.
+	var any_expired := false
+	for loc in game.locations:
+		if loc["unlocked"] and bool(loc["concessione"]["scaduta"]):
+			any_expired = true
+			break
+	if any_expired:
+		var expired_hint := _label("Concessioni scadute: premi «Rinnova…» sulla riga o tocca il suo lotto sulla mappa.", 13)
+		expired_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		expired_hint.modulate = Color(1.0, 0.77, 0.46)
+		contents.add_child(expired_hint)
 	var stall: Dictionary = game.stall_indicator()
 	if stall["stuck"]:
 		var warning := _label("Nelle concessioni attive nessun distributore può vendere: servono almeno %.2f € per ripartire." % stall["needed"], 13)
@@ -2024,20 +2292,20 @@ func _show_network() -> void:
 		warning.modulate = Color(1.0, 0.77, 0.46)
 		contents.add_child(warning)
 
-	var scroll := ScrollContainer.new()
-	scroll.custom_minimum_size.y = 230
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	contents.add_child(scroll)
+	# Righe della rete direttamente nel modal nei casi tipici (0-2 concessioni
+	# attive); scroll di sicurezza solo con molte locazioni sbloccate (issue #7).
 	var rows := VBoxContainer.new()
 	rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	rows.add_theme_constant_override("separation", 8)
-	scroll.add_child(rows)
+	rows.add_theme_constant_override("separation", 6)
+	var unlocked_count := 0
+	for loc in game.locations:
+		if bool(loc["unlocked"]):
+			unlocked_count += 1
 	var hq: Dictionary = game.hq_offer(String(game.hq_site_id))
 	var upkeep := float(game.hq_cost_7d())
 	if not hq.is_empty() or upkeep > 0.0:
 		var title := String(hq.get("name", "Sede venduta"))
-		var upkeep_label := _label("%s · Sede, flotta e stipendi negli ultimi 7 giorni: €%.2f" % [title, upkeep], 15)
+		var upkeep_label := _label("%s · Sede, flotta e stipendi 7 gg: €%.2f" % [title, upkeep], 13)
 		upkeep_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		upkeep_label.modulate = COL_DIM
 		rows.add_child(upkeep_label)
@@ -2047,19 +2315,40 @@ func _show_network() -> void:
 			continue
 		has_locations = true
 		var finances: Dictionary = game.location_finances(loc["id"])
-		rows.add_child(_label("%s · Margine %+.2f €" % [loc["name"], finances["net"]], 16))
-		var breakdown := _label("Incassi %.2f € · Scorte %.2f € · Canoni %.2f € · Riparazioni %.2f €" \
-				% [finances["revenue"], finances["stock_cost"], finances["rent"], finances["maintenance"]], 13)
+		rows.add_child(_label("%s · Margine %+.2f €" % [loc["name"], finances["net"]], 15))
+		# Dettaglio compatto: solo le voci non nulle (issue #7).
+		var parts := PackedStringArray()
+		if not is_zero_approx(float(finances["revenue"])):
+			parts.append("Incassi €%.2f" % float(finances["revenue"]))
+		if not is_zero_approx(float(finances["stock_cost"])):
+			parts.append("Scorte €%.2f" % float(finances["stock_cost"]))
+		if not is_zero_approx(float(finances["rent"])):
+			parts.append("Canoni €%.2f" % float(finances["rent"]))
+		if not is_zero_approx(float(finances["maintenance"])):
+			parts.append("Riparazioni €%.2f" % float(finances["maintenance"]))
+		var breakdown_text := " · ".join(parts) if not parts.is_empty() else "Nessun movimento nel periodo."
+		var breakdown := _label(breakdown_text, 12)
 		breakdown.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		rows.add_child(breakdown)
 		var alerts := _network_alerts(loc)
 		if not alerts.is_empty():
-			var alert := _label(alerts, 13)
+			var alert := _label(alerts, 12)
 			alert.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 			alert.modulate = Color(1.0, 0.77, 0.46)
 			rows.add_child(alert)
+		# Concessione scaduta: rinnovo diretto dalla riga (stessa finestra del
+		# lotto rosso sulla mappa), senza uscire dalla vista Rete. Il testo
+		# «Rinnova…» è distinto dal «Rinnova (€...)» del modal di rinnovo.
+		if bool(loc["concessione"]["scaduta"]):
+			var renew_btn := Button.new()
+			renew_btn.text = "Rinnova…"
+			renew_btn.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+			var lid: String = String(loc["id"])
+			renew_btn.pressed.connect(_on_district_clicked.bind(lid))
+			rows.add_child(renew_btn)
 	if not has_locations:
 		rows.add_child(_label("Nessuna concessione attiva o da rinnovare.", 14))
+	_add_rows_block(contents, rows, unlocked_count > 3, 190.0)
 
 	var close := Button.new()
 	close.text = "Chiudi"
@@ -2079,31 +2368,45 @@ func _network_alerts(loc: Dictionary) -> String:
 		alerts.append("Rinnova entro il giorno %d" % (expires + GameData.GRACE_DAYS))
 	elif expires - game.day <= 3:
 		alerts.append("Scade il giorno %d" % expires)
-	var machine: Variant = loc["machine"]
-	if machine == null:
+	var lid_a: String = String(loc["id"])
+	var k_a: int = game.machine_count(lid_a)
+	if k_a == 0:
 		alerts.append("Nessun distributore")
 	else:
-		if machine["broken"]:
-			alerts.append("Da riparare")
-		if int(machine["stock"]) == 0:
-			alerts.append("Scorte esaurite")
-		elif int(machine["stock"]) <= GameData.MACHINE_CAPACITY / 4.0:
-			alerts.append("Scorte basse (%d)" % machine["stock"])
+		# Issue #12: gli avvisi coprono tutti gli slot, non solo il primo.
+		var broken := 0
+		var empty := 0
+		var low := 0
+		var lowest_stock := GameData.MACHINE_CAPACITY
+		for slot_a in range(k_a):
+			var ma: Dictionary = game.machine_at(lid_a, slot_a)
+			if bool(ma["broken"]):
+				broken += 1
+			var st_a := int(ma["stock"])
+			if st_a == 0:
+				empty += 1
+			elif st_a <= GameData.MACHINE_CAPACITY / 4.0:
+				low += 1
+			lowest_stock = mini(lowest_stock, st_a)
+		if broken > 0:
+			alerts.append("Da riparare" if broken == 1 else "Da riparare (%d)" % broken)
+		if empty > 0:
+			alerts.append("Scorte esaurite" if empty == 1 else "Scorte esaurite (%d)" % empty)
+		elif low > 0:
+			alerts.append("Scorte basse (%d)" % lowest_stock)
 	return " · ".join(alerts)
 
 
 func _hide_modal() -> void:
 	modal_loc_id = ""
-	showing_career_end = false
 	modal_backdrop.visible = false
 	modal_panel.visible = false
 
 
 # Chiusura rapida con ESC (v0.6.0): prima il pannello di dettaglio, poi il
-# modal della locazione. Il finale di carriera NON si chiude con ESC (il
-# giocatore deve scegliere «Continua» o «Torna al menu»). CityMap gestisce
-# gli eventi mouse in _unhandled_input, quindi nessun conflitto. L'evento
-# viene marcato come gestito per non propagarsi oltre.
+# modal della locazione. CityMap gestisce gli eventi mouse in
+# _unhandled_input, quindi nessun conflitto. L'evento viene marcato come
+# gestito per non propagarsi oltre.
 func _unhandled_input(event: InputEvent) -> void:
 	if not event.is_action_pressed("ui_cancel"):
 		return
@@ -2116,75 +2419,9 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif panel.visible:
 		_hide_panel()
 		get_viewport().set_input_as_handled()
-	elif modal_backdrop.visible and not showing_career_end:
+	elif modal_backdrop.visible:
 		_hide_modal()
 		get_viewport().set_input_as_handled()
-
-
-func _show_objectives() -> void:
-	var contents := _new_modal_contents()
-	contents.add_child(_label("Obiettivi d’impresa", 20))
-	if game.career_result == "sandbox":
-		contents.add_child(_label("Obiettivi raggiunti · gestione libera", 16))
-	else:
-		var intro := _label("Mantieni tutti e tre gli obiettivi per %d giorni consecutivi." % CareerRules.REQUIRED_DAYS)
-		intro.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		contents.add_child(intro)
-	_add_career_stats(contents)
-	var close := Button.new()
-	close.text = "Chiudi"
-	close.pressed.connect(_hide_modal)
-	contents.add_child(close)
-	modal_loc_id = ""
-	modal_backdrop.show()
-	modal_panel.show()
-	_refresh_touch_heights()
-
-
-func _show_career_end() -> void:
-	_hide_panel()
-	var contents := _new_modal_contents(false)
-	var won: bool = game.career_result == "won"
-	contents.add_child(_label("Impresa riuscita!" if won else "Impresa chiusa", 24))
-	var reason := "Hai mantenuto tutti gli obiettivi: ora puoi continuare in gestione libera." if won \
-			else "Nessun distributore può vendere e la cassa non permette di riprendere l’attività."
-	var explanation := _label(reason, 15)
-	explanation.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	contents.add_child(explanation)
-	contents.add_child(_label("Giorno %d · Cassa €%.2f" % [game.day, game.cash], 16))
-	_add_career_stats(contents)
-
-	var action := Button.new()
-	action.text = "Continua in gestione libera" if won else "Torna al menu"
-	action.pressed.connect(func() -> void:
-		if won:
-			game.continue_career()
-			_hide_modal()
-		else:
-			_show_menu()
-	)
-	contents.add_child(action)
-	modal_loc_id = ""
-	showing_career_end = true
-	modal_backdrop.show()
-	modal_panel.show()
-	_refresh_touch_heights()
-
-
-func _add_career_stats(contents: VBoxContainer) -> void:
-	var progress := CareerRules.objectives(game)
-	contents.add_child(_label("Distributori operativi: %d / %d" \
-			% [progress["machines"], CareerRules.REQUIRED_MACHINES], 15))
-	contents.add_child(_label("Margine nella settimana: €%.2f / €%.2f" \
-			% [progress["margin"], CareerRules.REQUIRED_MARGIN], 15))
-	contents.add_child(_label("Reputazione: %d / %d" \
-			% [int(progress["reputation"]), int(CareerRules.REQUIRED_REPUTATION)], 15))
-	contents.add_child(_label("Giorni consecutivi: %d / %d" \
-			% [game.goal_days, CareerRules.REQUIRED_DAYS], 15))
-
-
-func _career_ended() -> bool:
-	return game.career_result == "won" or game.career_result == "lost"
 
 
 func _add_contract_capacity(vbox: VBoxContainer, loc_id: String) -> void:
@@ -2193,7 +2430,9 @@ func _add_contract_capacity(vbox: VBoxContainer, loc_id: String) -> void:
 	var tomorrow := int(game.day) + 1
 	var before: Dictionary = game.delivery_capacity(tomorrow)
 	var after: Dictionary = game.delivery_capacity(tomorrow, loc_id)
-	var coverage := _label("Copertura stimata con un nuovo distributore vuoto: da %d/%d a %d/%d clienti." % [
+	# Riga compatta (issue #7): resta il dato chiave «da X/Y a Z/W clienti»
+	# usato anche dai test dell'interfaccia.
+	var coverage := _label("Copertura: da %d/%d a %d/%d clienti." % [
 		int(before["requested"]) - before["missed"].size(), before["requested"],
 		int(after["requested"]) - after["missed"].size(), after["requested"]], 13)
 	coverage.modulate = COL_ALERT if not after["missed"].is_empty() else COL_DIM
@@ -2215,26 +2454,25 @@ func _build_bando_ui(vbox: VBoxContainer, loc: Dictionary) -> void:
 	var range_min := snappedf(canone_base * GameData.RIVAL_MIN, 0.5)
 	var range_max := snappedf(canone_base * GameData.RIVAL_MAX, 0.5)
 
-	vbox.add_child(_label("🏛 Bando pubblico — %s" % loc["name"], 20))
+	vbox.add_child(_label("Bando pubblico — %s" % loc["name"], 20))
 	_add_contract_capacity(vbox, lid)
 
-	var info1 := _label("%s   ·   Durata: %d giorni" % [_next_traffic_label(loc), durata], 13)
-	info1.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	info1.modulate = Color(1, 1, 1, 0.7)
-	vbox.add_child(info1)
+	# Dati del bando uniti in una sola riga compatta (issue #7), con i posti
+	# distributore della locazione (issue #12).
+	var info := _label("%s · %d gg · Preferiti: %s (+%d%% domanda) · Posti: fino a %d distributori" % [
+		_next_traffic_label(loc), durata, _preferred_names(loc),
+		int((GameData.PREFERRED_BONUS - 1.0) * 100.0), game.location_max_machines(lid)], 13)
+	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	info.modulate = Color(1, 1, 1, 0.7)
+	vbox.add_child(info)
 
-	var info2 := _label("Preferiti: %s (+%d%% domanda)" \
-			% [_preferred_names(loc), int((GameData.PREFERRED_BONUS - 1.0) * 100.0)], 13)
-	info2.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	info2.modulate = Color(1, 1, 1, 0.7)
-	vbox.add_child(info2)
-
-	var rep_line := _label("Requisito: reputazione ≥ %d (attuale %d)" % [rep_min, rep_now], 13)
+	# Avviso di requisito solo quando non è soddisfatto (issue #7).
 	if rep_now < rep_min:
+		var rep_line := _label("Reputazione insufficiente: serve ≥ %d (attuale %d)" % [rep_min, rep_now], 13)
 		rep_line.modulate = Color(1, 0.5, 0.5)
-	vbox.add_child(rep_line)
+		vbox.add_child(rep_line)
 
-	var rival_line := _label("Offerta del concorrente: tra €%.2f e €%.2f/giorno" % [range_min, range_max], 16)
+	var rival_line := _label("Offerta del concorrente: tra €%.2f e €%.2f/giorno" % [range_min, range_max], 15)
 	rival_line.modulate = MapData.COL["highlight"]
 	vbox.add_child(rival_line)
 
@@ -2249,21 +2487,17 @@ func _build_bando_ui(vbox: VBoxContainer, loc: Dictionary) -> void:
 	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	vbox.add_child(slider)
 
-	# Etichetta live dell'offerta scelta (aggiornata da value_changed).
+	# Etichetta live dell'offerta scelta e del totale (aggiornate da value_changed).
 	var offer_line := _label("", 14)
 	vbox.add_child(offer_line)
 
 	# Regola dell'asta, espressa testualmente e senza ambiguità (v0.6.0):
 	# si vince offrendo ALMENO quanto il concorrente e si paga la PROPRIA
-	# offerta (first-price); sotto, si perde e il rivale si aggiorna domani.
-	var rule_line := _label("Vinci se la tua offerta è almeno quella del concorrente e paghi la tua offerta. Offrire meno rischia di perdere il bando (il concorrente si aggiorna domani).", 12)
+	# offerta (first-price). Ridotta a una riga (issue #7).
+	var rule_line := _label("Vinci se la tua offerta è almeno quella del concorrente; paghi la tua offerta.", 12)
 	rule_line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	rule_line.modulate = COL_DIM
 	vbox.add_child(rule_line)
-
-	var total_line := _label("", 12)
-	total_line.modulate = COL_DIM
-	vbox.add_child(total_line)
 
 	var btn := Button.new()
 	btn.pressed.connect(func() -> void:
@@ -2272,15 +2506,14 @@ func _build_bando_ui(vbox: VBoxContainer, loc: Dictionary) -> void:
 	)
 	vbox.add_child(btn)
 
-	# Aggiornamento in tempo reale di etichette, totale e CTA (testo +
+	# Aggiornamento in tempo reale di etichetta, totale e CTA (testo +
 	# stato). value_changed è emesso anche dalle modifiche programmatiche
 	# del valore (Godot 4.x), quindi i test GUI seguono lo stesso percorso
 	# del trascinamento reale. _style_cta può essere richiamato più volte:
 	# gli override theme vengono sostituiti, non accumulati.
 	var refresh := func() -> void:
 		var v := slider.value
-		offer_line.text = "Offri: €%.2f/giorno" % v
-		total_line.text = "Vincendo paghi €%.2f/giorno per %d giorni (tot. €%.2f)" % [v, durata, v * float(durata)]
+		offer_line.text = "Offri: €%.2f/giorno · tot. €%.2f per %d gg" % [v, v * float(durata), durata]
 		var rep_blocked := rep_now < rep_min
 		var cash_blocked: bool = float(game.cash) < v
 		btn.disabled = rep_blocked or cash_blocked
@@ -2307,27 +2540,23 @@ func _build_accordo_ui(vbox: VBoxContainer, loc: Dictionary) -> void:
 	var patto := float(loc["patto"])
 	var durata := int(loc["durata"])
 
-	vbox.add_child(_label("🤝 Accordo diretto — %s" % loc["name"], 20))
+	vbox.add_child(_label("Accordo diretto — %s" % loc["name"], 20))
 	_add_contract_capacity(vbox, lid)
 
-	var info1 := _label("%s   ·   Durata: %d giorni   ·   Nessun canone giornaliero" \
-			% [_next_traffic_label(loc), durata], 13)
-	info1.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	info1.modulate = Color(1, 1, 1, 0.7)
-	vbox.add_child(info1)
+	# Dati dell'accordo uniti in una sola riga compatta (issue #7), con i posti
+	# distributore della locazione (issue #12).
+	var info := _label("%s · %d gg · senza canone · Preferiti: %s (+%d%% domanda) · Posti: fino a %d distributori" % [
+		_next_traffic_label(loc), durata, _preferred_names(loc),
+		int((GameData.PREFERRED_BONUS - 1.0) * 100.0), game.location_max_machines(lid)], 13)
+	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	info.modulate = Color(1, 1, 1, 0.7)
+	vbox.add_child(info)
 
-	var info2 := _label("Preferiti: %s (+%d%% domanda)" \
-			% [_preferred_names(loc), int((GameData.PREFERRED_BONUS - 1.0) * 100.0)], 13)
-	info2.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	info2.modulate = Color(1, 1, 1, 0.7)
-	vbox.add_child(info2)
-
-	var cost_line := _label("Patto una tantum: €%.2f" % patto, 16)
+	var cost_line := _label("Patto una tantum: €%.2f" % patto, 15)
 	cost_line.modulate = MapData.COL["highlight"]
 	vbox.add_child(cost_line)
 
-	_add_demand_forecast(vbox, loc)
-
+	# Azione primaria prima della stima di domanda (ordine uniforme, issue #7).
 	var btn := Button.new()
 	btn.add_theme_font_size_override("font_size", 15)
 	btn.disabled = game.cash < patto
@@ -2340,6 +2569,8 @@ func _build_accordo_ui(vbox: VBoxContainer, loc: Dictionary) -> void:
 		_hide_modal()
 	)
 	vbox.add_child(btn)
+
+	_add_demand_forecast(vbox, loc)
 
 	var close := Button.new()
 	close.text = "Chiudi"
@@ -2354,22 +2585,22 @@ func _build_rinnovo_ui(vbox: VBoxContainer, loc: Dictionary) -> void:
 	var deadline: int = int(c["scade_al"]) + GameData.GRACE_DAYS
 	var left: int = deadline - game.day
 
-	vbox.add_child(_label("⚠ Concessione scaduta — %s" % loc["name"], 20))
+	vbox.add_child(_label("Concessione scaduta — %s" % loc["name"], 20))
 
-	var info1 := _label("Dopo il giorno di scadenza, incassi e canoni sono sospesi fino al rinnovo.", 14)
+	var info1 := _label("Incassi e canoni sospesi fino al rinnovo.", 14)
 	info1.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	info1.modulate = Color(1, 0.6, 0.5)
 	vbox.add_child(info1)
 
-	var renewal_window := "Rinnova entro il giorno %d incluso (ancora %d giorni)." % [deadline, left]
+	var renewal_window := "Rinnova entro il giorno %d incluso (ancora %d gg)." % [deadline, left]
 	if left == 0:
 		renewal_window = "Oggi è l’ultimo giorno per rinnovare."
-	var info2 := _label("%s Poi perdi la locazione e l’eventuale distributore." % renewal_window, 13)
+	var info2 := _label("%s Poi perdi locazione e distributore." % renewal_window, 13)
 	info2.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	info2.modulate = Color(1, 1, 1, 0.7)
 	vbox.add_child(info2)
 
-	var fee_line := _label("Costo del rinnovo: €%.2f   ·   nuova durata: %d giorni" \
+	var fee_line := _label("Costo rinnovo: €%.2f · nuova durata: %d giorni" \
 			% [fee, int(loc["durata"])], 15)
 	fee_line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	fee_line.modulate = MapData.COL["highlight"]
@@ -2382,7 +2613,7 @@ func _build_rinnovo_ui(vbox: VBoxContainer, loc: Dictionary) -> void:
 	renew_row.add_theme_constant_override("separation", 8)
 	var renew := Button.new()
 	renew.add_theme_font_size_override("font_size", 15)
-	renew.text = "🔄 Rinnova (€%.2f)" % fee
+	renew.text = "Rinnova (€%.2f)" % fee
 	renew.disabled = game.cash < fee
 	renew.pressed.connect(func() -> void:
 		game.renew_concession(lid)
@@ -2434,14 +2665,14 @@ func _next_traffic_label(loc: Dictionary) -> String:
 
 
 func _add_demand_forecast(vbox: VBoxContainer, loc: Dictionary) -> void:
-	_section(vbox, "Stima per il prossimo turno (macchina nuova, al listino)")
+	_section(vbox, "Stima prossimo turno")
 	var lid: String = loc["id"]
 	for pid in loc["preferiti"]:
 		var prod := GameData.product_by_id(String(pid))
 		if prod.is_empty():
 			continue
 		var fc: Dictionary = game.forecast_for_product(lid, String(pid))
-		var line := _label("Con %s: ~%d vendite/giorno · ~€%.2f lordi" \
+		var line := _label("%s: ~%d vendite/giorno · €%.2f" \
 				% [String(prod["name"]), int(fc["sales"]), float(fc["revenue"])], 12)
 		line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		line.modulate = COL_DIM
@@ -2453,23 +2684,68 @@ func _add_demand_forecast(vbox: VBoxContainer, loc: Dictionary) -> void:
 func _on_changed() -> void:
 	_refresh()
 	_sync_city_clock(true)
-	if _career_ended() and not showing_career_end:
-		_show_career_end()
-	elif panel.visible and selected_loc_id != "":
+	if panel.visible and selected_loc_id != "":
 		_rebuild_panel()
 
 
+# Statistica della barra in alto: icona vettoriale + etichetta, così il
+# simbolo resta visibile su ogni piattaforma anche senza font emoji.
+func _add_top_stat(parent: HBoxContainer, kind: String, value_label: Label) -> void:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 6)
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var icon := Control.new()
+	icon.custom_minimum_size = Vector2(18, 18)
+	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	icon.draw.connect(_draw_top_stat_icon.bind(icon, kind))
+	row.add_child(icon)
+	row.add_child(value_label)
+	parent.add_child(row)
+
+
+func _draw_top_stat_icon(icon: Control, kind: String) -> void:
+	var center := icon.size / 2.0
+	var r := minf(icon.size.x, icon.size.y) * 0.5 - 1.0
+	match kind:
+		"cash":
+			# Moneta dorata con simbolo €.
+			var gold := Color8(245, 196, 66)
+			icon.draw_circle(center, r, gold)
+			icon.draw_arc(center, r - 1.0, 0.0, TAU, 24, Color8(140, 98, 18), 1.5, true)
+			var font := ThemeDB.fallback_font
+			var ts := font.get_string_size("€", HORIZONTAL_ALIGNMENT_LEFT, -1, 11)
+			icon.draw_string(font, Vector2(center.x - ts.x / 2.0, center.y + ts.y * 0.34),
+					"€", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color8(92, 62, 8))
+		"day":
+			# Calendario: telo chiaro, fascia rossa, due caselle.
+			var body := Rect2(center.x - r, center.y - r + 2.0, r * 2.0, r * 2.0 - 2.0)
+			icon.draw_rect(body, Color8(226, 232, 240))
+			icon.draw_rect(Rect2(body.position, Vector2(body.size.x, 5.0)), Color8(214, 88, 78))
+			icon.draw_rect(body, Color8(90, 100, 116), false, 1.0)
+			icon.draw_rect(Rect2(body.position + Vector2(3, 9), Vector2(3, 3)), Color8(90, 100, 116))
+			icon.draw_rect(Rect2(body.position + Vector2(8, 9), Vector2(3, 3)), Color8(90, 100, 116))
+		"rep":
+			# Stella a cinque punte (reputazione).
+			var pts := PackedVector2Array()
+			for i in range(10):
+				var ang := -PI / 2.0 + float(i) * PI / 5.0
+				var rad := r if i % 2 == 0 else r * 0.45
+				pts.append(center + Vector2(cos(ang), sin(ang)) * rad)
+			icon.draw_colored_polygon(pts, Color8(255, 205, 80))
+
+
 func _refresh() -> void:
-	cash_label.text = "💶 €%.2f" % game.cash
-	day_label.text = "📅 Giorno %d · %s" % [game.day, GameData.weekday(game.day)]
-	rep_label.text = "⭐ %d/100" % int(game.reputation)
+	cash_label.text = "€%.2f" % game.cash
+	day_label.text = "Giorno %d · %s" % [game.day, GameData.weekday(game.day)]
+	rep_label.text = "%d/100" % int(game.reputation)
 	# Seme 0 = layout predefinito/legacy (salvataggi v0.4.x senza seme).
 	seed_label.text = "Seme: predefinito" if int(game.seed) == 0 else "Seme: %d" % int(game.seed)
-	next_day.disabled = _career_ended()
-	if _career_ended():
-		_set_auto_day(false)
-	else:
-		_refresh_clock_buttons()
+	# Tasto «Sede» (issue #15): visibile solo con una sede acquistata.
+	map_home.visible = not game.hq_site_id.is_empty()
+	# Evidenzia il lotto della sede posseduta sulla minimappa.
+	if minimap_view != null:
+		minimap_view.set_owned_hq(game.hq_site_id)
+	_refresh_clock_buttons()
 
 	var txt := ""
 	for line in game.log_lines:
@@ -2567,12 +2843,9 @@ func _on_next_day() -> void:
 	_auto_elapsed = 0.0
 	auto_progress.value = 0.0
 	auto_progress.visible = _auto_running
-	var giorno_prima := int(game.day)
 	var guasti_prima := _flag_guasti()
 	game.advance_day()
 	_sync_city_clock(true)
-	if int(game.day) == giorno_prima:
-		return  # partita conclusa: la simulazione non è avvenuta, nessun suono
 	if _qualcuno_e_rotto(guasti_prima):
 		_play_suono("guasto")
 	if _incassi_del_giorno() > 0.0:
@@ -2582,7 +2855,7 @@ func _on_next_day() -> void:
 # L'orologio è una modalità di gioco, non parte del salvataggio: niente
 # avanzamento offline o recupero di turni quando si torna alla finestra.
 func _toggle_auto_day() -> void:
-	if playing and not _career_ended():
+	if playing:
 		_set_auto_day(not _auto_running)
 
 
@@ -2595,7 +2868,7 @@ func _set_auto_day(enabled: bool) -> void:
 
 
 func _refresh_clock_buttons() -> void:
-	auto_day.disabled = not playing or _career_ended()
+	auto_day.disabled = not playing
 	auto_day.text = "Pausa" if _auto_running else "Auto"
 	auto_day.tooltip_text = "Metti in pausa" if _auto_running else \
 			"Avanza automaticamente: un giorno ogni %d secondi. I pannelli sospendono il conto alla rovescia." % int(AUTO_DAY_SECONDS)
@@ -2651,11 +2924,17 @@ func _sync_city_clock(force: bool = false) -> void:
 
 
 # Flag `broken` dei distributori, allineato all'ordine di game.locations.
+# Issue #12: una locazione è "rotta" se almeno uno dei suoi slot lo è.
 func _flag_guasti() -> Array:
 	var out := []
 	for loc in game.locations:
-		var m: Variant = loc["machine"]
-		out.append(m != null and bool(m["broken"]))
+		var lid_f: String = String(loc["id"])
+		var broken := false
+		for slot_f in range(game.machine_count(lid_f)):
+			var m: Dictionary = game.machine_at(lid_f, slot_f)
+			if not m.is_empty() and bool(m["broken"]):
+				broken = true
+		out.append(broken)
 	return out
 
 
@@ -2664,8 +2943,14 @@ func _qualcuno_e_rotto(prima: Array) -> bool:
 	for i in range(game.locations.size()):
 		if i >= prima.size():
 			break
-		var m: Variant = game.locations[i]["machine"]
-		if m != null and bool(m["broken"]) and not bool(prima[i]):
+		var lid_q: String = String(game.locations[i]["id"])
+		var now_broken := false
+		for slot_q in range(game.machine_count(lid_q)):
+			var m: Dictionary = game.machine_at(lid_q, slot_q)
+			if not m.is_empty() and bool(m["broken"]):
+				now_broken = true
+				break
+		if now_broken and not bool(prima[i]):
 			return true
 	return false
 
@@ -2765,13 +3050,19 @@ func _label(text: String, size: int = 16) -> Label:
 
 # --- Debug: screenshot (attiva con env VT_SHOT / VT_SHOT_PATH) --------------
 
+# Gate degli hook di debug VT_* (issue #4): attivi SOLO nelle build di
+# debug. Gli strumenti headless usano il binario editor (sempre debug) e
+# continuano a funzionare; l'export web di release, costruito con i
+# template release, ignora ogni hook VT_*.
+var _debug_hooks: bool = OS.is_debug_build()
+
 var _shot_frames := 0
 
 
 func _process(delta: float) -> void:
 	_tick_auto_day(delta)
 	city_activity_layer.animate(delta)
-	if OS.get_environment("VT_SHOT").is_empty():
+	if (not _debug_hooks) or OS.get_environment("VT_SHOT").is_empty():
 		return
 	_shot_frames += 1
 	if _shot_frames < 20:

@@ -323,10 +323,6 @@ func _priorita_ordine_e_consuntivo(game) -> void:
 			found = true
 			_check(String(customer["priority"]) == "normal", "cliente ipotetico del preventivo: normal")
 	_check(found, "preventivo con candidate_id: locazione inclusa")
-	# Carriera chiusa: nessuna modifica ammessa.
-	game.career_result = "lost"
-	_check(not game.set_delivery_priority("gym", "low"), "carriera chiusa: priorità non modificabile")
-	game.career_result = "active"
 	# Giro reale: consuntivo, scorte addebitate e cassa.
 	var water := float(GameData.product_by_id("water")["cost"])
 	var cash_before: float = game.cash

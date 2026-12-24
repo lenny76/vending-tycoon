@@ -525,10 +525,93 @@ static func pad_for_in(layout: Dictionary, district: Dictionary) -> Rect2:
 	return _pad_for_rect(district["rect"], roads)
 
 
-# Legacy: posto della macchina sul layout predefinito (ROADS). Equivale a
+# Posto della macchina sul layout predefinito (ROADS). Equivale a
 # pad_for_in(legacy_layout(), district).
 static func pad_for(district: Dictionary) -> Rect2:
 	return _pad_for_rect(district["rect"], ROADS)
+
+
+# Rettangolo della strada più vicina al lotto `r` (stessa regola di
+# _pad_for_rect: ordine di iterazione, la prima vince i pareggi) e
+# orientamento: {"road": Rect2, "horizontal": bool}, {} se non ci sono strade.
+static func _nearest_road_for(r: Rect2, roads: Array) -> Dictionary:
+	if roads.is_empty():
+		return {}
+	var road: Rect2 = roads[0]
+	var best := _rect_distance(r, road)
+	for candidate in roads:
+		var d := _rect_distance(r, candidate)
+		if d < best:
+			best = d
+			road = candidate
+	return {"road": road, "horizontal": road.size.x >= road.size.y}
+
+
+# Slot fisici del lotto lungo il fronte strada: quanti pad 3×2 affiancati
+# stanno sul bordo rivolto alla strada senza sovrapporsi. Strada orizzontale
+# → floor(larghezza / 3) slot lungo x; strada verticale → floor(altezza / 2)
+# lungo y. Minimo 1; 0 se il distretto o la rete stradale mancano.
+static func max_slots_for_in(layout: Dictionary, district: Dictionary) -> int:
+	if district.is_empty():
+		return 0
+	var roads: Array = layout.get("roads", [])
+	if roads.is_empty():
+		return 0
+	var rect_v: Variant = district.get("rect", null)
+	if typeof(rect_v) != TYPE_RECT2:
+		return 0
+	var r: Rect2 = rect_v
+	var near := _nearest_road_for(r, roads)
+	if near.is_empty():
+		return 0
+	if bool(near["horizontal"]):
+		return maxi(1, floori(r.size.x / 3.0))
+	return maxi(1, floori(r.size.y / 2.0))
+
+
+# Pad degli slot multipli di un quartiere: Array di Rect2 in tile. Per
+# count <= 1 restituisce ESATTAMENTE [pad_for_in(layout, district)] (stesso
+# Rect2 bit per bit). Per count > 1 gli slot sono affiancati sul lato strada,
+# ciascuno 3×2, senza sovrapposizione e centrati sull'asse del lotto:
+#   - strada orizzontale: passo 3 tile in x, start_x = center.x - count*1.5;
+#   - strada verticale:   passo 2 tile in y, start_y = center.y - count*1.0.
+# count viene limitato a max_slots_for_in. Distretto vuoto o rete vuota → [].
+static func pads_for_in(layout: Dictionary, district: Dictionary, count: int) -> Array:
+	if district.is_empty():
+		return []
+	var roads: Array = layout.get("roads", [])
+	if roads.is_empty():
+		return []
+	var rect_v: Variant = district.get("rect", null)
+	if typeof(rect_v) != TYPE_RECT2:
+		return []
+	if count <= 1:
+		return [pad_for_in(layout, district)]
+	var max_slots := max_slots_for_in(layout, district)
+	var n := mini(count, max_slots)
+	if n <= 1:
+		return [pad_for_in(layout, district)]
+	var r: Rect2 = rect_v
+	var near := _nearest_road_for(r, roads)
+	var road: Rect2 = near["road"]
+	var pads: Array = []
+	if bool(near["horizontal"]):
+		var py := r.end.y - 2.0 if r.position.y < road.position.y else r.position.y
+		var total_w := n * 3.0
+		var start_x := r.position.x + r.size.x / 2.0 - total_w / 2.0
+		if total_w <= r.size.x:
+			start_x = clampf(start_x, r.position.x, r.end.x - total_w)
+		for i in range(n):
+			pads.append(Rect2(start_x + i * 3.0, py, 3.0, 2.0))
+	else:
+		var px := r.end.x - 3.0 if r.position.x < road.position.x else r.position.x
+		var total_h := n * 2.0
+		var start_y := r.position.y + r.size.y / 2.0 - total_h / 2.0
+		if total_h <= r.size.y:
+			start_y = clampf(start_y, r.position.y, r.end.y - total_h)
+		for i in range(n):
+			pads.append(Rect2(px, start_y + i * 2.0, 3.0, 2.0))
+	return pads
 
 
 static func _pad_for_rect(r: Rect2, roads: Array) -> Rect2:

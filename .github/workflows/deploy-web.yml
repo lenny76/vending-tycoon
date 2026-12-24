@@ -26,11 +26,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Cache Godot e export templates
         id: cache
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: |
             ~/godot-tools
@@ -74,7 +74,7 @@ jobs:
         timeout-minutes: 2
         run: |
           set -euo pipefail
-          for test in concessioni salvataggio interfaccia economia carriera layout audio simulatore consegne pianificatore sede routeplanner consegne_carriera; do
+          for test in concessioni salvataggio interfaccia economia layout audio simulatore consegne pianificatore sede routeplanner consegne_carriera avvisi_mappa slot_mappa multi_distributori; do
             ~/godot-tools/Godot --headless --path . --script "tools/test_${test}.gd"
           done
 
@@ -88,10 +88,10 @@ jobs:
           ls -la build
 
       - name: Configura Pages
-        uses: actions/configure-pages@v5
+        uses: actions/configure-pages@v6
 
       - name: Carica artifact
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v5
         with:
           path: build
 
@@ -104,4 +104,4 @@ jobs:
     steps:
       - name: Deploy su GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
