@@ -2,7 +2,7 @@
 
 Le novità e le correzioni rilevanti per chi gioca vengono raccolte sotto **In sviluppo** fino al prossimo rilascio. Al rilascio, le voci passano in una sezione con numero di versione e data.
 
-## In sviluppo
+## 0.14 - 2026-12-25
 
 - **Nessun operatore senza furgone (issue #48):** il Capannone periferico ha ora 3 operatori (come i 3 furgoni); non si può assumere un operatore se non c'è un furgone libero e il modal della squadra spiega il motivo («Per assumere un altro operatore serve prima un furgone.»).
 - **«Rinnova…» sempre visibile (issue #47):** nella vista Rete le concessioni scadute mostrano il pulsante «Rinnova…» in cima alla scheda (Panoramica, Concessioni e Distributori), fuori dagli elenchi con scroll e con sfondo d'accento ben visibile (prima sembrava nero), e compaiono per prime nell'elenco Concessioni; prima con molte locazioni il pulsante finiva sotto lo scroll.
