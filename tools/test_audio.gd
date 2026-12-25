@@ -57,12 +57,15 @@ func _run() -> void:
 	_write_file(settings_file, "questo non è json {{{")
 	app = await _reload()
 	_test_file_corrotto(app)
-	_write_file(settings_file, '{"volume_monete": "alto", "volume_guasto": 2, "extra": true}')
+	_write_file(settings_file, '{"volume_monete": "alto", "volume_guasto": 2, "extra": true, "musica_attiva": "sì", "suoni_attivi": 0}')
 	app = await _reload()
 	_test_file_parlacchi(app)
 	_remove_file(settings_file)
 	app = await _reload()
 	_test_file_mancante(app)
+	_write_file(settings_file, '{"volume_musica": 0.4, "volume_monete": 0.25, "musica_attiva": false, "suoni_attivi": false}')
+	app = await _reload()
+	_test_toggle_persistenza(app)
 
 	# --- Pool e trigger ---------------------------------------------------
 	_test_pool(app)
@@ -92,6 +95,11 @@ func _test_default(app) -> void:
 	_check(is_equal_approx(float(app._volumi["musica"]), MainApp.MUSICA_VOLUME_DEFAULT),
 			"volume musica: default caricato")
 	_check_musica(app, MainApp.MUSICA_VOLUME_DEFAULT, "default")
+	_check(app._musica_attiva and app._suoni_attivi,
+			"interruttori audio: musica e suoni attivi di default")
+	_check(app._musica_toggle != null and app._suoni_toggle != null \
+			and app._musica_toggle.button_pressed and app._suoni_toggle.button_pressed,
+			"impostazioni: interruttori Musica ed Effetti sonori presenti e accesi")
 
 
 # Slider del menu (stesso percorso del segnale value_changed): volumi
@@ -130,6 +138,26 @@ func _test_round_trip(app) -> void:
 	_check_volumi_player(app, "guasto", 0.0)
 	_check_musica(app, 0.4, "round-trip")
 	_check(is_equal_approx(app._volume_db(0.0), -80.0), "volume 0 => -80 dB (silenzio pratico)")
+	# Interruttori (#57): spenti fermano/silenziano gli effetti, riaccesi ripristinano.
+	app._musica_toggle.button_pressed = false
+	_check(not app._musica_attiva and not app._player_musica.playing \
+			and is_equal_approx(app._player_musica.volume_db, -80.0),
+			"interruttore Musica off: player fermo e -80 dB")
+	var counter_before := int(app._suoni_contatore["monete"])
+	app._play_suono("monete")
+	_check(int(app._suoni_contatore["monete"]) == counter_before + 1,
+			"con Suoni ancora attivi l'effetto viene riprodotto")
+	app._suoni_toggle.button_pressed = false
+	app._play_suono("monete")
+	_check(int(app._suoni_contatore["monete"]) == counter_before + 1 \
+			and is_equal_approx(app._suoni_players["monete"][0].volume_db, -80.0),
+			"interruttore Suoni off: nessun effetto e player muti (-80 dB)")
+	app._musica_toggle.button_pressed = true
+	app._suoni_toggle.button_pressed = true
+	_check(app._musica_attiva and app._suoni_attivi and app._player_musica.playing \
+			and is_equal_approx(app._player_musica.volume_db, app._volume_db(0.4)) \
+			and is_equal_approx(app._suoni_players["monete"][0].volume_db, app._volume_db(0.25)),
+			"interruttori riaccesi: musica riprende e i volumi tornano quelli regolati")
 
 
 # Reload della scena con il file presente: i valori salvati sono ricaricati
@@ -170,6 +198,8 @@ func _test_file_parlacchi(app) -> void:
 	_check(is_equal_approx(float(app._volumi["musica"]), MainApp.MUSICA_VOLUME_DEFAULT),
 			"volume_musica assente: default")
 	_check_musica(app, MainApp.MUSICA_VOLUME_DEFAULT, "parlacchi")
+	_check(app._musica_attiva and app._suoni_attivi,
+			"interruttori con tipi non booleani: default attivi")
 
 
 # File rimosso: di nuovo default.
@@ -181,6 +211,36 @@ func _test_file_mancante(app) -> void:
 	_check(is_equal_approx(float(app._volumi["musica"]), MainApp.MUSICA_VOLUME_DEFAULT),
 			"rimosso: volume musica a default")
 	_check_musica(app, MainApp.MUSICA_VOLUME_DEFAULT, "mancante")
+
+
+# Interruttori musica/suoni persistiti (#57): spenti al reload non partono,
+# riaccendendoli riprendono coi volumi salvati.
+func _test_toggle_persistenza(app) -> void:
+	print("-- Interruttori audio: persistenza --")
+	_check(not app._musica_attiva and not app._suoni_attivi,
+			"reload: musica e suoni spenti ricaricati")
+	_check(app._musica_toggle != null and not app._musica_toggle.button_pressed \
+			and app._suoni_toggle != null and not app._suoni_toggle.button_pressed,
+			"reload: interruttori impostati su spento")
+	_check(not app._player_musica.playing \
+			and is_equal_approx(app._player_musica.volume_db, -80.0),
+			"reload: musica spenta non parte")
+	_check(is_equal_approx(app._suoni_players["monete"][0].volume_db, -80.0),
+			"reload: effetti spenti muti (-80 dB)")
+	var before := int(app._suoni_contatore["monete"])
+	app._play_suono("monete")
+	_check(int(app._suoni_contatore["monete"]) == before,
+			"reload: con suoni spenti nessun effetto")
+	app._musica_toggle.button_pressed = true
+	app._suoni_toggle.button_pressed = true
+	_check(app._musica_attiva and app._suoni_attivi and app._player_musica.playing \
+			and is_equal_approx(app._player_musica.volume_db, app._volume_db(0.4)) \
+			and is_equal_approx(app._suoni_players["monete"][0].volume_db, app._volume_db(0.25)),
+			"riaccendendo: musica riparte e volumi del file ripristinati")
+	var data: Variant = JSON.parse_string(FileAccess.get_file_as_string(settings_file))
+	_check(typeof(data) == TYPE_DICTIONARY and bool(data.get("musica_attiva", false)) \
+			and bool(data.get("suoni_attivi", false)),
+			"riaccendendo gli interruttori il file salva true")
 
 
 # Pool di player: almeno uno per evento con lo stream precaricato, almeno 3
@@ -207,9 +267,12 @@ func _test_trigger(app) -> void:
 	print("-- Trigger: monete / erogazione / guasto (diff) --")
 	var game = root.get_node("Game")
 	_check(game.start_new_game(12345) == OK, "nuova partita (seme fisso) per il test")
+	game.cash = 5000.0
 	game.submit_bid("station", game.rival_bid("station"))
-	game.hq_machines += 1  # fixture: distributore pronto in magazzino (issue #21)
-	game.buy_machine("station")
+	# Fixture (#56): sede acquistata e distributore pronto in magazzino.
+	_check(game.buy_hq("hq_centro") and game.manage_warehouse("hq_centro", "buy"),
+			"fixture: sede e distributore pronto in magazzino")
+	game.buy_machine("station", "hq_centro")
 	game.restock("station")
 	var mac: Dictionary = game._location("station")["machine"]
 

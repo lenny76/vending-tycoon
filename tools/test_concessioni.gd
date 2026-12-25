@@ -40,7 +40,7 @@ func _init() -> void:
 
 	# Piazzare e rifornire un distributore; il giorno dopo deve incassare.
 	# Issue #21: il distributore si installa dal magazzino della sede.
-	g.hq_machines += 1  # fixture: distributore pronto in magazzino
+	_fixture_warehouse(g, 1, true)  # fixture: distributore pronto in magazzino
 	g.buy_machine("station")
 	g.restock("station")
 	var cash_before: float = g.cash
@@ -102,7 +102,7 @@ func _init() -> void:
 	# alla palestra) deve generare incassi senza errori.
 	g.renew_concession("gym")
 	_check(bool(gc["scaduta"]) == false, "rinnovo gym: riattiva")
-	g.hq_machines += 1  # fixture: distributore pronto in magazzino (issue #21)
+	_fixture_warehouse(g, 1, true)  # fixture: distributore pronto in magazzino (issue #21)
 	g.buy_machine("gym")
 	g.set_product("gym", "energy")  # preferito del palestra
 	g.restock("gym")
@@ -121,7 +121,7 @@ func _init() -> void:
 	_instances.append(g3)
 	g3.cash = 5000.0  # fixture: il test verifica la logica, non il bilanciamento
 	g3.submit_bid("station", g3.rival_bid("station"))
-	g3.hq_machines += 1  # fixture: distributore pronto in magazzino (issue #21)
+	_fixture_warehouse(g3, 1, true)  # fixture: distributore pronto in magazzino (issue #21)
 	g3.buy_machine("station")
 	g3.restock("station")
 	var c3: Dictionary = g3._location("station")["concessione"]
@@ -171,7 +171,7 @@ func _init() -> void:
 	_instances.append(g4)
 	g4.cash = 5000.0
 	g4.submit_bid("station", g4.rival_bid("station"))
-	g4.hq_machines += 1  # fixture: distributore pronto in magazzino (issue #21)
+	_fixture_warehouse(g4, 1, true)  # fixture: distributore pronto in magazzino (issue #21)
 	g4.buy_machine("station")
 	var c4: Dictionary = g4._location("station")["concessione"]
 	while g4.day < 38:
@@ -233,3 +233,15 @@ func _check(cond: bool, msg: String) -> void:
 	else:
 		_failures += 1
 		print("  FAIL " + msg)
+
+
+# Prepara le scorte di magazzino senza alterare la cassa del test.
+func _fixture_warehouse(game, count: int, add := false) -> void:
+	if game.world_version != GameData.CURRENT_WORLD:
+		return  # Il mondo storico compra il distributore in cassa.
+	var site: Dictionary = game.hq_sites.get_or_add("hq_centro", game._new_hq(1))
+	if add:
+		count += int(site["machines"])
+	if count > 2 * int(site["level"]):
+		site["level"] = ceili(count / 2.0)
+	site["machines"] = count

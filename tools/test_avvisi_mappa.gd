@@ -59,8 +59,8 @@ func _test_layout(nome: String, layout: Dictionary) -> void:
 			# Dimensioni attese.
 			if absf(badge.size.x - w) > 0.01 or absf(badge.size.y - h) > 0.01:
 				err += " dimensione %s (attesa %.1fx%.1f);" % [str(badge.size), w, h]
-			# Nessuna sovrapposizione STRETTA con un altro quartiere.
-			for other in districts:
+			# Nessuna sovrapposizione stretta con quartieri o lotti sede.
+			for other in districts + layout.get("hq_sites", []):
 				if String(other["id"]) == id:
 					continue
 				var olot := Rect2(other["rect"].position * float(MapData.TILE), other["rect"].size * float(MapData.TILE))

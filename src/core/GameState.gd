@@ -67,18 +67,7 @@ extends Node
 # memoria, NON si persiste; si svuota con nuova partita, caricamento e
 # nei giorni senza sede, per non mostrare mai un riepilogo obsoleto.
 #
-# Trasferimento sede (issue #44): hq_offer(site_id) espande i campi per il
-# trasferimento (trade_in, transfer_due, excess, transfer_fits,
-# can_transfer) quando si possiede un'ALTRA sede; transfer_hq(site_id)
-# cambia lotto in un'unica operazione conservando flotta, personale,
-# tecnici, magazzino, priorità e distributori installati. Conguaglio =
-# prezzo nuova sede − 70% del prezzo della sede attuale (HQ_RESALE_FRACTION,
-# GameData): il valore di permuta è SOLO il lotto (furgoni/magazzino non
-# si vendono); se il 70% supera il prezzo la differenza entra in cassa.
-# Verso una sede più piccola il trasferimento è BLOCCATO finché le
-# eccedenze (furgoni/operatori/tecnici/magazzino) non sono ridotte:
-# nessuna azione distruttiva automatica. buy_hq resta possibile solo
-# senza sede. Nessun campo nuovo nello snapshot: SCHEMA_VERSION resta 1.
+# Sedi multiple: il lotto è uniforme, livello e risorse appartengono alla sede.
 # ---------------------------------------------------------------------------
 
 signal changed
@@ -86,13 +75,14 @@ signal save_failed(error: Error)
 
 const MAX_LOG_LINES := 60
 const CityRhythm := preload("res://src/core/CityRhythm.gd")
+const RoadDistance := preload("res://src/core/RoadDistance.gd")
 # Finestra mobile di location_finances: ultimi N giorni, giorno corrente incluso.
 const FINANCE_WINDOW_DAYS := 7
 const HQ_FINANCE_ID := "@sede"
-const FINANCE_COLUMNS := ["revenue", "stock_cost", "rent", "maintenance"]
+const FINANCE_COLUMNS := ["revenue", "stock_cost", "rent", "maintenance", "logistics"]
 const HIGH_PRICE_RATIO := 1.25
 const OPERATING_COUNTERS := ["revenue", "resale", "stock_cost", "rent", "maintenance",
-	"hq_cost", "market_survey", "other_expenses"]
+	"hq_cost", "market_survey", "other_expenses", "logistics"]
 const INVESTMENT_COUNTERS := ["invest_machine", "invest_hq", "invest_vehicles",
 	"invest_staff", "invest_techs", "invest_contracts"]
 # Valori validi della priorità di consegna (v0.8.3), dall'ordine di scelta
@@ -104,7 +94,8 @@ const DELIVERY_PRIORITIES := ["high", "normal", "low"]
 const MISS_REASON_NO_TEAM := "nessuna squadra operativa in sede"
 const MISS_REASON_STOPS := "fermate esaurite: il giro ha raggiunto il numero massimo di soste"
 const MISS_REASON_LOAD := "carico esaurito: la squadra non può portare altre unità"
-const MISS_REASON_CASH := "cassa insufficiente per acquistare le scorte"
+const MISS_REASON_CASH := "cassa insufficiente per scorte e trasporti"
+const MISS_REASON_UNREACHABLE := "senza collegamento stradale con una sede operativa"
 
 # Budget iniziale: unico punto di verità GameData.STARTING_CASH (v0.8.3,
 # in sviluppo: i test di economia/salvataggio lo aspettano come cassa di
@@ -122,21 +113,8 @@ var reputation := 50.0
 # => 0. Usato anche dal calendario (vedi header).
 var seed := 0
 var world_version := GameData.LEGACY_WORLD
-var hq_site_id := ""
-var hq_vehicles := 0
-var hq_staff := 0
-# Tecnici (issue #25): ogni tecnico ripara automaticamente UNA macchina
-# guasta al giorno (costo REPAIR_COST in cassa). Posti limitati dalla sede
-# (GameData.HQ_SITES[...].technicians); azzerati alla vendita della sede.
-var hq_technicians := 0
-# Distributori pronti in magazzino (issue #21/#22): limitati dai posti del
-# lotto sede (GameData.HQ_SITES[...].storage) e persistiti nel campo
-# "hq_machines" dello snapshot. I distributori si aggiungono alle locazioni
-# SOLO da qui: buy_machine() installa dal magazzino (nessun addebito in
-# cassa) e remove_machine() riporta la macchina rimossa in magazzino (serve
-# una sede con posto libero, nessun rimborso). L'acquisto/vendita dei
-# distributori pronti passa da manage_warehouse (€250 / +€175).
-var hq_machines := 0
+# site_id -> {level, vehicles, staff, technicians, machines}, solo possedute.
+var hq_sites: Dictionary = {}
 
 var locations: Array = []
 var market_intel: Dictionary = {}
@@ -150,15 +128,16 @@ var delivery_priorities: Dictionary = {}
 
 # Consuntivo dell'ultimo giro automatico di consegne (v0.8.3), SOLO in
 # memoria (non si persiste): {"day": int, "stops": Array di
-# {id,name,units}, "missed": Array di {id,name,units,reason}, "cost":
-# float}. Vuoto finché non c'è stata una sessione con sede; si svuota a
+# {id,name,site_id,units,lines,distance,efficiency,stock_cost,transport_cost,cost},
+# "missed": Array di {id,name,units,reason}, "stock_cost", "transport_cost",
+# "cost", "sites"}. Vuoto finché non c'è stata una sessione con sede; si svuota a
 # nuova partita, al caricamento e nei giorni senza sede.
 var last_delivery_report: Dictionary = {}
 
 # Storico finanziario mobile per locazione (v0.3.0). Chiave: id locazione;
 # valore: Array di record giornalieri, uno per giorno con attività:
 #   {"day": int, "revenue": float, "stock_cost": float, "rent": float,
-#    "maintenance": float}
+#    "maintenance": float, "logistics": float}
 # I costi una tantum (acquisto distributore, patto, rinnovo) NON finiscono
 # qui: sono investimenti, non costi operativi ricorrenti. I record più vecchi
 # della finestra vengono scartati a ogni advance_day per tenere il salvataggio
@@ -217,11 +196,7 @@ func start_new_game(seed: int = 0) -> Error:
 	var previous_finanze: Dictionary = finanze_storico.duplicate(true)
 	var previous_seed := self.seed
 	var previous_world := world_version
-	var previous_hq := hq_site_id
-	var previous_vehicles := hq_vehicles
-	var previous_staff := hq_staff
-	var previous_technicians := hq_technicians
-	var previous_machines := hq_machines
+	var previous_hq := hq_sites.duplicate(true)
 	var previous_priorities: Dictionary = delivery_priorities.duplicate()
 	var previous_intel: Dictionary = market_intel.duplicate()
 	var previous_report: Dictionary = last_delivery_report.duplicate(true)
@@ -240,11 +215,7 @@ func start_new_game(seed: int = 0) -> Error:
 		finanze_storico = previous_finanze
 		self.seed = previous_seed
 		world_version = previous_world
-		hq_site_id = previous_hq
-		hq_vehicles = previous_vehicles
-		hq_staff = previous_staff
-		hq_technicians = previous_technicians
-		hq_machines = previous_machines
+		hq_sites = previous_hq
 		delivery_priorities = previous_priorities
 		market_intel = previous_intel
 		last_delivery_report = previous_report
@@ -361,15 +332,12 @@ func _apply_loaded_snapshot(snapshot: Dictionary) -> void:
 	else:
 		seed = clampi(int(raw_seed), 0, 2147483647)
 	world_version = int(snapshot.get("world_version", GameData.LEGACY_WORLD))
-	hq_site_id = String(snapshot.get("hq_site_id", ""))
-	hq_vehicles = int(snapshot.get("hq_vehicles", 0))
-	hq_staff = int(snapshot.get("hq_staff", 0))
-	# Tecnici (issue #25): campo OPZIONALE. Assente (salvataggi precedenti
-	# alla slice tecnici) => 0.
-	hq_technicians = int(snapshot.get("hq_technicians", 0))
-	# Distributori pronti in magazzino: campo OPZIONALE (assente => 0,
-	# salvataggi precedenti alla slice "magazzino").
-	hq_machines = int(snapshot.get("hq_machines", 0))
+	hq_sites = {}
+	for entry in snapshot.get("hq_sites", []):
+		var site := _new_hq(int(entry["level"]))
+		for key in GameData.HQ_RESOURCE_KEYS:
+			site[key] = int(entry[key])
+		hq_sites[String(entry["site_id"])] = site
 	_apply_snapshot(snapshot)
 	_session_active = true
 	_autosave_suspended = true
@@ -385,11 +353,7 @@ func _reset_state() -> void:
 	reputation = 50.0
 	seed = 0  # start_new_game lo riassegna subito dopo (o ne genera uno casuale)
 	world_version = GameData.CURRENT_WORLD
-	hq_site_id = ""
-	hq_vehicles = 0
-	hq_staff = 0
-	hq_technicians = 0
-	hq_machines = 0
+	hq_sites.clear()
 	delivery_priorities.clear()
 	market_intel.clear()
 	last_delivery_report = {}
@@ -442,17 +406,22 @@ func _build_snapshot() -> Dictionary:
 		"reputation": reputation,
 		"seed": seed,
 		"world_version": world_version,
-		"hq_site_id": hq_site_id,
-		"hq_vehicles": hq_vehicles,
-		"hq_staff": hq_staff,
-		"hq_technicians": hq_technicians,
-		"hq_machines": hq_machines,
+		"hq_sites": _serialize_hq_sites(),
 		"locations": locs,
 		"market_intel": market_intel.duplicate(),
 		"finanze": _serialize_finanze(),
 		"priorita": _serialize_priorities(),
 		"log_lines": log_lines.duplicate(),
 	}
+
+
+func _serialize_hq_sites() -> Array:
+	var sites := []
+	for id in owned_hq_ids():
+		var site: Dictionary = hq_sites[id].duplicate()
+		site["site_id"] = id
+		sites.append(site)
+	return sites
 
 
 # Serializza lo storico finanziario in una forma stabile e verificabile.
@@ -470,6 +439,7 @@ func _serialize_finanze() -> Dictionary:
 				"stock_cost": _round2(float(r["stock_cost"])),
 				"rent": _round2(float(r["rent"])),
 				"maintenance": _round2(float(r["maintenance"])),
+				"logistics": _round2(float(r.get("logistics", 0.0))),
 			})
 		out[String(loc_id)] = recs
 	return out
@@ -568,6 +538,7 @@ func _apply_finanze(fin: Variant) -> void:
 				"stock_cost": float(r["stock_cost"]),
 				"rent": float(r["rent"]),
 				"maintenance": float(r["maintenance"]),
+				"logistics": float(r.get("logistics", 0.0)),
 			})
 		finanze_storico[String(loc_id)] = recs
 
@@ -687,10 +658,10 @@ func machine_at(location_id: String, slot := 0) -> Dictionary:
 # sede posseduta con un posto libero nel magazzino: senza sede o a magazzino
 # pieno la rimozione viene rifiutata e la macchina resta al suo posto.
 # NESSUN rimborso in cassa: il distributore torna in magazzino (la vendita
-# per cassa resta gestita da manage_warehouse("sell")).
+# per cassa resta gestita da manage_warehouse(site_id, "sell")).
 # Compatibilità mondo legacy (v1, senza lotti sede né magazzino): resta il
 # comportamento storico del rimborso in cassa.
-func remove_machine(location_id: String, slot := 0) -> bool:
+func remove_machine(location_id: String, slot := 0, site_id := "") -> bool:
 	var loc := _location(location_id)
 	if loc.is_empty() or not loc.has("machines") or not loc["machines"] is Array:
 		return false
@@ -704,19 +675,19 @@ func remove_machine(location_id: String, slot := 0) -> bool:
 		_log("Distributore rimosso da %s (+€%.2f)." % [loc["name"], GameData.MACHINE_WAREHOUSE_RESALE])
 		changed.emit()
 		return true
-	var offer := hq_offer(hq_site_id)
-	if offer.is_empty():
+	var warehouse := _warehouse_for_return(site_id)
+	if not has_hq() or (not site_id.is_empty() and not hq_sites.has(site_id)):
 		_log("Serve una sede con posto in magazzino per riporre il distributore: acquistane una nella Sede.")
 		changed.emit()
 		return false
-	if hq_machines >= int(offer["storage"]):
+	if warehouse.is_empty():
 		_log("Magazzino pieno: vendi un distributore dal magazzino o libera un posto nella sede.")
 		changed.emit()
 		return false
 	var machines: Array = loc["machines"]
 	machines.remove_at(slot)
 	_sync_machine_alias(loc)
-	hq_machines += 1
+	hq_sites[warehouse]["machines"] += 1
 	_log("Distributore rimosso da %s: torna in magazzino." % loc["name"])
 	changed.emit()
 	return true
@@ -889,13 +860,14 @@ func accounting_summary() -> Dictionary:
 		out.erase(key)
 	var income := float(out["revenue"]) + float(out["resale"])
 	var expenses := float(out["stock_cost"]) + float(out["rent"]) \
-			+ float(out["maintenance"]) + float(out["hq_cost"]) \
+			+ float(out["maintenance"]) + float(out["hq_cost"]) + float(out["logistics"]) \
 			+ float(out["market_survey"]) + float(out["other_expenses"]) + investments
-	var site: Dictionary = GameData.HQ_SITES.get(hq_site_id, {})
 	var residual := 0.0
-	if not site.is_empty():
-		residual = _round2(float(site["price"]) * GameData.HQ_RESALE_FRACTION) \
-				+ hq_machines * GameData.MACHINE_WAREHOUSE_RESALE
+	var hq_names := PackedStringArray()
+	for id in owned_hq_ids():
+		var offer := hq_offer(id)
+		residual += float(offer["resale"])
+		hq_names.append(String(offer["name"]))
 	var concessions := 0
 	var machines := 0
 	for loc in locations:
@@ -911,7 +883,8 @@ func accounting_summary() -> Dictionary:
 		"cash": cash, "days": day, "reputation": reputation,
 		"avg_income": income / maxf(1.0, day), "avg_expenses": expenses / maxf(1.0, day),
 		"residual_value": residual, "active_concessions": concessions, "machines": machines,
-		"hq_name": String(site.get("name", "")),
+		"hq_name": ", ".join(hq_names),
+		"hq_count": hq_names.size(),
 	})
 	return out
 
@@ -921,34 +894,33 @@ func accounting_summary() -> Dictionary:
 #   stock_cost  costo dei rifornimenti (giorno della transazione);
 #   rent        canoni giornalieri (solo luoghi pubblici, giorno per giorno);
 #   maintenance costo di riparazioni e multe igieniche (giorno della transazione);
-#   net         revenue - stock_cost - rent - maintenance.
+#   logistics   trasporti del giro automatico (aggregati su @sede);
+#   net         revenue - stock_cost - rent - maintenance - logistics.
 # Solo costi OPERATIVI: acquisto distributori, patti e rinnovi sono
 # investimenti una tantum e restano fuori dal margine. Un id sconosciuto
 # (o senza storico) restituisce zeri.
 func location_finances(id: String) -> Dictionary:
-	var out := {"revenue": 0.0, "stock_cost": 0.0, "rent": 0.0, "maintenance": 0.0, "net": 0.0}
+	var out := {"revenue": 0.0, "stock_cost": 0.0, "rent": 0.0, "maintenance": 0.0,
+		"logistics": 0.0, "net": 0.0}
 	if not finanze_storico.has(id):
 		return out
 	var min_day: int = day - FINANCE_WINDOW_DAYS + 1
 	for r in finanze_storico[id]:
 		if int(r["day"]) < min_day or int(r["day"]) > day:
 			continue
-		out["revenue"] = float(out["revenue"]) + float(r["revenue"])
-		out["stock_cost"] = float(out["stock_cost"]) + float(r["stock_cost"])
-		out["rent"] = float(out["rent"]) + float(r["rent"])
-		out["maintenance"] = float(out["maintenance"]) + float(r["maintenance"])
-	out["net"] = float(out["revenue"]) - float(out["stock_cost"]) - float(out["rent"]) - float(out["maintenance"])
+		for key in FINANCE_COLUMNS:
+			out[key] += float(r.get(key, 0.0))
+	out["net"] = out["revenue"] - out["stock_cost"] - out["rent"] - out["maintenance"] - out["logistics"]
 	return out
 
 
 # Giorni consecutivi, anche senza movimenti (compresi quelli prima dell'apertura).
-# Il conto sede registra il mantenimento in maintenance, mentre il carburante
-# resta in stock_cost insieme alle scorte.
+# Il conto @sede registra il mantenimento in maintenance e i viaggi in logistics.
 func _finance_rows(first_day: int, last_day: int) -> Array:
 	var rows: Array = []
 	for date in range(first_day, last_day + 1):
 		rows.append({"day": date, "revenue": 0.0, "stock_cost": 0.0, "rent": 0.0,
-			"maintenance": 0.0, "hq_cost": 0.0, "net": 0.0})
+			"maintenance": 0.0, "hq_cost": 0.0, "logistics": 0.0, "net": 0.0})
 	for id in finanze_storico:
 		for record in finanze_storico[id]:
 			var date := int(record["day"])
@@ -957,21 +929,22 @@ func _finance_rows(first_day: int, last_day: int) -> Array:
 			var row: Dictionary = rows[date - first_day]
 			for key in FINANCE_COLUMNS:
 				var column := "hq_cost" if id == HQ_FINANCE_ID and key == "maintenance" else String(key)
-				row[column] += float(record[key])
+				row[column] += float(record.get(key, 0.0))
 	for row in rows:
-		row["net"] = row["revenue"] - row["stock_cost"] - row["rent"] - row["maintenance"] - row["hq_cost"]
+		row["net"] = row["revenue"] - row["stock_cost"] - row["rent"] - row["maintenance"] \
+			- row["hq_cost"] - row["logistics"]
 	return rows
 
 
 func weekly_balance() -> Dictionary:
 	var rows := _finance_rows(day - FINANCE_WINDOW_DAYS + 1, day)
 	var out := {"days": rows, "revenue": 0.0, "stock_cost": 0.0, "rent": 0.0, "maintenance": 0.0,
-		"hq_cost": hq_cost_7d()}
+		"hq_cost": hq_cost_7d(), "logistics": 0.0}
 	for row in rows:
 		for key in FINANCE_COLUMNS:
 			out[key] += row[key]
 	out["fixed"] = out["rent"] + out["hq_cost"]
-	out["variable"] = out["stock_cost"] + out["maintenance"]
+	out["variable"] = out["stock_cost"] + out["maintenance"] + out["logistics"]
 	out["net"] = out["revenue"] - out["fixed"] - out["variable"]
 	return out
 
@@ -986,7 +959,8 @@ func _finance_record(loc_id: String) -> Dictionary:
 	for r in recs:
 		if int(r["day"]) == day:
 			return r
-	var rec := {"day": day, "revenue": 0.0, "stock_cost": 0.0, "rent": 0.0, "maintenance": 0.0}
+	var rec := {"day": day, "revenue": 0.0, "stock_cost": 0.0, "rent": 0.0,
+		"maintenance": 0.0, "logistics": 0.0}
 	recs.append(rec)
 	return rec
 
@@ -1006,153 +980,198 @@ func _prune_finanze() -> void:
 			finanze_storico[loc_id] = kept
 
 
-# --- Azioni del giocatore ---------------------------------------------------
+static func _new_hq(level: int) -> Dictionary:
+	return {"level": level, "vehicles": 0, "staff": 0, "technicians": 0, "machines": 0}
+
+
+func owned_hq_ids() -> Array:
+	var ids := []
+	if world_version == GameData.CURRENT_WORLD:
+		for id in GameData.HQ_SITES:
+			if hq_sites.has(id):
+				ids.append(id)
+	return ids
+
+
+func has_hq() -> bool:
+	return world_version == GameData.CURRENT_WORLD and not hq_sites.is_empty()
+
+
+func _hq_resource_total(key: String) -> int:
+	var total := 0
+	for id in owned_hq_ids():
+		total += int(hq_sites[id][key])
+	return total
+
+
+func _hq_teams(site: Dictionary) -> int:
+	return mini(int(site["vehicles"]), int(site["staff"]))
+
 
 func hq_offer(site_id: String) -> Dictionary:
-	if world_version != GameData.CURRENT_WORLD:
+	if world_version != GameData.CURRENT_WORLD or not GameData.HQ_SITES.has(site_id):
 		return {}
-	var site: Dictionary = GameData.HQ_SITES.get(site_id, {})
-	if site.is_empty():
-		return {}
-	var offer := site.duplicate()
-	offer["owned"] = hq_site_id == site_id
-	offer["can_buy"] = hq_site_id.is_empty() and cash >= float(site["price"])
-	offer["resale"] = _round2(float(site["price"]) * GameData.HQ_RESALE_FRACTION)
-	if offer["owned"]:
-		offer["resale"] += hq_vehicles * GameData.VEHICLE_RESALE
-		offer["resale"] += hq_machines * GameData.MACHINE_WAREHOUSE_RESALE
-	# Trasferimento sede (issue #44): campi validi solo quando si possiede
-	# un'ALTRA sede e il lotto richiesto esiste (non è posseduto). Il valore
-	# di permuta è SOLO il lotto attuale (70% del prezzo): furgoni, personale,
-	# tecnici e magazzino NON si vendono e restano al giocatore.
-	#   trade_in      permuta del lotto attuale (0 senza sede / lotto posseduto);
-	#   transfer_due  conguaglio = prezzo nuova − trade_in (negativo = rimborso
-	#                 a favore del giocatore, che entra in cassa);
-	#   excess        eccedenze verso la nuova sede: max(0, posseduti - limiti),
-	#                 tutte a zero se la nuova sede è capiente;
-	#   transfer_fits tutte le eccedenze a zero;
-	#   can_transfer  possesso di una sede && lotto non posseduto && fits &&
-	#                 cassa sufficiente (cash >= max(0, transfer_due)).
-	var trade_in := 0.0
-	var transfer_due := 0.0
-	var excess := {"vehicles": 0, "staff": 0, "technicians": 0, "machines": 0}
-	var transfer_fits := false
-	var can_transfer := false
-	if not hq_site_id.is_empty() and not bool(offer["owned"]):
-		var current: Dictionary = GameData.HQ_SITES.get(hq_site_id, {})
-		if not current.is_empty():
-			trade_in = _round2(float(current["price"]) * GameData.HQ_RESALE_FRACTION)
-			transfer_due = _round2(float(site["price"]) - trade_in)
-			excess["vehicles"] = maxi(0, hq_vehicles - int(site["vehicles"]))
-			excess["staff"] = maxi(0, hq_staff - int(site["staff"]))
-			excess["technicians"] = maxi(0, hq_technicians - int(site["technicians"]))
-			excess["machines"] = maxi(0, hq_machines - int(site["storage"]))
-			transfer_fits = int(excess["vehicles"]) == 0 and int(excess["staff"]) == 0 \
-					and int(excess["technicians"]) == 0 and int(excess["machines"]) == 0
-			can_transfer = transfer_fits and cash >= maxf(0.0, transfer_due)
-	offer["trade_in"] = trade_in
-	offer["transfer_due"] = transfer_due
-	offer["excess"] = excess
-	offer["transfer_fits"] = transfer_fits
-	offer["can_transfer"] = can_transfer
-	return offer
+	var owned := hq_sites.has(site_id)
+	var site: Dictionary = hq_sites.get(site_id, _new_hq(0))
+	var level := int(site["level"])
+	var upgrade := GameData.hq_upgrade_cost(level)
+	var resources := {}
+	for key in GameData.HQ_RESOURCE_KEYS:
+		resources[key] = int(site[key])
+	var resale := 0.0
+	if owned:
+		var invested := GameData.HQ_LOT_PRICE
+		for previous_level in range(1, level):
+			invested += GameData.hq_upgrade_cost(previous_level)
+		resale = _round2(invested * GameData.HQ_RESALE_FRACTION
+			+ int(site["vehicles"]) * GameData.VEHICLE_RESALE
+			+ int(site["machines"]) * GameData.MACHINE_WAREHOUSE_RESALE)
+	return {
+		"owned": owned, "level": level, "max_level": GameData.HQ_MAX_LEVEL,
+		"name": GameData.HQ_SITES[site_id]["name"], "price": GameData.HQ_LOT_PRICE,
+		"can_buy": not owned and cash >= GameData.HQ_LOT_PRICE, "resale": resale,
+		"upgrade_cost": upgrade, "can_upgrade": upgrade > 0.0 and cash >= upgrade,
+		"capacity": GameData.hq_capacity(level), "resources": resources,
+		"teams": _hq_teams(site), "daily_cost": hq_site_daily_cost(site_id),
+		"radius": GameData.hq_radius(level), "upkeep": GameData.hq_upkeep(level),
+	}
 
 
 func buy_hq(site_id: String) -> bool:
 	var offer := hq_offer(site_id)
-	if offer.is_empty() or not bool(offer["can_buy"]):
+	if not bool(offer.get("can_buy", false)):
 		return false
-	hq_site_id = site_id
-	_book_cash("invest_hq", -float(offer["price"]))
-	_log("Sede acquistata: %s (-€%.2f)." % [offer["name"], offer["price"]])
+	hq_sites[site_id] = _new_hq(1)
+	_book_cash("invest_hq", -GameData.HQ_LOT_PRICE)
+	_log("Sede acquistata: %s (-€%.2f)." % [offer["name"], GameData.HQ_LOT_PRICE])
+	changed.emit()
+	return true
+
+
+func upgrade_hq(site_id: String) -> bool:
+	var offer := hq_offer(site_id)
+	if not bool(offer.get("can_upgrade", false)):
+		return false
+	var level := int(offer["level"]) + 1
+	hq_sites[site_id]["level"] = level
+	_book_cash("invest_hq", -float(offer["upgrade_cost"]))
+	_log("%s potenziata al livello %d (raggio %d tile)." % [offer["name"], level, GameData.hq_radius(level)])
 	changed.emit()
 	return true
 
 
 func sell_hq(site_id: String) -> bool:
-	if hq_site_id != site_id:
-		return false
 	var offer := hq_offer(site_id)
-	if offer.is_empty():
+	if not bool(offer.get("owned", false)):
 		return false
-	hq_site_id = ""
-	hq_vehicles = 0
-	hq_staff = 0
-	hq_technicians = 0
-	hq_machines = 0
-	# Consuntivo consegne: senza sede non c'è giro, mai un riepilogo obsoleto.
-	last_delivery_report = {}
+	hq_sites.erase(site_id)
 	_book_cash("resale", float(offer["resale"]))
+	if not has_hq():
+		last_delivery_report = {}
 	_log("Sede venduta: %s (+€%.2f)." % [offer["name"], offer["resale"]])
 	changed.emit()
 	return true
 
 
-# Trasferimento sede (issue #44): cambia lotto SENZA vendere flotta, personale,
-# tecnici e magazzino. Validazione atomica: se il trasferimento non è possibile
-# (nessuna sede, lotto sconosciuto o già posseduto, eccedenze verso una sede
-# più piccola, cassa insufficiente per il conguaglio) lo stato NON viene
-# toccato (neanche il log) e la funzione ritorna false. Se valido: la cassa
-# riceve il conguaglio (prezzo nuova sede − permuta del lotto attuale, vedi
-# hq_offer; negativo = rimborso a favore del giocatore), hq_site_id diventa il
-# nuovo lotto e il vecchio torna libero; restano invariati hq_vehicles,
-# hq_staff, hq_technicians, hq_machines, delivery_priorities,
-# last_delivery_report, distributori installati e concessioni. Dal giorno
-# successivo il giro automatico e RoutePlanner usano il nuovo depot
-# (parametrizzato su hq_site_id). Ritorna true solo se il trasferimento è
-# avvenuto (con "changed" emesso una volta).
-func transfer_hq(site_id: String) -> bool:
-	var offer := hq_offer(site_id)
-	if offer.is_empty() or not bool(offer["can_transfer"]):
+func transfer_hq(from_id: String, to_id: String) -> bool:
+	var trade_in := _round2(GameData.HQ_LOT_PRICE * GameData.HQ_RESALE_FRACTION)
+	if not has_hq() or not hq_sites.has(from_id) or hq_sites.has(to_id) \
+			or not GameData.HQ_SITES.has(to_id) or cash < GameData.HQ_LOT_PRICE - trade_in:
 		return false
-	var old_name := ""
-	var old_site: Dictionary = GameData.HQ_SITES.get(hq_site_id, {})
-	if not old_site.is_empty():
-		old_name = String(old_site["name"])
-	var trade_in := float(offer["trade_in"])
-	var price := float(offer["price"])
-	# Conguaglio: la permuta del lotto attuale entra in cassa e il prezzo del
-	# nuovo lotto ne esce (arrotondamento a 2 decimali come la valuta).
+	hq_sites[to_id] = hq_sites[from_id]
+	hq_sites.erase(from_id)
+	# Il picco di cassa non deve includere il ricavo transitorio di permuta.
 	_accounting["resale"] += trade_in
-	_accounting["invest_hq"] += price
-	_update_cash(_round2(cash + trade_in - price))
-	hq_site_id = site_id
-	var due := float(offer["transfer_due"])
-	if due >= 0.0:
-		_log("Sede trasferita: %s → %s (conguaglio €%.2f)." % [old_name, offer["name"], due])
-	else:
-		_log("Sede trasferita: %s → %s (rimborso €%.2f)." % [old_name, offer["name"], -due])
+	_accounting["invest_hq"] += GameData.HQ_LOT_PRICE
+	_update_cash(cash - (GameData.HQ_LOT_PRICE - trade_in))
+	_log("Sede trasferita da %s a %s (-€%.2f)." % [GameData.HQ_SITES[from_id]["name"],
+		GameData.HQ_SITES[to_id]["name"], GameData.HQ_LOT_PRICE - trade_in])
 	changed.emit()
 	return true
 
+
+func move_hq_resources(from_id: String, to_id: String, amounts: Dictionary, preview := false) -> bool:
+	if not has_hq() or from_id == to_id or not hq_sites.has(from_id) or not hq_sites.has(to_id):
+		return false
+	var source: Dictionary = hq_sites[from_id]
+	var target: Dictionary = hq_sites[to_id]
+	var capacity := GameData.hq_capacity(int(target["level"]))
+	var total := 0
+	for key in amounts:
+		if not GameData.HQ_RESOURCE_KEYS.has(key) or not amounts[key] is int:
+			return false
+		var amount := int(amounts[key])
+		var limit := int(capacity["storage" if key == "machines" else key])
+		if amount < 0 or amount > int(source[key]) or amount > limit - int(target[key]):
+			return false
+		total += amount
+	if not preview and total > 0:
+		for key in amounts:
+			source[key] -= amounts[key]
+			target[key] += amounts[key]
+		changed.emit()
+	return true
+
+
+func hq_site_daily_cost(site_id: String) -> float:
+	var site: Dictionary = hq_sites.get(site_id, {})
+	if not has_hq() or site.is_empty():
+		return 0.0
+	return GameData.hq_upkeep(int(site["level"])) + int(site["vehicles"]) * GameData.VEHICLE_UPKEEP \
+		+ int(site["staff"]) * GameData.STAFF_WAGE + int(site["technicians"]) * GameData.TECHNICIAN_WAGE
+
+
+func hq_daily_cost() -> float:
+	var total := 0.0
+	for id in owned_hq_ids():
+		total += hq_site_daily_cost(id)
+	return total
+
+
+func warehouse_space(site_id: String) -> int:
+	var site: Dictionary = hq_sites.get(site_id, {})
+	if not has_hq() or site.is_empty():
+		return 0
+	return 2 * int(site["level"]) - int(site["machines"])
+
+
+# Fallback per i chiamanti che non specificano il magazzino: prima sede
+# utilizzabile in ordine di catalogo. Il lotto esplicito non fa fallback.
+func _warehouse_for_install(site_id: String) -> String:
+	for id in owned_hq_ids():
+		if (site_id.is_empty() or site_id == id) and int(hq_sites[id]["machines"]) > 0:
+			return id
+	return ""
+
+
+func _warehouse_for_return(site_id: String) -> String:
+	for id in owned_hq_ids():
+		if (site_id.is_empty() or site_id == id) and warehouse_space(id) > 0:
+			return id
+	return ""
 
 func hq_cost_7d() -> float:
 	return float(location_finances(HQ_FINANCE_ID)["maintenance"])
 
 
-func hq_daily_cost() -> float:
-	var offer := hq_offer(hq_site_id)
-	return float(offer.get("upkeep", 0.0)) + hq_vehicles * GameData.VEHICLE_UPKEEP \
-			+ hq_staff * GameData.STAFF_WAGE + hq_technicians * GameData.TECHNICIAN_WAGE
-
-
-func manage_warehouse(action: String, preview := false) -> bool:
-	var offer := hq_offer(hq_site_id)
-	if offer.is_empty():
+func manage_warehouse(site_id: String, action: String, preview := false) -> bool:
+	var site: Dictionary = hq_sites.get(site_id, {})
+	if not has_hq() or site.is_empty():
 		return false
+	var capacity := GameData.hq_capacity(int(site["level"]))
 	match action:
 		"buy":
-			if cash < GameData.MACHINE_COST or hq_machines >= int(offer["storage"]):
+			if cash < GameData.MACHINE_COST or site["machines"] >= int(capacity["storage"]):
 				return false
 			if not preview:
-				hq_machines += 1
+				site["machines"] += 1
 				_book_cash("invest_machine", -GameData.MACHINE_COST)
 				_log("Distributore acquistato per il magazzino (-€%.2f)." % GameData.MACHINE_COST)
 		"sell":
-			if hq_machines <= 0:
+			if site["machines"] <= 0:
 				return false
 			if not preview:
-				hq_machines -= 1
+				site["machines"] -= 1
 				_book_cash("resale", GameData.MACHINE_WAREHOUSE_RESALE)
 				_log("Distributore venduto dal magazzino (+€%.2f)." % GameData.MACHINE_WAREHOUSE_RESALE)
 		_:
@@ -1162,72 +1181,63 @@ func manage_warehouse(action: String, preview := false) -> bool:
 	return true
 
 
-# Posti liberi del magazzino della sede posseduta (helper di sola lettura
-# per la UI, issue #21): 0 se non c'è sede (o il lotto non è noto),
-# altrimenti capienza del lotto meno i distributori già in magazzino.
-func warehouse_space() -> int:
-	var offer := hq_offer(hq_site_id)
-	if offer.is_empty():
-		return 0
-	return maxi(0, int(offer["storage"]) - hq_machines)
-
-
-func manage_hq(action: String, preview := false) -> bool:
-	var offer := hq_offer(hq_site_id)
-	if offer.is_empty():
+func manage_hq(site_id: String, action: String, preview := false) -> bool:
+	var site: Dictionary = hq_sites.get(site_id, {})
+	if not has_hq() or site.is_empty():
 		return false
+	var capacity := GameData.hq_capacity(int(site["level"]))
 	var delta := 0.0
 	var category := ""
 	var text := ""
 	match action:
 		"buy_van":
-			if hq_vehicles >= int(offer["vehicles"]) or cash < GameData.VEHICLE_PRICE:
+			if site["vehicles"] >= int(capacity["vehicles"]) or cash < GameData.VEHICLE_PRICE:
 				return false
 			delta = -GameData.VEHICLE_PRICE
 			category = "invest_vehicles"
 			text = "Furgone acquistato"
 			if not preview:
-				hq_vehicles += 1
+				site["vehicles"] += 1
 		"sell_van":
-			if hq_vehicles <= 0:
+			if site["vehicles"] <= 0:
 				return false
 			delta = GameData.VEHICLE_RESALE
 			category = "resale"
 			text = "Furgone venduto"
 			if not preview:
-				hq_vehicles -= 1
+				site["vehicles"] -= 1
 		"hire":
 			# Issue #48: nessun operatore senza furgone. Le squadre sono
 			# min(furgoni, operatori): serve un furgone libero, oltre ai posti
 			# della sede e alla cassa.
-			if hq_staff >= int(offer["staff"]) or hq_staff >= hq_vehicles \
+			if site["staff"] >= int(capacity["staff"]) or site["staff"] >= site["vehicles"] \
 					or cash < GameData.STAFF_HIRE_COST:
 				return false
 			delta = -GameData.STAFF_HIRE_COST
 			category = "invest_staff"
 			text = "Operatore assunto"
 			if not preview:
-				hq_staff += 1
+				site["staff"] += 1
 		"dismiss":
-			if hq_staff <= 0:
+			if site["staff"] <= 0:
 				return false
 			text = "Operatore congedato"
 			if not preview:
-				hq_staff -= 1
+				site["staff"] -= 1
 		"hire_tech":
-			if hq_technicians >= int(offer["technicians"]) or cash < GameData.TECHNICIAN_HIRE_COST:
+			if site["technicians"] >= int(capacity["technicians"]) or cash < GameData.TECHNICIAN_HIRE_COST:
 				return false
 			delta = -GameData.TECHNICIAN_HIRE_COST
 			category = "invest_techs"
 			text = "Tecnico assunto"
 			if not preview:
-				hq_technicians += 1
+				site["technicians"] += 1
 		"dismiss_tech":
-			if hq_technicians <= 0:
+			if site["technicians"] <= 0:
 				return false
 			text = "Tecnico congedato"
 			if not preview:
-				hq_technicians -= 1
+				site["technicians"] -= 1
 		_:
 			return false
 	if not preview:
@@ -1308,15 +1318,17 @@ func _location_delivery_lines(loc_id: String, units: int, on_day := -1) -> Array
 	return lines
 
 
-# Piano aggregato: nessuna distanza o tappa stradale influenza le consegne.
+# Piano teorico in testa (usato nei preventivi), giro finanziabile in
+# "effective". Un'insufficienza di cassa annulla il giro intero.
 # L'ordine di rifornimento segue la priorità di consegna (alta → normale →
 # bassa), a parità di priorità le macchine più povere di scorte, a parità di
 # scorte gli id alfabetici. Il cliente ipotetico del preventivo (candidate_id,
 # macchina appena installata e vuota) conta come priorità "normal".
 func delivery_capacity(on_day: int, candidate_id := "") -> Dictionary:
-	var teams := maxi(0, mini(hq_vehicles, hq_staff) + int(event_modifiers(on_day)["delivery_team_delta"]))
-	var max_stops := teams * GameData.VEHICLE_STOPS
-	var max_units := teams * GameData.VEHICLE_CAPACITY
+	var by_site := _delivery_sites(on_day)
+	var teams := 0
+	for site in by_site.values():
+		teams += int(site["teams"])
 	var candidates: Array[Dictionary] = []
 	var hypothetical_id := ""
 	for loc in locations:
@@ -1379,48 +1391,186 @@ func delivery_capacity(on_day: int, candidate_id := "") -> Dictionary:
 		return String(a["id"]) < String(b["id"]))
 	var stops: Array[Dictionary] = []
 	var missed: Array[Dictionary] = []
-	var used := 0
-	var cost := 0.0
+	var units_total := 0
+	var stock_total := 0.0
+	var transport_total := 0.0
 	var needed := 0
 	for customer in candidates:
+		var id := String(customer["id"])
 		var demand := int(customer["need"])
 		needed += demand
-		var units := mini(demand, max_units - used) if stops.size() < max_stops else 0
-		if units > 0:
-			var id := String(customer["id"])
-			var lines: Array
-			if id == hypothetical_id:
-				lines = [{"slot": 0, "product_id": "water", "units": units,
-					"cost": stock_purchase_cost(GameData.product_by_id("water"), units, on_day)}]
-			else:
-				lines = _location_delivery_lines(id, units, on_day)
-			stops.append({"id": customer["id"], "name": customer["name"], "units": units, "lines": lines})
-			used += units
-			for l in lines:
-				cost += float(l["cost"])
-		if units < demand:
-			# Ragione del buco (v0.8.3): senza soste il giro ha saturato le
-			# fermate, altrimenti ha finito il carico disponibile.
-			var reason := MISS_REASON_STOPS if stops.size() >= max_stops else MISS_REASON_LOAD
+		var unassigned := demand
+		var pending := _location_delivery_lines(id, demand, on_day) if id != hypothetical_id else [
+			{"slot": 0, "product_id": "water", "units": demand,
+				"cost": stock_purchase_cost(GameData.product_by_id("water"), demand, on_day)}]
+		var choices := []
+		var connected_sites := []
+		# Una sede può fare al massimo una sosta per cliente. Le chiavi di
+		# spareggio non cambiano per le altre sedi dopo ogni assegnazione.
+		for site_id in by_site:
+			var site: Dictionary = by_site[site_id]
+			if int(site["teams"]) == 0:
+				continue
+			var distance := hq_road_distance(site_id, id)
+			if distance < 0:
+				continue
+			connected_sites.append(site)
+			if site["stops"].size() >= int(site["max_stops"]):
+				continue
+			var efficiency := RoadDistance.efficiency(distance, GameData.hq_radius(int(hq_sites[site_id]["level"])))
+			var remaining := float(site["remaining"])
+			# Consumo frazionario (unità/efficienza); tolleranza solo per
+			# neutralizzare l'errore floating point sui confini interi.
+			var available := floori(remaining * efficiency + 1e-8)
+			if available > 0:
+				choices.append({"site_id": site_id, "distance": distance, "efficiency": efficiency,
+					"remaining": remaining, "available": available})
+		choices.sort_custom(_delivery_site_precedes)
+		var line_index := 0
+		var line_used := 0
+		for choice in choices:
+			if unassigned == 0:
+				break
+			var units := mini(unassigned, int(choice["available"]))
+			var lines := []
+			var stock_cost := 0.0
+			var to_assign := units
+			while to_assign > 0:
+				var source: Dictionary = pending[line_index]
+				var source_units := int(source["units"])
+				var take := mini(to_assign, source_units - line_used)
+				var prod := GameData.product_by_id(String(source["product_id"]))
+				# Quote cumulative: lo split non altera i centesimi pagati
+				# per il totale della riga slot/prodotto.
+				var line_cost := _round2(stock_purchase_cost(prod, line_used + take, on_day) \
+					- stock_purchase_cost(prod, line_used, on_day))
+				lines.append({"slot": source["slot"], "product_id": source["product_id"],
+					"units": take, "cost": line_cost})
+				stock_cost += line_cost
+				to_assign -= take
+				line_used += take
+				if line_used == source_units:
+					line_index += 1
+					line_used = 0
+			var transport := RoadDistance.transport_cost(int(choice["distance"]))
+			var stop := {"id": id, "name": customer["name"], "site_id": choice["site_id"], "units": units,
+				"lines": lines, "distance": choice["distance"], "efficiency": choice["efficiency"],
+				"stock_cost": _round2(stock_cost), "transport_cost": transport, "cost": _round2(stock_cost + transport)}
+			var site: Dictionary = by_site[choice["site_id"]]
+			site["remaining"] -= float(units) / float(choice["efficiency"])
+			site["stops"].append(stop)
+			site["units"] += units
+			site["stock_cost"] = _round2(float(site["stock_cost"]) + stock_cost)
+			site["transport_cost"] = _round2(float(site["transport_cost"]) + transport)
+			stops.append(stop)
+			unassigned -= units
+			units_total += units
+			stock_total += stock_cost
+			transport_total += transport
+		if unassigned > 0:
+			var has_stops := false
+			for site in connected_sites:
+				if site["stops"].size() < int(site["max_stops"]):
+					has_stops = true
+					break
+			var reason := MISS_REASON_LOAD if has_stops else MISS_REASON_STOPS
+			if teams == 0:
+				reason = MISS_REASON_NO_TEAM
+			elif connected_sites.is_empty():
+				reason = MISS_REASON_UNREACHABLE
 			missed.append({"id": customer["id"], "name": customer["name"],
-				"units": demand - units, "reason": reason})
-	return {"teams": teams, "max_stops": max_stops, "max_units": max_units, "requested": candidates.size(),
-		"needed": needed, "stops": stops, "missed": missed, "units": used, "cost": _round2(cost),
-		"customers": candidates}
+				"units": unassigned, "reason": reason})
+	for site in by_site.values():
+		site.erase("remaining")
+	var cost := _round2(stock_total + transport_total)
+	var can_afford := cost == 0.0 or cash >= cost
+	var plan := {"teams": teams, "max_stops": teams * GameData.VEHICLE_STOPS,
+		"max_units": teams * GameData.VEHICLE_CAPACITY, "requested": candidates.size(),
+		"covered": candidates.size() - missed.size(), "needed": needed, "stops": stops, "missed": missed,
+		"units": units_total, "stock_cost": _round2(stock_total), "transport_cost": _round2(transport_total),
+		"cost": cost, "customers": candidates, "sites": by_site, "can_afford": can_afford}
+	var effective := plan.duplicate()
+	if not can_afford:
+		var cash_missed := []
+		for customer in candidates:
+			cash_missed.append({"id": customer["id"], "name": customer["name"],
+				"units": customer["need"], "reason": MISS_REASON_CASH})
+		var empty_sites := {}
+		for site_id in by_site:
+			empty_sites[site_id] = _delivery_site_plan(site_id, int(by_site[site_id]["teams"]))
+		effective.merge({"covered": 0, "units": 0, "stock_cost": 0.0, "transport_cost": 0.0,
+			"cost": 0.0, "stops": [], "missed": cash_missed, "sites": empty_sites}, true)
+	plan["effective"] = effective
+	return plan
 
 
-# Costo del carburante dei giri automatici negli ultimi 7 giorni (voce
-# "scorte" del conto sede: non è mantenimento, ma è costo operativo).
+func hq_road_distance(site_id: String, location_id: String) -> int:
+	return RoadDistance.distance(world_version, site_id, location_id)
+
+
+# Anteprima locale anche per lotti liberi (livello 1); -1 indica assenza
+# di collegamento. Non implica che ci sia capacità nel giro corrente.
+func hq_service_info(site_id: String, location_id: String) -> Dictionary:
+	var distance := hq_road_distance(site_id, location_id)
+	var site: Dictionary = hq_sites.get(site_id, {})
+	var radius := GameData.hq_radius(int(site.get("level", 1))) \
+		if world_version == GameData.CURRENT_WORLD and GameData.HQ_SITES.has(site_id) else 0
+	return {"distance": distance, "efficiency": RoadDistance.efficiency(distance, radius),
+		"transport_cost": RoadDistance.transport_cost(distance), "reachable": distance >= 0, "radius": radius}
+
+
+static func _delivery_site_precedes(a: Dictionary, b: Dictionary) -> bool:
+	if a["efficiency"] != b["efficiency"]:
+		return a["efficiency"] > b["efficiency"]
+	if a["distance"] != b["distance"]:
+		return a["distance"] < b["distance"]
+	if not is_equal_approx(float(a["remaining"]), float(b["remaining"])):
+		return a["remaining"] > b["remaining"]
+	return String(a["site_id"]) < String(b["site_id"])
+
+
+static func _delivery_site_plan(site_id: String, teams: int) -> Dictionary:
+	return {"site_id": site_id, "teams": teams, "max_stops": teams * GameData.VEHICLE_STOPS,
+		"max_units": teams * GameData.VEHICLE_CAPACITY, "stops": [], "units": 0,
+		"stock_cost": 0.0, "transport_cost": 0.0}
+
+
+func _delivery_sites(on_day: int) -> Dictionary:
+	var ids := owned_hq_ids()
+	var delta := int(event_modifiers(on_day)["delivery_team_delta"])
+	var sites := {}
+	for id in ids:
+		sites[id] = _delivery_site_plan(id, _hq_teams(hq_sites[id]))
+	# Il delta è di rete (non per lotto). Riduci in ordine inverso di
+	# catalogo, così un singolo sciopero non toglie una squadra a ogni sede.
+	if delta < 0:
+		for index in range(ids.size() - 1, -1, -1):
+			var id: String = ids[index]
+			var teams := int(sites[id]["teams"])
+			var removed := mini(teams, -delta)
+			sites[id] = _delivery_site_plan(id, teams - removed)
+			delta += removed
+			if delta == 0:
+				break
+	elif delta > 0 and not ids.is_empty():
+		var id: String = ids[0]
+		sites[id] = _delivery_site_plan(id, int(sites[id]["teams"]) + delta)
+	for site in sites.values():
+		site["remaining"] = float(site["max_units"])
+	return sites
+
+
+# Quota trasporti dei giri automatici degli ultimi 7 giorni.
 func hq_delivery_cost_7d() -> float:
-	return float(location_finances(HQ_FINANCE_ID)["stock_cost"])
+	return float(location_finances(HQ_FINANCE_ID)["logistics"])
 
 
 # Installa un distributore sulla locazione SOLO dal magazzino della sede
-# (issue #21): nessun addebito in cassa, serve hq_machines > 0. L'acquisto
-# dei distributori pronti passa da manage_warehouse("buy") nella Sede.
+# (issue #21): nessun addebito in cassa. L'acquisto dei distributori
+# pronti passa da manage_warehouse(site_id, "buy").
 # Compatibilità mondo legacy (v1, senza lotti sede né magazzino): resta
 # l'acquisto storico in cassa a GameData.MACHINE_COST.
-func buy_machine(location_id: String) -> bool:
+func buy_machine(location_id: String, site_id := "") -> bool:
 	var loc := _location(location_id)
 	if loc.is_empty() or not loc["unlocked"]:
 		return false
@@ -1437,11 +1587,12 @@ func buy_machine(location_id: String) -> bool:
 		return false
 	var from_warehouse := world_version == GameData.CURRENT_WORLD
 	if from_warehouse:
-		if hq_machines <= 0:
+		var warehouse := _warehouse_for_install(site_id)
+		if warehouse.is_empty():
 			_log("Nessun distributore in magazzino: acquistane uno nella Sede (Magazzino distributori).")
 			changed.emit()
 			return false
-		hq_machines -= 1
+		hq_sites[warehouse]["machines"] -= 1
 	else:
 		if cash < GameData.MACHINE_COST:
 			_log("Fondi insufficienti per il distributore (€%.2f)." % GameData.MACHINE_COST)
@@ -1544,9 +1695,7 @@ func repair(location_id: String, slot := 0) -> void:
 # bastano per la riparazione in corso la catena si interrompe: la cassa non
 # va mai in negativo (bancarotta). Nessun tecnico => nessun effetto.
 func _auto_repair_technicians() -> void:
-	if hq_technicians <= 0:
-		return
-	var remaining := hq_technicians
+	var remaining := _hq_resource_total("technicians")
 	for loc in locations:
 		if remaining <= 0:
 			return
@@ -1571,72 +1720,51 @@ func _auto_repair_technicians() -> void:
 # --- Simulazione del giorno ------------------------------------------------
 
 # Costo totale delle consegne automatiche del giorno corrente (scorte +
-# carburante), usato solo nel riepilogo del giorno.
+# trasporti), usato solo nel riepilogo del giorno.
 var _day_delivery_cost := 0.0
 
 
-# Rifornimento del mattino entro la capacità aggregata delle squadre.
-# Applica solo scorte e costi; le vendite restano quelle di _simulate_machine.
-# Costruisce inoltre last_delivery_report (v0.8.3): il consuntivo del giro
-# (day, soste, clienti scoperti con ragione in italiano, costo reale). È
-# esposto anche senza squadre purché ci sia una sede; si svuota nei giorni
-# senza sede, così la UI non mostra mai un riepilogo obsoleto.
+# Rifornimento del mattino: applica il sottopiano effettivo e addebita
+# separatamente prodotti (per concessione) e trasporti (conto @sede).
 func _auto_deliver() -> void:
 	_day_delivery_cost = 0.0
-	if hq_site_id.is_empty() or world_version != GameData.CURRENT_WORLD:
-		# Giorno senza sede: nessun giro, nessun consuntivo.
+	if not has_hq():
 		last_delivery_report = {}
 		return
-	var plan := delivery_capacity(day)
-	var customers: Array = plan["customers"]
+	var theoretical := delivery_capacity(day)
+	var plan: Dictionary = theoretical["effective"]
 	var total_cost := float(plan["cost"])
-	var summary := {"day": day, "stops": [], "missed": [], "cost": 0.0}
-	if int(plan["teams"]) <= 0:
-		# Nessuna squadra operativa: nessuno serve nessuno, tutti i clienti
-		# restano scoperti con le unità che avevano richiesto.
-		for customer in customers:
-			summary["missed"].append({"id": String(customer["id"]), "name": String(customer["name"]),
-				"units": int(customer["need"]), "reason": MISS_REASON_NO_TEAM})
-		last_delivery_report = summary
-		if not summary["missed"].is_empty():
-			_log("Consegne: nessuna squadra operativa in sede — nessun cliente servito.")
+	var stock_cost := float(plan["stock_cost"])
+	var transport_cost := float(plan["transport_cost"])
+	last_delivery_report = {"day": day, "stops": plan["stops"], "missed": plan["missed"],
+		"stock_cost": stock_cost, "transport_cost": transport_cost, "cost": total_cost, "sites": plan["sites"]}
+	if not bool(theoretical["can_afford"]):
+		_log("Consegne sospese: servono €%.2f per scorte e trasporti." % float(theoretical["cost"]))
 		return
-	if total_cost > 0.0 and cash < total_cost:
-		# I fondi bloccano tutto il piano: 0 consegne reali, tutti i clienti
-		# scoperti con le unità richieste.
-		for customer in customers:
-			summary["missed"].append({"id": String(customer["id"]), "name": String(customer["name"]),
-				"units": int(customer["need"]), "reason": MISS_REASON_CASH})
-		last_delivery_report = summary
-		_log("Consegne sospese: servono €%.2f per acquistare le scorte." % total_cost)
+	if int(plan["teams"]) == 0 and not plan["missed"].is_empty():
+		_log("Consegne: nessuna squadra operativa in sede - nessun cliente servito.")
 		return
 	for delivery in plan["stops"]:
-		var loc := _location(String(delivery["id"]))
-		var units := int(delivery["units"])
-		var delivered_cost := 0.0
+		var id := String(delivery["id"])
 		for line in delivery["lines"]:
-			# Le unità della fermata vanno alle macchine giuste
-			# (slot indicati dalle linee), non alla macchina unica.
-			var m: Dictionary = machine_at(String(delivery["id"]), int(line["slot"]))
-			if m.is_empty():
-				continue
-			m["stock"] = int(m["stock"]) + int(line["units"])
-			delivered_cost += float(line["cost"])
-		var rec := _finance_record(String(loc["id"]))
-		rec["stock_cost"] = float(rec["stock_cost"]) + delivered_cost
-		_log("Consegna automatica a %s: +%d unità (-€%.2f)." % [loc["name"], units, delivered_cost])
-		summary["stops"].append({"id": String(delivery["id"]), "name": String(delivery["name"]), "units": units})
-	for missed in plan["missed"]:
-		summary["missed"].append({"id": String(missed["id"]), "name": String(missed["name"]),
-			"units": int(missed["units"]), "reason": String(missed["reason"])})
-	summary["cost"] = _round2(total_cost)
-	last_delivery_report = summary
+			var machine := machine_at(id, int(line["slot"]))
+			machine["stock"] = int(machine["stock"]) + int(line["units"])
+		var rec := _finance_record(id)
+		rec["stock_cost"] = _round2(float(rec["stock_cost"]) + float(delivery["stock_cost"]))
+		_log("Consegna automatica a %s: +%d unità (-€%.2f incl. trasporto)." % [
+			delivery["name"], delivery["units"], delivery["cost"]])
 	if not plan["missed"].is_empty():
-		_log("Consegne: %d distributori non coperti del tutto." % plan["missed"].size())
-	if not summary["stops"].is_empty() or not summary["missed"].is_empty():
-		_log("Riepilogo consegne giorno %d: %d soste · %d clienti scoperti · scorte €%.2f." \
-				% [day, summary["stops"].size(), summary["missed"].size(), total_cost])
-	_book_cash("stock_cost", -total_cost)
+		_log("Consegne: %d clienti non coperti del tutto." % plan["missed"].size())
+	if not plan["stops"].is_empty() or not plan["missed"].is_empty():
+		_log("Riepilogo consegne giorno %d: %d soste · %d clienti scoperti · scorte e trasporti €%.2f."
+			% [day, plan["stops"].size(), plan["missed"].size(), total_cost])
+	if total_cost > 0.0:
+		_accounting["stock_cost"] += stock_cost
+		_accounting["logistics"] += transport_cost
+		_update_cash(cash - total_cost)
+	if transport_cost > 0.0:
+		var rec := _finance_record(HQ_FINANCE_ID)
+		rec["logistics"] = _round2(float(rec.get("logistics", 0.0)) + transport_cost)
 	_day_delivery_cost = total_cost
 
 
@@ -2249,17 +2377,16 @@ func forecast_next_day() -> Dictionary:
 		var sales := _location_sales(loc, next_day)
 		for slot in sales:
 			income += float(sales[slot]) * maxf(float(machines[slot]["price"]), 0.01)
-	var deliveries := 0.0
-	if world_version == GameData.CURRENT_WORLD and not hq_site_id.is_empty() \
-			and mini(hq_vehicles, hq_staff) > 0:
-		deliveries = float(delivery_capacity(next_day)["cost"])
+	var delivery_plan := delivery_capacity(next_day) if has_hq() else {}
+	var deliveries := float(delivery_plan.get("cost", 0.0))
+	var transport := float(delivery_plan.get("transport_cost", 0.0))
 	var hq_cost := hq_daily_cost()
-	var repair_count := mini(hq_technicians, broken)
+	var repair_count := mini(_hq_resource_total("technicians"), broken)
 	var repairs := repair_count * GameData.REPAIR_COST
 	var fines := (broken - repair_count) * float(event_modifiers(next_day)["fine_per_broken"])
 	return {
 		"income": income, "hq_cost": hq_cost, "rent": rent,
-		"deliveries": deliveries, "repairs": repairs, "fines": fines,
+		"deliveries": deliveries, "transport": transport, "repairs": repairs, "fines": fines,
 		"delta": income - hq_cost - rent - deliveries - repairs - fines,
 		"neutral": bankrupt or not operating,
 	}
@@ -2492,10 +2619,14 @@ func pending_decisions() -> Array:
 	var stall := stall_indicator()
 	if bool(stall["stuck"]):
 		out.append(_decision("stall", "", "Cassa in stallo: servono €%.2f." % float(stall["needed"]), 90))
-	if hq_machines > 0 and can_install:
+	if _hq_resource_total("machines") > 0 and can_install:
 		out.append(_decision("warehouse", "", "Installa un distributore dal magazzino.", 40))
-	if not hq_site_id.is_empty() and mini(hq_staff, hq_vehicles) == 0:
-		out.append(_decision("hq_no_team", "", "Nessuna squadra consegne operativa.", 30))
+	if has_hq():
+		var teams := 0
+		for id in owned_hq_ids():
+			teams += _hq_teams(hq_sites[id])
+		if teams == 0:
+			out.append(_decision("hq_no_team", "", "Nessuna squadra consegne operativa.", 30))
 	out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 		if a["priority"] != b["priority"]:
 			return a["priority"] > b["priority"]
@@ -2559,13 +2690,17 @@ func stall_indicator() -> Dictionary:
 	var active := 0
 	var selling := false
 	var needed := INF
+	var stored := _hq_resource_total("machines")
 	for loc in locations:
 		if not bool(loc["unlocked"]) or bool(loc["concessione"]["scaduta"]):
 			continue
 		active += 1
 		var machines: Array = loc["machines"] if loc.has("machines") else []
 		if machines.is_empty():
-			needed = minf(needed, (0.0 if hq_machines > 0 else GameData.MACHINE_COST) + _cheapest_restock())
+			var machine_cost := 0.0 if stored > 0 else GameData.MACHINE_COST
+			if world_version == GameData.CURRENT_WORLD and not has_hq():
+				machine_cost += GameData.HQ_LOT_PRICE
+			needed = minf(needed, machine_cost + _cheapest_restock())
 			continue
 		# Locazione con macchine: vende se almeno una non rotta con scorta.
 		for m in machines:
@@ -2581,6 +2716,12 @@ func stall_indicator() -> Dictionary:
 	# C'è almeno una macchina che venderà domani: non c'è stallo.
 	if selling or active == 0:
 		return result
+	# Il manuale non paga trasporto. Un giro automatico parziale può
+	# sbloccare la situazione a minor costo, ma solo pagando l'intero piano.
+	if has_hq():
+		var plan := delivery_capacity(day + 1)
+		if int(plan["units"]) > 0:
+			needed = minf(needed, float(plan["cost"]))
 	# Nessuna macchina vende e non si può pagare l'operazione più economica.
 	if needed == INF or cash >= needed:
 		return result

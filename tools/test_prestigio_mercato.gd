@@ -41,7 +41,7 @@ func _open(game: State, id: String, product: String, stock: int = 80) -> void:
 	var loc := game._location(id)
 	game._activate_concession(loc, 30)
 	loc["concessione"]["canone"] = float(loc["canone_base"])
-	game.hq_machines += 1
+	_fixture_warehouse(game, 1, true)
 	_check(game.buy_machine(id), "installazione fixture: " + id)
 	game.set_product(id, product)
 	game._machine_at(loc, 0)["stock"] = stock
@@ -237,14 +237,26 @@ func _test_pending() -> void:
 	game._location("gym")["machine"]["broken"] = true
 	game._location("office")["concessione"]["scade_al"] = 13
 	game.set_price("factory", 3.0)
-	game.hq_machines = 1
+	_fixture_warehouse(game, 1, false)
 	var snapshot := game._build_snapshot()
 	var pending := game.pending_decisions()
-	_check(pending.size() == 4 and pending[0]["kind"] == "expired" and pending[1]["kind"] == "broken"
-			and pending[2]["kind"] == "expiring" and pending[3]["kind"] == "warehouse", "priorità, scadenze e deduplica")
+	_check(pending.size() == 5 and pending[0]["kind"] == "expired" and pending[1]["kind"] == "broken"
+			and pending[2]["kind"] == "expiring" and pending[3]["kind"] == "warehouse" and pending[4]["kind"] == "hq_no_team", "priorità, scadenze e deduplica")
 	var advice := game.price_advice("factory")
 	_check(advice["too_high"] and advice["ratio"] == 1.5 and not advice["text"].is_empty()
 			and not game.price_advice("unknown")["too_high"]
 			and not game.price_advice("office")["too_high"], "consiglio prezzo")
 	_check(game.daily_briefing()["notes"].has(advice["text"]) and game.pending_decisions() == pending
 			and game._build_snapshot() == snapshot, "note deterministiche, letture senza effetti")
+
+
+# Prepara le scorte di magazzino senza alterare la cassa del test.
+func _fixture_warehouse(game, count: int, add := false) -> void:
+	if game.world_version != GameData.CURRENT_WORLD:
+		return  # Il mondo storico compra il distributore in cassa.
+	var site: Dictionary = game.hq_sites.get_or_add("hq_centro", game._new_hq(1))
+	if add:
+		count += int(site["machines"])
+	if count > 2 * int(site["level"]):
+		site["level"] = ceili(count / 2.0)
+	site["machines"] = count

@@ -307,17 +307,20 @@ const MARKET_INTEL_DAYS := 7
 const MARKET_INTEL_REP_FREE := 75.0
 const WEEKDAYS := ["Lun", "Mar", "Mer", "Gio", "Ven", "Sab", "Dom"]
 const HQ_RESALE_FRACTION := 0.70
+const HQ_LOT_PRICE := 180.0
+const HQ_MAX_LEVEL := 6
+const HQ_RESOURCE_KEYS := ["vehicles", "staff", "technicians", "machines"]
 
-# I lotti fisici stanno in MapData; qui si bilanciano acquisto e costi fissi.
+# I lotti fisici stanno in MapData. L'ordine del catalogo è stabile.
 const HQ_SITES := {
-	# Garage centrale (sede iniziale, issue #21): prezzo e mantenimento più
-	# bassi per far ripagare l'apertura (sede + distributore al magazzino)
-	# alla Stazione sola entro i 30 giorni del bando.
-	"hq_centro": {"name": "Garage centrale", "price": 180.0, "upkeep": 9.0, "vehicles": 1, "staff": 1, "storage": 2, "technicians": 1},
-	"hq_quartiere": {"name": "Deposito di quartiere", "price": 400.0, "upkeep": 8.0, "vehicles": 2, "staff": 2, "storage": 4, "technicians": 2},
-	# Issue #48: staff = vehicles (3 operatori per 3 furgoni): un operatore
-	# senza furgone non può lavorare ma costa lo stipendio.
-	"hq_periferia": {"name": "Capannone periferico", "price": 480.0, "upkeep": 6.0, "vehicles": 3, "staff": 3, "storage": 6, "technicians": 3},
+	"hq_centro": {"name": "Garage centrale"},
+	"hq_quartiere": {"name": "Deposito di quartiere"},
+	"hq_periferia": {"name": "Capannone periferico"},
+	"hq_sud_a": {"name": "Lotto sud A"},
+	"hq_sud_b": {"name": "Lotto sud B"},
+	"hq_sud_c": {"name": "Lotto sud C"},
+	"hq_ovest": {"name": "Lotto ovest"},
+	"hq_est": {"name": "Lotto est"},
 }
 # Unità consegnabili per veicolo in un giro giornaliero (capienza furgone).
 # Issue #38: 160 = due distributori pieni da 80 (MACHINE_CAPACITY).
@@ -330,9 +333,26 @@ const STAFF_HIRE_COST := 25.0
 const STAFF_WAGE := 14.0
 # Tecnici (issue #25): ogni tecnico assunto ripara UNA macchina guasta al
 # giorno (spesa REPAIR_COST a carico della cassa); i posti sono limitati
-# dalla sede ("technicians" in HQ_SITES).
+# dal livello della sede.
 const TECHNICIAN_HIRE_COST := 40.0
 const TECHNICIAN_WAGE := 18.0
+
+static func hq_radius(level: int) -> int:
+	return 20 + 5 * level if level > 0 else 0
+
+
+static func hq_capacity(level: int) -> Dictionary:
+	return {"vehicles": level, "staff": level, "technicians": level,
+		"storage": 2 * level, "radius": hq_radius(level)}
+
+
+static func hq_upkeep(level: int) -> float:
+	return 6.0 + 2.0 * (level - 1) if level > 0 else 0.0
+
+
+static func hq_upgrade_cost(level: int) -> float:
+	return 150.0 * level if level > 0 and level < HQ_MAX_LEVEL else 0.0
+
 
 static func weekday(on_day: int) -> String:
 	return WEEKDAYS[posmod(on_day - 1, WEEKDAYS.size())]

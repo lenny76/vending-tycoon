@@ -162,3 +162,24 @@ Non scrivere i vecchi contatori paralleli: avrebbero due fonti di verità. L'aum
 | Vendita | **Liquidazione locale con conferma e opzione di spostare prima:** libera il lotto anche in urgenza; richiede un riepilogo inequivocabile. | **Si vende solo un lotto vuoto:** nessuna perdita implicita; più passaggi e meno accesso immediato alla cassa. |
 | Finanze | **Storico ricorrente per lotto, cumulativi per impresa:** confronto utile, quadratura unica; serve distinguere lo storico legacy. | **Solo `@sede` unica:** meno dati e UI; non si vede quanto è costato ciascun lotto nei sette giorni. |
 | Prova strada | **Prova per sede/squadra, innocua per la partita:** riusa `DeliveryTrial`; non è un replay perfetto. | **Replay simultaneo di tutta la rete:** utile per diagnosi e spettacolo, ma richiede inventario condiviso, più stati e animazioni; fuori dalla stima. |
+
+---
+
+## Addendum v0.19 — decisioni approvate dal titolare (issue #56)
+
+Il modello «lotti di dimensioni diverse» è stato scartato: **tutti i lotti sede sono 10×6** (stessa grafica), i 3 storici (`hq_centro`, `hq_quartiere`, `hq_periferia`) più 5 nuovi (`hq_sud_a`, `hq_sud_b`, `hq_sud_c`, `hq_ovest`, `hq_est`), prezzo uniforme **€180**. Le sedi hanno **livelli 1–6** (upgrade immediato):
+
+| Livello | Furgoni/Operatori/Tecnici/Magazzino | Raggio | Utenza/g | Upgrade successivo |
+|---|---|---:|---:|---:|
+| 1 | 1/1/1/2 | 25 | €6 | €150 |
+| 2 | 2/2/2/4 | 30 | €8 | €300 |
+| 3 | 3/3/3/6 | 35 | €10 | €450 |
+| 4 | 4/4/4/8 | 40 | €12 | €600 |
+| 5 | 5/5/5/10 | 45 | €14 | €750 |
+| 6 | 6/6/6/12 | 50 | €16 | — |
+
+Capacità: livello per furgoni/operatori/tecnici, 2×livello magazzino; raggio `20 + 5×livello`; utenza `6 + 2×(livello−1)`; upgrade `L→L+1 = €150×L`. Nessun limite al numero di sedi acquistate (decide la cassa). Vendita: 70% di (prezzo base + upgrade pagati) + 70% furgoni/magazzino; operatori/tecnici congedati.
+
+**Distanza stradale (grafo strade, ponti inclusi)**: efficienza a fasce relative al raggio (≤R 100%, ≤1,5R 85%, ≤2R 70%, oltre 55%); costo di trasporto per fermata `€0,50 + €0,04×tile andata+ritorno` (voce contabile «Trasporti»); capacità consumata `unità / efficienza`. Il piano consegne è unico con sottopiani per sede; ogni cliente va alla sede con efficienza migliore tra quelle con posti/soste, con split sullo stesso cliente se necessario. Le previsioni non cambiano formula salvo includere il costo trasporti.
+
+**Risorse per sede** (furgoni/operatori/tecnici/magazzino per lotto), priorità globali, tecnici riparano sulla rete (somma), spostamento risorse gratuito tra sedi con anteprima. Contabilità: `@sede` aggregata + nuova `logistics` in Contabilità/bilancio settimanale (variabili)/previsione/fine partita. Salvataggi **schema 2** con `hq_sites` (`site_id, level, vehicles, staff, technicians, machines`) e migrazione automatica degli snapshot v1 (centro→L1, quartiere→L2, periferia→L3, contatori invariati; nuovi lotti liberi). Restano valide le altre sezioni del documento per: priorità globali, distribuzione rete, tecnici condivisi, consuntivo, avvertenze su backup/slot manuale, elenco test da adattare. Le soglie di espansione rep≥55/5 concessioni **non si applicano più** (nessun limite di acquisto). Lo storico costi per-lotto (`@sede:<id>`) e la fase stradale 2 (ordine soste per vicino più prossimo, terza sede, ecc.) restano rimandati.

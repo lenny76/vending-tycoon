@@ -226,8 +226,10 @@ func _run() -> void:
 	_click(app.menu_settings.get_global_rect().get_center())
 	await process_frame
 	if not app.menu_settings_contents.visible or app.menu_contents.visible or app._volume_sliders.size() != 4 \
-			or not app._volume_sliders.has("musica"):
-		_finish("Impostazioni deve raccogliere i volumi (musica ed effetti) in una schermata separata.")
+			or not app._volume_sliders.has("musica") \
+			or app._musica_toggle == null or app._suoni_toggle == null \
+			or not app._musica_toggle.button_pressed or not app._suoni_toggle.button_pressed:
+		_finish("Impostazioni deve raccogliere volumi (musica ed effetti) e interruttori Musica/Effetti sonori.")
 		return
 	_click(app.menu_settings_back.get_global_rect().get_center())
 	await process_frame
@@ -465,7 +467,9 @@ func _run() -> void:
 		return
 	# Fixture (issue #21): un distributore pronto in magazzino, come dopo
 	# l'acquisto nella Sede → «Magazzino distributori».
-	game.hq_machines += 1
+	if not game.buy_hq("hq_centro") or not game.manage_warehouse("hq_centro", "buy"):
+		_finish("Fixture Stazione: sede e distributore a magazzino necessari.")
+		return
 	app._rebuild_panel()
 	var install_station := _find_button(app.panel, "Installa dal magazzino")
 	if install_station == null or install_station.disabled:
@@ -1109,15 +1113,15 @@ func _run() -> void:
 	await process_frame
 	game.cash = 2000.0
 	game.reputation = 60.0
-	if not game.buy_hq("hq_centro") or not game.manage_hq("buy_van") \
-			or not game.manage_hq("hire"):
+	if not game.buy_hq("hq_centro") or not game.manage_hq("hq_centro", "buy_van") \
+			or not game.manage_hq("hq_centro", "hire"):
 		_finish("Fixture modali (issue #7): impossibile preparare sede e squadra.")
 		return
 	game.sign_agreement("gym")
 	if not bool(game._location("gym")["unlocked"]):
 		_finish("Fixture modali (issue #7): impossibile attivare la concessione Palestra.")
 		return
-	game.manage_warehouse("buy")  # issue #21: distributore pronto in magazzino
+	game.manage_warehouse("hq_centro", "buy")  # issue #21: distributore pronto in magazzino
 	game.buy_machine("gym")
 	if game._location("gym")["machine"] == null:
 		_finish("Fixture modali (issue #7): impossibile installare il distributore.")
@@ -1220,7 +1224,7 @@ func _run() -> void:
 	if not fit_err.is_empty():
 		_finish("Vista Rete Concessioni (issue #7/#43): " + fit_err)
 		return
-	# Scheda Sede: sede posseduta, flotta, stipendi, tecnici e totale 7 gg.
+	# Scheda Sede: elenco delle sedi e costi aggregati.
 	if not _press_network_tab(app, "Sede"):
 		_finish("La vista Rete non espone la scheda «Sede» (issue #43).")
 		return
@@ -1232,12 +1236,12 @@ func _run() -> void:
 	if _modal_has_text(app, "Palestra · Margine"):
 		_finish("La scheda Sede non deve mostrare le righe delle concessioni (issue #43).")
 		return
-	if not _modal_has_text(app, "Sede posseduta: Garage centrale") \
-			or not _modal_has_text(app, "Flotta: 1 furgone") \
-			or not _modal_has_text(app, "Stipendi: 1 operatore") \
-			or not _modal_has_text(app, "Tecnici: 0 tecnici") \
-			or not _modal_has_text(app, "Totale 7 gg (sede, flotta e stipendi): €%.2f" % float(game.hq_cost_7d())):
-		_finish("La scheda Sede deve mostrare sede, flotta, stipendi, tecnici e totale 7 gg (issue #43).")
+	if not _modal_has_text(app, "Garage centrale · Liv. 1") \
+			or not _modal_has_text(app, "Squadre: 1 · €%.2f/giorno" % game.hq_site_daily_cost("hq_centro")) \
+			or not _modal_has_text(app, "Totale 7 gg (sedi, flotta e stipendi): €%.2f" % float(game.hq_cost_7d())) \
+			or not _modal_has_text(app, "Trasporti (7 gg): €%.2f" % game.hq_delivery_cost_7d()) \
+			or _find_button(app.modal_panel, "Gestisci") == null:
+		_finish("La scheda Sede deve mostrare livello, squadre, costi e gestione della sede.")
 		return
 	fit_err = _modal_fit_error(app)
 	if not fit_err.is_empty():
@@ -1291,7 +1295,7 @@ func _run() -> void:
 	# costi «tecnici»), il caso più alto del modal; poi lo si congeda per
 	# non alterare il resto del test.
 	app._hide_modal()
-	if not game.manage_hq("hire_tech"):
+	if not game.manage_hq("hq_centro", "hire_tech"):
 		_finish("Fixture issue #25: impossibile assumere un tecnico per il modal Squadra.")
 		return
 	app._show_hq_site("hq_centro")
@@ -1315,7 +1319,7 @@ func _run() -> void:
 	if not _modal_has_text(app, "Tecnici 1/1"):
 		_finish("Il modal Squadra deve mostrare «Tecnici 1/1» con il tecnico assunto (issue #25).")
 		return
-	if not game.manage_hq("dismiss_tech"):
+	if not game.manage_hq("hq_centro", "dismiss_tech"):
 		_finish("Fixture issue #25: impossibile congedare il tecnico.")
 		return
 
@@ -1352,12 +1356,12 @@ func _run() -> void:
 	if not app.map_home.visible:
 		_finish("Con sede acquistata il tasto «Sede» deve essere visibile (issue #15).")
 		return
-	if app.minimap_view.owned_hq_id != game.hq_site_id:
-		_finish("Il minimappa deve evidenziare la sede possedata (owned_hq_id).")
+	if app.minimap_view.owned_hq_ids != ["hq_centro"]:
+		_finish("La minimappa deve evidenziare la sede posseduta.")
 		return
 	# Vista spostata all'angolo nord-ovest: il tasto deve riportarla sulla sede.
 	app.city_map.center_camera_on(Vector2(0.0, 0.0))
-	var sede_center: Vector2 = app.city_map.hq_site_world_center(game.hq_site_id)
+	var sede_center: Vector2 = app.city_map.hq_site_world_center("hq_centro")
 	if sede_center == Vector2.ZERO:
 		_finish("hq_site_world_center deve trovare la sede acquistata nel layout attivo.")
 		return
@@ -1369,7 +1373,7 @@ func _run() -> void:
 				% [str(sede_center), str(camera_pos)])
 		return
 	# Vendita della sede: il tasto sparisce; al ri-acquisto torna.
-	if not game.sell_hq(game.hq_site_id):
+	if not game.sell_hq("hq_centro"):
 		_finish("Fixture issue #15: vendita della sede non riuscita.")
 		return
 	await process_frame
@@ -1382,6 +1386,10 @@ func _run() -> void:
 	await process_frame
 	if not app.map_home.visible:
 		_finish("Dopo il ri-acquisto il tasto «Sede» deve tornare visibile (issue #15).")
+		return
+	var multi_error: String = await _test_multi_hq_layout(app, game)
+	if not multi_error.is_empty():
+		_finish("#56: " + multi_error)
 		return
 
 	# --- Multi-distributore per locazione (issue #12/#21/#22) -------------------
@@ -1424,7 +1432,7 @@ func _run() -> void:
 	if not _panel_has_text(app, "non coperto"):
 		_finish("Senza distributori la domanda va evidenziata come «non coperto» (issue #12).")
 		return
-	if int(game.hq_machines) != 0:
+	if int(game.hq_offer("hq_centro")["resources"]["machines"]) != 0:
 		_finish("Fixture issue #12: il magazzino dovrebbe essere vuoto.")
 		return
 	var install_wh0 := _find_button(app.panel, "Installa dal magazzino")
@@ -1441,7 +1449,7 @@ func _run() -> void:
 		_finish("A magazzino vuoto il pannello deve rimandare all'acquisto dalla Sede (issue #21).")
 		return
 	# Acquisto dalla Sede → «Magazzino distributori» e installazione gratuita.
-	if not game.manage_warehouse("buy"):
+	if not game.manage_warehouse("hq_centro", "buy"):
 		_finish("Fixture issue #21: impossibile caricare il magazzino.")
 		return
 	await process_frame
@@ -1450,9 +1458,9 @@ func _run() -> void:
 		_finish("Con una macchina a magazzino il pannello deve offrire «Installa dal magazzino (1 disponibili)» (issue #21).")
 		return
 	var cash_gym: float = game.cash
-	var wh_before := int(game.hq_machines)
+	var wh_before := int(game.hq_offer("hq_centro")["resources"]["machines"])
 	install_wh.pressed.emit()
-	if game.machine_count("gym") != 1 or int(game.hq_machines) != wh_before - 1:
+	if game.machine_count("gym") != 1 or int(game.hq_offer("hq_centro")["resources"]["machines"]) != wh_before - 1:
 		_finish("La CTA magazzino deve installare la macchina pronta (issue #21).")
 		return
 	if not is_equal_approx(game.cash, cash_gym):
@@ -1464,7 +1472,7 @@ func _run() -> void:
 
 	# Secondo slot (issue #21): nuovo acquisto dal magazzino e installazione
 	# gratuita fino a k=max; a limite la CTA di installazione sparisce.
-	if not game.manage_warehouse("buy"):
+	if not game.manage_warehouse("hq_centro", "buy"):
 		_finish("Fixture issue #21: impossibile ricaricare il magazzino.")
 		return
 	await process_frame
@@ -1474,7 +1482,7 @@ func _run() -> void:
 		return
 	var cash_wh: float = game.cash
 	install_wh2.pressed.emit()
-	if game.machine_count("gym") != 2 or int(game.hq_machines) != 0:
+	if game.machine_count("gym") != 2 or int(game.hq_offer("hq_centro")["resources"]["machines"]) != 0:
 		_finish("La CTA magazzino deve installare la macchina pronta (issue #21).")
 		return
 	if not is_equal_approx(game.cash, cash_wh):
@@ -1566,7 +1574,7 @@ func _run() -> void:
 	# distributore in magazzino SENZA rimborso in cassa e il pannello resta
 	# persistente (rievocato dopo l'azione, slot adattato).
 	var cash_before_rm: float = game.cash
-	var wh_before_rm := int(game.hq_machines)
+	var wh_before_rm := int(game.hq_offer("hq_centro")["resources"]["machines"])
 	var remove12 := _find_button(app.panel, "Rimuovi distributore")
 	if remove12 == null:
 		_finish("Con k>0 il pannello deve offrire «Rimuovi distributore» (issue #12).")
@@ -1604,7 +1612,7 @@ func _run() -> void:
 	if not is_equal_approx(game.cash, cash_before_rm):
 		_finish("La rimozione non deve rimborsare nulla in cassa: il distributore torna in magazzino (issue #22).")
 		return
-	if int(game.hq_machines) != wh_before_rm + 1:
+	if int(game.hq_offer("hq_centro")["resources"]["machines"]) != wh_before_rm + 1:
 		_finish("Il distributore rimosso deve tornare in magazzino (issue #22).")
 		return
 	if app._selected_slot != 0:
@@ -1616,7 +1624,7 @@ func _run() -> void:
 
 	# Limite di slot (issue #12): si arriva a k=max e oltre non si può andare.
 	# La reinstallazione riusa il distributore tornato in magazzino (issue #21).
-	if int(game.hq_machines) != 1:
+	if int(game.hq_offer("hq_centro")["resources"]["machines"]) != 1:
 		_finish("Fixture issue #22: il distributore rimosso dovrebbe essere in magazzino.")
 		return
 	if not game.buy_machine("gym"):
@@ -1706,8 +1714,11 @@ func _run() -> void:
 	if not app.city_map._popups.is_empty():
 		_finish("clear_popups deve svuotare i pop-up (issue #18).")
 		return
-	app.city_map.show_delivery_stops([{"id": "gym", "name": "Palestra", "units": 3}])
-	if app.city_map._stop_van_ids.size() != 1 or String(app.city_map._stop_van_ids[0]) != "gym":
+	app.city_map.show_delivery_stops([{"id": "gym", "name": "Palestra", "units": 3, "site_id": "hq_centro"},
+		{"id": "station", "name": "Stazione", "units": 2, "site_id": "hq_est"}])
+	if app.city_map._stop_van_ids != ["gym", "station"] \
+			or app.city_map._stop_van_accents["gym"] != CityMapScript.HQ_COLS["hq_centro"] \
+			or app.city_map._stop_van_accents["station"] != CityMapScript.HQ_COLS["hq_est"]:
 		_finish("show_delivery_stops deve registrare la fermata del furgone (issue #18).")
 		return
 	if float(app.city_map._stop_van_timer) <= 0.0:
@@ -1896,7 +1907,7 @@ func _test_eventi_citta(app, game) -> String:
 	game.day = inflation_day
 	game.cash = 6000.0
 	game.sign_agreement("gym")
-	if not game.buy_hq("hq_centro") or not game.manage_warehouse("buy") \
+	if not game.buy_hq("hq_centro") or not game.manage_warehouse("hq_centro", "buy") \
 			or not game.buy_machine("gym"):
 		return "#31: sede, concessione e macchina necessarie per le scorte."
 	var water := GameData.product_by_id("water")
@@ -2120,7 +2131,7 @@ func _test_gazzetta_dati_citta(app, game) -> String:
 	if not hq_bought or not game._location("factory")["unlocked"] or not game._location("gym")["unlocked"]:
 		return "Fixture Gazzetta: sede, fabbrica e palestra necessarie."
 	for lid in ["factory", "factory", "gym"]:
-		if not game.manage_warehouse("buy") or not game.buy_machine(lid):
+		if not game.manage_warehouse("hq_centro", "buy") or not game.buy_machine(lid):
 			return "Fixture Gazzetta: installazione distributore non riuscita."
 	game.set_product("factory", "coffee", 1)
 	game.restock("factory", 1)
@@ -2187,7 +2198,7 @@ func _test_gazzetta_dati_citta(app, game) -> String:
 	for button in [app.next_day, app.btn_gazette, app.gazette_badge, app.btn_menu]:
 		if not app.hud_top_band.get_global_rect().encloses(button.get_global_rect()) or not vp.encloses(button.get_global_rect()):
 			return "HUD portrait: azione o badge fuori barra."
-	for i in [1, 2, 3, 4, 0]:
+	for i in [1, 2, 3, 4, 5, 0]:
 		var chip: Button = app.data_chips[i]
 		var bounds := chip.get_global_rect()
 		if bounds.size.y < 44 or not vp.encloses(bounds) or bounds.intersects(app.minimap_panel.get_global_rect()) \
@@ -2204,6 +2215,9 @@ func _test_gazzetta_dati_citta(app, game) -> String:
 			return "#34: lo strato Scorte non evidenzia il guasto."
 		if i == 4 and app.city_map._overlay_values["gym"] != 20.0:
 			return "#34: lo strato Usura non usa la condizione media."
+		if i == 5 and (app.city_map._overlay_values.has("school")
+				or app.city_map._overlay_values["gym"] != game.hq_service_info("hq_centro", "gym")["efficiency"]):
+			return "#56: Distanza deve usare l'efficienza stradale, solo per le concessioni sbloccate."
 	app.btn_gazette.pressed.emit()
 	await process_frame
 	await process_frame
@@ -2264,19 +2278,20 @@ func _test_distributori_contabilita_previsione(app, game) -> String:
 		return "#37: senza concessioni la previsione deve essere neutra."
 	game.cash = 6000.0
 	game.reputation = 80.0
-	if not game.buy_hq("hq_centro") or not game.manage_hq("buy_van") or not game.manage_hq("hire"):
+	if not game.buy_hq("hq_centro") or not game.manage_hq("hq_centro", "buy_van") or not game.manage_hq("hq_centro", "hire"):
 		return "Fixture UI: sede e squadra non disponibili."
 	game.sign_agreement("gym")
 	game.sign_agreement("office")
 	game.submit_bid("station", game.rival_bid("station"))
 	for lid in ["gym", "gym", "station"]:
-		if not game.manage_warehouse("buy"):
+		if not game.manage_warehouse("hq_centro", "buy"):
 			return "Fixture UI: acquisto del distributore non riuscito."
 		game.buy_machine(lid)
 	if game.machine_count("gym") != 2 or game.machine_count("station") != 1 \
-			or not game.manage_warehouse("buy"):
+			or not game.manage_warehouse("hq_centro", "buy"):
 		return "Fixture UI: servono tre distributori e una riserva in magazzino."
-	game.restock("gym", 0)
+	# Il primo giro rifornisce uno slot, così contabilità, grafico e fine
+	# partita hanno una quota trasporti realmente addebitata.
 	game.restock("gym", 1)
 	game.restock("station")
 	game.advance_day()
@@ -2299,6 +2314,8 @@ func _test_distributori_contabilita_previsione(app, game) -> String:
 			["consegne ", "deliveries"], ["riparazioni ", "repairs"]]:
 		if not ("%s€%.2f" % [part[0], forecast[part[1]]]) in tip:
 			return "#37: dettaglio della previsione mancante: " + String(part[1])
+	if float(forecast["transport"]) <= 0.0 or not "(di cui trasporti €%.2f)" % forecast["transport"] in tip:
+		return "#56: la previsione deve esplicitare la quota trasporti già inclusa nelle consegne."
 
 	app._show_network()
 	await process_frame
@@ -2352,6 +2369,10 @@ func _test_distributori_contabilita_previsione(app, game) -> String:
 		price_tooltip = price_tooltip or (line.text == "Prezzo:" and "(listino / prezzo)" in line.tooltip_text)
 	if not demand_tooltip or not price_tooltip:
 		return "#37: tooltip di formula mancanti nel pannello distributore."
+	var service: Dictionary = game.hq_service_info("hq_centro", "gym")
+	if not _panel_has_text(app, "Garage centrale · %d tile · efficienza %d%% · trasporto €%.2f/fermata" % [
+			service["distance"], roundi(float(service["efficiency"]) * 100.0), service["transport_cost"]]):
+		return "#56: distanza, efficienza o trasporto non corrispondono al servizio della sede."
 	app._hide_panel()
 	app._on_district_clicked("school")
 	var bid_forecast := _modal_label_with(app, "vendite/giorno")
@@ -2389,8 +2410,21 @@ func _test_distributori_contabilita_previsione(app, game) -> String:
 			or not _modal_has_text(app, "Media giornaliera · Entrate €%.2f · Uscite €%.2f" % [
 					summary["avg_income"], summary["avg_expenses"]]) \
 			or not _modal_has_text(app, "Scorte €%.2f" % summary["stock_cost"]) \
+			or float(summary["logistics"]) <= 0.0 \
+			or not _modal_has_text(app, "Trasporti €%.2f" % summary["logistics"]) \
+			or not _modal_has_text(app, "Costi variabili: di cui Trasporti €%.2f" % game.weekly_balance()["logistics"]) \
 			or not _modal_has_text(app, "Distributori €%.2f" % summary["invest_detail"]["invest_machine"]):
 		return "#40: totali, dettaglio, risultato o media incoerenti."
+	var chart := app.modal_panel.find_child("WeeklyBalanceChart", true, false) as Control
+	var logged_day := false
+	for index in game.weekly_balance()["days"].size():
+		var row: Dictionary = game.weekly_balance()["days"][index]
+		if float(row["logistics"]) > 0.0:
+			var plot: Rect2 = chart.get("_plot")
+			var point := plot.position + Vector2(plot.size.x * (index + 0.5) / 7.0, 0)
+			logged_day = "Trasporti inclusi nei costi variabili: €%.2f" % row["logistics"] in chart._get_tooltip(point)
+	if not logged_day:
+		return "#56: il grafico non mostra il trasporto incluso nel netto della giornata."
 	for omitted in ["Rivendite/rimborsi €", "Riparazioni/manutenzione €", "Tecnici €"]:
 		if _modal_has_text(app, omitted):
 			return "#40: una voce a zero non è stata omessa: " + omitted
@@ -2426,10 +2460,98 @@ func _test_distributori_contabilita_previsione(app, game) -> String:
 	return ""
 
 
+func _test_multi_hq_layout(app, game) -> String:
+	game.cash = 3000.0
+	if not game.buy_hq("hq_est"):
+		return "impossibile preparare la seconda sede."
+	if app.map_home.text != "Sedi (2)" or app.minimap_view.owned_hq_ids != ["hq_centro", "hq_est"]:
+		return "il tasto Sedi e i marker non mostrano entrambe le sedi."
+	for vp_size in [Vector2i(1280, 720), Vector2i(430, 930)]:
+		root.size = vp_size
+		await process_frame
+		await process_frame
+		app.map_home.pressed.emit()
+		await process_frame
+		await process_frame
+		var selector := _find_button(app.modal_panel, "Inquadra · Lotto est")
+		if selector == null or _find_button(app.modal_panel, "Inquadra · Garage centrale") == null:
+			return "il selettore Inquadra non elenca entrambe le sedi."
+		var portrait: bool = vp_size.x < vp_size.y
+		var fit := _portrait_modal_error(app, false, false) if portrait else _modal_fit_error(app)
+		if not fit.is_empty():
+			return "selettore Sedi: " + fit
+		selector.pressed.emit()
+		var site_center: Vector2 = app.city_map.hq_site_world_center("hq_est")
+		if app.modal_panel.visible or not app.city_map.camera_world_view().has_point(site_center):
+			return "Inquadra deve chiudere il selettore e mostrare il lotto scelto."
+		app._show_network()
+		app._on_network_tab_pressed(2)
+		await process_frame
+		await process_frame
+		fit = _portrait_modal_error(app, false, false) if portrait else _modal_fit_error(app)
+		if not fit.is_empty():
+			return "elenco sedi: " + fit
+		var manage: Button
+		for node in app.modal_panel.find_children("*", "Button", true, false):
+			if node.accessibility_name == "Gestisci Lotto est":
+				manage = node as Button
+		if manage == null or not _modal_has_text(app, "Garage centrale · Liv. 1") \
+				or not _modal_has_text(app, "Lotto est · Liv. 1"):
+			return "Rete → Sede deve elencare entrambi i lotti e le azioni Gestisci."
+		manage.pressed.emit()
+		await process_frame
+		await process_frame
+		if not _modal_has_text(app, "Lotto est"):
+			return "Gestisci non apre il lotto selezionato."
+		fit = _portrait_modal_error(app, false, false) if portrait else _modal_fit_error(app)
+		if not fit.is_empty():
+			return "gestione sede: " + fit
+		app._show_hq_move("hq_est", "hq_centro")
+		await process_frame
+		await process_frame
+		fit = _portrait_modal_error(app) if portrait else _modal_fit_error(app)
+		if not fit.is_empty():
+			return "spostamento risorse: " + fit
+		app._hide_modal()
+	root.size = Vector2i(1280, 720)
+	await process_frame
+	game.sign_agreement("gym")
+	# La fixture del rinnovo poco sopra lascia la Palestra scaduta: qui serve
+	# una concessione attiva per vedere le azioni sugli slot nel pannello.
+	game._location("gym")["concessione"]["scaduta"] = false
+	if not game.manage_warehouse("hq_centro", "buy") or not game.manage_warehouse("hq_est", "buy"):
+		return "fixture scelta magazzino: nessun distributore pronto."
+	var gym_before: int = game.machine_count("gym")
+	app._on_machine_clicked("gym")
+	await process_frame
+	await process_frame
+	# Il pulsante riporta i distributori disponibili: «Installa dal magazzino (2 disponibili)».
+	var install_btn := _find_button(app.panel, "Installa dal magazzino")
+	if install_btn == null or install_btn.disabled:
+		return "manca l'installazione dallo slot."
+	_click(install_btn.get_global_rect().get_center())
+	if not app.modal_panel.visible:
+		install_btn.pressed.emit()
+	await process_frame
+	await process_frame
+	var usa := _find_button(app.modal_panel, "Lotto est")
+	if usa == null:
+		return "il selettore del magazzino non propone Lotto est."
+	_click(usa.get_global_rect().get_center())
+	if game.machine_count("gym") != gym_before + 1:
+		usa.pressed.emit()
+	if game.machine_count("gym") != gym_before + 1 \
+			or game.hq_offer("hq_est")["resources"]["machines"] != 0 \
+			or game.hq_offer("hq_centro")["resources"]["machines"] != 1:
+		return "lo slot deve consumare un distributore solo dal magazzino scelto (gym=%d/%d est=%d centro=%d modal=%s log=%s)." % [game.machine_count("gym"), gym_before, int(game.hq_offer("hq_est")["resources"]["machines"]), int(game.hq_offer("hq_centro")["resources"]["machines"]), str(app.modal_panel.visible), (str(game.log_lines.back()) if not game.log_lines.is_empty() else "")]
+	app._hide_panel()
+	return ""
+
+
 func _test_bancarotta(app, game) -> String:
 	# Cassa pari ai costi reali (sede e canoni): il giorno li paga e chiude
 	# a zero. Il core non addebita spese maggiori della cassa disponibile.
-	if not game.manage_hq("sell_van") or not game.manage_hq("hire_tech"):
+	if not game.manage_hq("hq_centro", "sell_van") or not game.manage_hq("hq_centro", "hire_tech"):
 		return "Fixture bancarotta: gestione della squadra non riuscita."
 	game.repair("station")
 	for loc in game.locations:
@@ -2461,6 +2583,7 @@ func _test_bancarotta(app, game) -> String:
 			or not _modal_has_text(app, "Valore residuo stimato: €%.2f" % summary["residual_value"]) \
 			or not _modal_has_text(app, "Rivendite/rimborsi €%.2f" % summary["resale"]) \
 			or not _modal_has_text(app, "Riparazioni/manutenzione €%.2f" % summary["maintenance"]) \
+			or not _modal_has_text(app, "Trasporti €%.2f" % summary["logistics"]) \
 			or not _modal_has_text(app, "Tecnici €%.2f" % summary["invest_detail"]["invest_techs"]):
 		return "#39: statistiche finali incoerenti con accounting_summary()."
 	var fit := _modal_fit_error(app)

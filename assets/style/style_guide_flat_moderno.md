@@ -256,3 +256,17 @@ mappa** (sostituiti dagli PNG sopra).
   960×720, glifi 72×18); vignetta statica applicata dal menu.
   Le brevi dissolvenze non spostano i bersagli; niente loop sul menu.
   `VT_REDUCE_MOTION=1` disattiva le transizioni cosmetiche dell'interfaccia.
+
+## Sedi per livello (issue #56)
+
+- `assets/ui/sedi_livelli.svg` è il sorgente editabile; il PNG RGBA omonimo è
+  l'atlante Godot 432×72: sei celle da 72×72, livelli 1→6 da sinistra a
+  destra (frame 0→5). Il garage lascia più spazio libero; anche il campus
+  conserva almeno 4 px trasparenti intorno alla sagoma e all'ombra.
+- Vista zenitale, spigoli arrotondati, tetti chiari a 2–3 toni, facciate
+  sud più scure e ombra morbida verso SE (`#0A0E16`, ~26%). Cemento
+  neutro, vetrate azzurre, solare blu scuro e verde tenue: l'accento della
+  sede resta a recinzione, cartello e label disegnati da CityMap.
+- A 40–65 px il livello si legge dall'ingombro, dal numero di baie (1→6)
+  e dalla sagoma degli uffici, fino al campus vetrato con parcheggio. I
+  dettagli sul tetto sono secondari; niente contorni neri, testo o emoji.

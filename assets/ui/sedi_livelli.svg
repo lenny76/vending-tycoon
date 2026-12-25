@@ -1,0 +1,554 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="432" height="72" viewBox="0 0 432 72">
+  <defs>
+    <linearGradient id="roof" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#E2E6EC"/>
+      <stop offset="1" stop-color="#C9CED6"/>
+    </linearGradient>
+    <linearGradient id="deck" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#D7DDE5"/>
+      <stop offset="1" stop-color="#BFC7D2"/>
+    </linearGradient>
+    <linearGradient id="wall" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#A7ADB6"/>
+      <stop offset="1" stop-color="#838F9E"/>
+    </linearGradient>
+    <linearGradient id="office-wall" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#A0ADBA"/>
+      <stop offset="1" stop-color="#7D8D9D"/>
+    </linearGradient>
+    <linearGradient id="steel" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#A7B4C3"/>
+      <stop offset="1" stop-color="#7D90A4"/>
+    </linearGradient>
+    <linearGradient id="glass" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ACD6EB"/>
+      <stop offset="0.5" stop-color="#8FC4E2"/>
+      <stop offset="1" stop-color="#629CB9"/>
+    </linearGradient>
+    <linearGradient id="solar" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#436078"/>
+      <stop offset="1" stop-color="#293C54"/>
+    </linearGradient>
+    <linearGradient id="paving" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#B8BEC6"/>
+      <stop offset="1" stop-color="#A7ADB6"/>
+    </linearGradient>
+    <linearGradient id="asphalt" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#788493"/>
+      <stop offset="1" stop-color="#667283"/>
+    </linearGradient>
+    <linearGradient id="garden" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#AABF9F"/>
+      <stop offset="1" stop-color="#809D7B"/>
+    </linearGradient>
+    <linearGradient id="tree" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#A1BA90"/>
+      <stop offset="1" stop-color="#628666"/>
+    </linearGradient>
+    <linearGradient id="tank" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#E2E6EC"/>
+      <stop offset="1" stop-color="#A5B0BD"/>
+    </linearGradient>
+  </defs>
+  <g id="livello-1-garage" transform="translate(0 0)">
+    <g id="ombre-1">
+      <rect x="15.95" y="18.6" width="40.8" height="37.8" rx="5.06" fill="#0A0E16" opacity="0.013"/>
+      <rect x="16.43" y="19.08" width="39.84" height="36.84" rx="4.75" fill="#0A0E16" opacity="0.018"/>
+      <rect x="16.91" y="19.56" width="38.88" height="35.88" rx="4.44" fill="#0A0E16" opacity="0.026"/>
+      <rect x="17.39" y="20.04" width="37.92" height="34.92" rx="4.12" fill="#0A0E16" opacity="0.038"/>
+      <rect x="17.87" y="20.52" width="36.96" height="33.96" rx="3.81" fill="#0A0E16" opacity="0.049"/>
+      <rect x="18.35" y="21" width="36" height="33" rx="3.5" fill="#0A0E16" opacity="0.067"/>
+      <rect x="18.83" y="21.48" width="35.04" height="32.04" rx="3.19" fill="#0A0E16" opacity="0.083"/>
+    </g>
+    <g id="magazzino-1">
+      <rect x="17" y="22" width="36" height="30" rx="3.08" fill="url(#wall)"/>
+      <rect x="18.5" y="40" width="33" height="2.4" rx="1.1" fill="#697787" opacity="0.52"/>
+    <g id="baia-1-1">
+      <rect x="26.5" y="43" width="17" height="7.5" rx="1.5" fill="#3C4A5E"/>
+      <rect x="27.5" y="44.2" width="15" height="4.9" rx="0.8" fill="url(#steel)"/>
+      <rect x="27.7" y="45.85" width="14.6" height="0.85" rx="0.4" fill="#3C4A5E" opacity="0.57"/>
+      <rect x="27.7" y="47.95" width="14.6" height="0.85" rx="0.4" fill="#3C4A5E" opacity="0.57"/>
+    </g>
+      <rect x="17" y="19" width="36" height="22" rx="3.08" fill="url(#roof)"/>
+      <rect x="19" y="21" width="32" height="18" rx="1.48" fill="url(#deck)"/>
+      <rect x="20.08" y="20" width="29.84" height="1.35" rx="0.67" fill="#F5F7FA" opacity="0.63"/>
+      <rect x="20.08" y="39" width="29.84" height="1.5" rx="0.75" fill="#A7ADB6" opacity="0.72"/>
+    </g>
+  </g>
+  <g id="livello-2-deposito" transform="translate(72 0)">
+    <g id="ombre-2">
+      <rect x="8.95" y="14.6" width="43.8" height="45.8" rx="5.56" fill="#0A0E16" opacity="0.013"/>
+      <rect x="9.43" y="15.08" width="42.84" height="44.84" rx="5.25" fill="#0A0E16" opacity="0.018"/>
+      <rect x="9.91" y="15.56" width="41.88" height="43.88" rx="4.94" fill="#0A0E16" opacity="0.026"/>
+      <rect x="10.39" y="16.04" width="40.92" height="42.92" rx="4.62" fill="#0A0E16" opacity="0.038"/>
+      <rect x="10.87" y="16.52" width="39.96" height="41.96" rx="4.31" fill="#0A0E16" opacity="0.049"/>
+      <rect x="11.35" y="17" width="39" height="41" rx="4" fill="#0A0E16" opacity="0.067"/>
+      <rect x="11.83" y="17.48" width="38.04" height="40.04" rx="3.69" fill="#0A0E16" opacity="0.083"/>
+      <rect x="45.95" y="27.6" width="17.8" height="28.8" rx="3.86" fill="#0A0E16" opacity="0.013"/>
+      <rect x="46.43" y="28.08" width="16.84" height="27.84" rx="3.55" fill="#0A0E16" opacity="0.018"/>
+      <rect x="46.91" y="28.56" width="15.88" height="26.88" rx="3.24" fill="#0A0E16" opacity="0.026"/>
+      <rect x="47.39" y="29.04" width="14.92" height="25.92" rx="2.92" fill="#0A0E16" opacity="0.038"/>
+      <rect x="47.87" y="29.52" width="13.96" height="24.96" rx="2.61" fill="#0A0E16" opacity="0.049"/>
+      <rect x="48.35" y="30" width="13" height="24" rx="2.3" fill="#0A0E16" opacity="0.067"/>
+      <rect x="48.83" y="30.48" width="12.04" height="23.04" rx="1.99" fill="#0A0E16" opacity="0.083"/>
+    </g>
+    <g id="ufficio-2">
+      <rect x="46" y="31" width="14" height="22" rx="2.1" fill="url(#office-wall)"/>
+      <rect x="46.9" y="43" width="12.2" height="2.9" rx="1.2" fill="#64798C" opacity="0.6"/>
+      <rect x="47.7" y="46" width="10.6" height="5.6" rx="1.3" fill="#3C4A5E"/>
+      <rect x="48.9" y="47.1" width="8.2" height="3.3999999999999995" rx="0.65" fill="url(#glass)"/>
+      <rect x="46" y="27" width="14" height="17" rx="2.1" fill="url(#roof)"/>
+      <rect x="48" y="29" width="10" height="13" rx="1" fill="url(#deck)"/>
+      <rect x="48.1" y="28" width="9.8" height="1.35" rx="0.67" fill="#F5F7FA" opacity="0.63"/>
+      <rect x="48.1" y="42" width="9.8" height="1.5" rx="0.75" fill="#A7ADB6" opacity="0.72"/>
+    </g>
+    <g id="magazzino-2">
+      <rect x="10" y="18" width="39" height="38" rx="4.0600000000000005" fill="url(#wall)"/>
+      <rect x="11.5" y="43" width="36" height="2.4" rx="1.1" fill="#697787" opacity="0.52"/>
+    <g id="baia-2-1">
+      <rect x="15.05" y="46" width="13.4" height="8.5" rx="1.5" fill="#3C4A5E"/>
+      <rect x="16.05" y="47.2" width="11.4" height="5.9" rx="0.8" fill="url(#steel)"/>
+      <rect x="16.25" y="49.23" width="11" height="0.85" rx="0.4" fill="#3C4A5E" opacity="0.57"/>
+      <rect x="16.25" y="51.61" width="11" height="0.85" rx="0.4" fill="#3C4A5E" opacity="0.57"/>
+    </g>
+    <g id="baia-2-2">
+      <rect x="30.55" y="46" width="13.4" height="8.5" rx="1.5" fill="#3C4A5E"/>
+      <rect x="31.55" y="47.2" width="11.4" height="5.9" rx="0.8" fill="url(#steel)"/>
+      <rect x="31.75" y="49.23" width="11" height="0.85" rx="0.4" fill="#3C4A5E" opacity="0.57"/>
+      <rect x="31.75" y="51.61" width="11" height="0.85" rx="0.4" fill="#3C4A5E" opacity="0.57"/>
+    </g>
+      <rect x="10" y="15" width="39" height="29" rx="4.0600000000000005" fill="url(#roof)"/>
+      <rect x="12" y="17" width="35" height="25" rx="2.4600000000000004" fill="url(#deck)"/>
+      <rect x="14.06" y="16" width="30.88" height="1.35" rx="0.67" fill="#F5F7FA" opacity="0.63"/>
+      <rect x="14.06" y="42" width="30.88" height="1.5" rx="0.75" fill="#A7ADB6" opacity="0.72"/>
+    </g>
+    <g id="lucernario-2">
+      <rect x="20.7" y="26" width="19" height="7" rx="2" fill="#0A0E16" opacity="0.17"/>
+      <rect x="20" y="25" width="19" height="7" rx="1.3" fill="#3C4A5E"/>
+      <rect x="21.2" y="26.1" width="7.75" height="4.8" rx="0.65" fill="url(#glass)"/>
+      <rect x="30.05" y="26.1" width="7.75" height="4.8" rx="0.65" fill="url(#glass)"/>
+    </g>
+  </g>
+  <g id="livello-3-capannone" transform="translate(144 0)">
+    <g id="ombre-3">
+      <rect x="6.95" y="14.6" width="51.8" height="44.8" rx="5.56" fill="#0A0E16" opacity="0.013"/>
+      <rect x="7.43" y="15.08" width="50.84" height="43.84" rx="5.25" fill="#0A0E16" opacity="0.018"/>
+      <rect x="7.91" y="15.56" width="49.88" height="42.88" rx="4.94" fill="#0A0E16" opacity="0.026"/>
+      <rect x="8.39" y="16.04" width="48.92" height="41.92" rx="4.62" fill="#0A0E16" opacity="0.038"/>
+      <rect x="8.87" y="16.52" width="47.96" height="40.96" rx="4.31" fill="#0A0E16" opacity="0.049"/>
+      <rect x="9.35" y="17" width="47" height="40" rx="4" fill="#0A0E16" opacity="0.067"/>
+      <rect x="9.83" y="17.48" width="46.04" height="39.04" rx="3.69" fill="#0A0E16" opacity="0.083"/>
+      <rect x="48.95" y="21.6" width="17.8" height="31.8" rx="3.86" fill="#0A0E16" opacity="0.013"/>
+      <rect x="49.43" y="22.08" width="16.84" height="30.84" rx="3.55" fill="#0A0E16" opacity="0.018"/>
+      <rect x="49.91" y="22.56" width="15.88" height="29.88" rx="3.24" fill="#0A0E16" opacity="0.026"/>
+      <rect x="50.39" y="23.04" width="14.92" height="28.92" rx="2.92" fill="#0A0E16" opacity="0.038"/>
+      <rect x="50.87" y="23.52" width="13.96" height="27.96" rx="2.61" fill="#0A0E16" opacity="0.049"/>
+      <rect x="51.35" y="24" width="13" height="27" rx="2.3" fill="#0A0E16" opacity="0.067"/>
+      <rect x="51.83" y="24.48" width="12.04" height="26.04" rx="1.99" fill="#0A0E16" opacity="0.083"/>
+    </g>
+    <g id="corte-3">
+      <rect x="9" y="46" width="54" height="15" rx="3.4" fill="url(#paving)"/>
+      <rect x="48" y="52" width="7" height="7" rx="2.4" fill="url(#asphalt)"/>
+      <rect x="56" y="47" width="7" height="14" rx="2.66" fill="url(#garden)"/>
+      <circle cx="60" cy="51.9" r="2.5" fill="#0A0E16" opacity="0.2"/>
+      <circle cx="59.3" cy="51" r="2.5" fill="url(#tree)"/>
+      <circle cx="58.775" cy="50.275" r="1.075" fill="#D6E4C9" opacity="0.44"/>
+    </g>
+    <g id="magazzino-3">
+      <rect x="8" y="18" width="47" height="37" rx="3.9200000000000004" fill="url(#wall)"/>
+      <rect x="9.5" y="42" width="44" height="2.4" rx="1.1" fill="#697787" opacity="0.52"/>
+    <g id="baia-3-1">
+      <rect x="13.05" y="45" width="10.9" height="8.5" rx="1.5" fill="#3C4A5E"/>
+      <rect x="14.05" y="46.2" width="8.9" height="5.9" rx="0.8" fill="url(#steel)"/>
+      <rect x="14.25" y="48.23" width="8.5" height="0.85" rx="0.4" fill="#3C4A5E" opacity="0.57"/>
+      <rect x="14.25" y="50.61" width="8.5" height="0.85" rx="0.4" fill="#3C4A5E" opacity="0.57"/>
+    </g>
+    <g id="baia-3-2">
+      <rect x="26.05" y="45" width="10.9" height="8.5" rx="1.5" fill="#3C4A5E"/>
+      <rect x="27.05" y="46.2" width="8.9" height="5.9" rx="0.8" fill="url(#steel)"/>
+      <rect x="27.25" y="48.23" width="8.5" height="0.85" rx="0.4" fill="#3C4A5E" opacity="0.57"/>
+      <rect x="27.25" y="50.61" width="8.5" height="0.85" rx="0.4" fill="#3C4A5E" opacity="0.57"/>
+    </g>
+    <g id="baia-3-3">
+      <rect x="39.05" y="45" width="10.9" height="8.5" rx="1.5" fill="#3C4A5E"/>
+      <rect x="40.05" y="46.2" width="8.9" height="5.9" rx="0.8" fill="url(#steel)"/>
+      <rect x="40.25" y="48.23" width="8.5" height="0.85" rx="0.4" fill="#3C4A5E" opacity="0.57"/>
+      <rect x="40.25" y="50.61" width="8.5" height="0.85" rx="0.4" fill="#3C4A5E" opacity="0.57"/>
+    </g>
+      <rect x="8" y="15" width="47" height="28" rx="3.9200000000000004" fill="url(#roof)"/>
+      <rect x="10" y="17" width="43" height="24" rx="2.3200000000000003" fill="url(#deck)"/>
+      <rect x="11.92" y="16" width="39.16" height="1.35" rx="0.67" fill="#F5F7FA" opacity="0.63"/>
+      <rect x="11.92" y="41" width="39.16" height="1.5" rx="0.75" fill="#A7ADB6" opacity="0.72"/>
+    </g>
+    <g id="ufficio-3">
+      <rect x="48" y="24" width="15" height="25" rx="2.25" fill="url(#office-wall)"/>
+      <rect x="48.9" y="37" width="13.2" height="2.9" rx="1.2" fill="#64798C" opacity="0.6"/>
+      <rect x="49.7" y="40" width="11.6" height="7.6" rx="1.3" fill="#3C4A5E"/>
+      <rect x="50.9" y="41.1" width="4.05" height="5.3999999999999995" rx="0.65" fill="url(#glass)"/>
+      <rect x="56.05" y="41.1" width="4.05" height="5.3999999999999995" rx="0.65" fill="url(#glass)"/>
+      <rect x="48" y="20" width="15" height="18" rx="2.25" fill="url(#roof)"/>
+      <rect x="50" y="22" width="11" height="14" rx="1" fill="url(#deck)"/>
+      <rect x="50.25" y="21" width="10.5" height="1.35" rx="0.67" fill="#F5F7FA" opacity="0.63"/>
+      <rect x="50.25" y="36" width="10.5" height="1.5" rx="0.75" fill="#A7ADB6" opacity="0.72"/>
+      <rect x="51.7" y="26" width="9" height="6" rx="2" fill="#0A0E16" opacity="0.17"/>
+      <rect x="51" y="25" width="9" height="6" rx="1.3" fill="#3C4A5E"/>
+      <rect x="52.2" y="26.1" width="6.6" height="3.8" rx="0.65" fill="url(#glass)"/>
+    </g>
+    <g id="fotovoltaico-3">
+      <rect x="14.75" y="25" width="13" height="8" rx="1.7" fill="#0A0E16" opacity="0.2"/>
+      <rect x="14" y="24" width="13" height="8" rx="1.7" fill="url(#solar)"/>
+      <rect x="15.1" y="25" width="10.8" height="1.05" rx="0.5" fill="#86A9C3" opacity="0.78"/>
+      <rect x="20.05" y="25.1" width="0.9" height="5.85" rx="0.45" fill="#96B6CC" opacity="0.58"/>
+      <rect x="29.75" y="25" width="13" height="8" rx="1.7" fill="#0A0E16" opacity="0.2"/>
+      <rect x="29" y="24" width="13" height="8" rx="1.7" fill="url(#solar)"/>
+      <rect x="30.1" y="25" width="10.8" height="1.05" rx="0.5" fill="#86A9C3" opacity="0.78"/>
+      <rect x="35.05" y="25.1" width="0.9" height="5.85" rx="0.45" fill="#96B6CC" opacity="0.58"/>
+    </g>
+  </g>
+  <g id="livello-4-complesso" transform="translate(216 0)">
+    <g id="ombre-4">
+      <rect x="5.95" y="17.6" width="50.8" height="43.8" rx="5.56" fill="#0A0E16" opacity="0.013"/>
+      <rect x="6.43" y="18.08" width="49.84" height="42.84" rx="5.25" fill="#0A0E16" opacity="0.018"/>
+      <rect x="6.91" y="18.56" width="48.88" height="41.88" rx="4.94" fill="#0A0E16" opacity="0.026"/>
+      <rect x="7.39" y="19.04" width="47.92" height="40.92" rx="4.62" fill="#0A0E16" opacity="0.038"/>
+      <rect x="7.87" y="19.52" width="46.96" height="39.96" rx="4.31" fill="#0A0E16" opacity="0.049"/>
+      <rect x="8.35" y="20" width="46" height="39" rx="4" fill="#0A0E16" opacity="0.067"/>
+      <rect x="8.83" y="20.48" width="45.04" height="38.04" rx="3.69" fill="#0A0E16" opacity="0.083"/>
+      <rect x="41.95" y="8.6" width="24.8" height="38.8" rx="4.86" fill="#0A0E16" opacity="0.013"/>
+      <rect x="42.43" y="9.08" width="23.84" height="37.84" rx="4.55" fill="#0A0E16" opacity="0.018"/>
+      <rect x="42.91" y="9.56" width="22.88" height="36.88" rx="4.24" fill="#0A0E16" opacity="0.026"/>
+      <rect x="43.39" y="10.04" width="21.92" height="35.92" rx="3.92" fill="#0A0E16" opacity="0.038"/>
+      <rect x="43.87" y="10.52" width="20.96" height="34.96" rx="3.61" fill="#0A0E16" opacity="0.049"/>
+      <rect x="44.35" y="11" width="20" height="34" rx="3.3" fill="#0A0E16" opacity="0.067"/>
+      <rect x="44.83" y="11.48" width="19.04" height="33.04" rx="2.99" fill="#0A0E16" opacity="0.083"/>
+    </g>
+    <g id="corte-4">
+      <rect x="7" y="45" width="56" height="17" rx="3.4" fill="url(#paving)"/>
+      <rect x="54" y="44" width="9" height="17" rx="3.42" fill="url(#garden)"/>
+      <circle cx="59.2" cy="49.9" r="3.3" fill="#0A0E16" opacity="0.2"/>
+      <circle cx="58.5" cy="49" r="3.3" fill="url(#tree)"/>
+      <circle cx="57.807" cy="48.043" r="1.4189999999999998" fill="#D6E4C9" opacity="0.44"/>
+      <circle cx="58.7" cy="57.4" r="2.5" fill="#0A0E16" opacity="0.2"/>
+      <circle cx="58" cy="56.5" r="2.5" fill="url(#tree)"/>
+      <circle cx="57.475" cy="55.775" r="1.075" fill="#D6E4C9" opacity="0.44"/>
+    </g>
+    <g id="magazzino-4">
+      <rect x="7" y="21" width="46" height="36" rx="3.6400000000000006" fill="url(#wall)"/>
+      <rect x="8.5" y="43" width="43" height="2.4" rx="1.1" fill="#697787" opacity="0.52"/>
+    <g id="baia-4-1">
+      <rect x="12.05" y="46" width="7.4" height="9.5" rx="1.5" fill="#3C4A5E"/>
+      <rect x="13.05" y="47.2" width="5.4" height="6.9" rx="0.8" fill="url(#steel)"/>
+      <rect x="13.25" y="49.61" width="5" height="0.85" rx="0.4" fill="#3C4A5E" opacity="0.57"/>
+      <rect x="13.25" y="52.27" width="5" height="0.85" rx="0.4" fill="#3C4A5E" opacity="0.57"/>
+    </g>
+    <g id="baia-4-2">
+      <rect x="21.55" y="46" width="7.4" height="9.5" rx="1.5" fill="#3C4A5E"/>
+      <rect x="22.55" y="47.2" width="5.4" height="6.9" rx="0.8" fill="url(#steel)"/>
+      <rect x="22.75" y="49.61" width="5" height="0.85" rx="0.4" fill="#3C4A5E" opacity="0.57"/>
+      <rect x="22.75" y="52.27" width="5" height="0.85" rx="0.4" fill="#3C4A5E" opacity="0.57"/>
+    </g>
+    <g id="baia-4-3">
+      <rect x="31.05" y="46" width="7.4" height="9.5" rx="1.5" fill="#3C4A5E"/>
+      <rect x="32.05" y="47.2" width="5.4" height="6.9" rx="0.8" fill="url(#steel)"/>
+      <rect x="32.25" y="49.61" width="5" height="0.85" rx="0.4" fill="#3C4A5E" opacity="0.57"/>
+      <rect x="32.25" y="52.27" width="5" height="0.85" rx="0.4" fill="#3C4A5E" opacity="0.57"/>
+    </g>
+    <g id="baia-4-4">
+      <rect x="40.55" y="46" width="7.4" height="9.5" rx="1.5" fill="#3C4A5E"/>
+      <rect x="41.55" y="47.2" width="5.4" height="6.9" rx="0.8" fill="url(#steel)"/>
+      <rect x="41.75" y="49.61" width="5" height="0.85" rx="0.4" fill="#3C4A5E" opacity="0.57"/>
+      <rect x="41.75" y="52.27" width="5" height="0.85" rx="0.4" fill="#3C4A5E" opacity="0.57"/>
+    </g>
+      <rect x="7" y="18" width="46" height="26" rx="3.6400000000000006" fill="url(#roof)"/>
+      <rect x="9" y="20" width="42" height="22" rx="2.0400000000000005" fill="url(#deck)"/>
+      <rect x="10.64" y="19" width="38.72" height="1.35" rx="0.67" fill="#F5F7FA" opacity="0.63"/>
+      <rect x="10.64" y="42" width="38.72" height="1.5" rx="0.75" fill="#A7ADB6" opacity="0.72"/>
+    </g>
+    <g id="uffici-4">
+      <rect x="43" y="13" width="20" height="30" rx="3" fill="url(#office-wall)"/>
+      <rect x="43.9" y="30" width="18.2" height="2.9" rx="1.2" fill="#64798C" opacity="0.6"/>
+      <rect x="44.7" y="33" width="16.6" height="8.6" rx="1.3" fill="#3C4A5E"/>
+      <rect x="45.9" y="34.1" width="4" height="6.3999999999999995" rx="0.65" fill="url(#glass)"/>
+      <rect x="51" y="34.1" width="4" height="6.3999999999999995" rx="0.65" fill="url(#glass)"/>
+      <rect x="56.1" y="34.1" width="4" height="6.3999999999999995" rx="0.65" fill="url(#glass)"/>
+      <rect x="43" y="9" width="20" height="22" rx="3" fill="url(#roof)"/>
+      <rect x="45" y="11" width="16" height="18" rx="1.4" fill="url(#deck)"/>
+      <rect x="46" y="10" width="14" height="1.35" rx="0.67" fill="#F5F7FA" opacity="0.63"/>
+      <rect x="46" y="29" width="14" height="1.5" rx="0.75" fill="#A7ADB6" opacity="0.72"/>
+      <rect x="47.8" y="16" width="6" height="6" rx="1.7" fill="#0A0E16" opacity="0.22"/>
+      <rect x="47" y="15" width="6" height="6" rx="1.7" fill="#EDF0F3"/>
+      <circle cx="50" cy="18" r="1.7399999999999998" fill="#7A8797"/>
+      <rect x="55" y="19" width="4" height="3" rx="1.3" fill="#8E9BAA"/>
+      <rect x="56" y="15" width="1.45" height="6.6" rx="0.72" fill="#3C4A5E"/>
+      <rect x="54" y="16.1" width="5.45" height="1.35" rx="0.67" fill="#53667A"/>
+    </g>
+    <g id="impianti-4">
+      <rect x="12.75" y="26" width="13" height="8" rx="1.7" fill="#0A0E16" opacity="0.2"/>
+      <rect x="12" y="25" width="13" height="8" rx="1.7" fill="url(#solar)"/>
+      <rect x="13.1" y="26" width="10.8" height="1.05" rx="0.5" fill="#86A9C3" opacity="0.78"/>
+      <rect x="18.05" y="26.1" width="0.9" height="5.85" rx="0.45" fill="#96B6CC" opacity="0.58"/>
+      <rect x="27.75" y="26" width="13" height="8" rx="1.7" fill="#0A0E16" opacity="0.2"/>
+      <rect x="27" y="25" width="13" height="8" rx="1.7" fill="url(#solar)"/>
+      <rect x="28.1" y="26" width="10.8" height="1.05" rx="0.5" fill="#86A9C3" opacity="0.78"/>
+      <rect x="33.05" y="26.1" width="0.9" height="5.85" rx="0.45" fill="#96B6CC" opacity="0.58"/>
+      <rect x="13.8" y="36" width="7" height="5" rx="1.7" fill="#0A0E16" opacity="0.22"/>
+      <rect x="13" y="35" width="7" height="5" rx="1.7" fill="#EDF0F3"/>
+      <circle cx="16.5" cy="37.5" r="1.45" fill="#7A8797"/>
+      <rect x="23.8" y="36" width="7" height="5" rx="1.7" fill="#0A0E16" opacity="0.22"/>
+      <rect x="23" y="35" width="7" height="5" rx="1.7" fill="#EDF0F3"/>
+      <circle cx="26.5" cy="37.5" r="1.45" fill="#7A8797"/>
+    </g>
+  </g>
+  <g id="livello-5-hub-logistico" transform="translate(288 0)">
+    <g id="ombre-5">
+      <rect x="4.95" y="18.6" width="59.8" height="42.8" rx="5.56" fill="#0A0E16" opacity="0.013"/>
+      <rect x="5.43" y="19.08" width="58.84" height="41.84" rx="5.25" fill="#0A0E16" opacity="0.018"/>
+      <rect x="5.91" y="19.56" width="57.88" height="40.88" rx="4.94" fill="#0A0E16" opacity="0.026"/>
+      <rect x="6.39" y="20.04" width="56.92" height="39.92" rx="4.62" fill="#0A0E16" opacity="0.038"/>
+      <rect x="6.87" y="20.52" width="55.96" height="38.96" rx="4.31" fill="#0A0E16" opacity="0.049"/>
+      <rect x="7.35" y="21" width="55" height="38" rx="4" fill="#0A0E16" opacity="0.067"/>
+      <rect x="7.83" y="21.48" width="54.04" height="37.04" rx="3.69" fill="#0A0E16" opacity="0.083"/>
+      <rect x="37.95" y="6.6" width="28.8" height="39.8" rx="5.26" fill="#0A0E16" opacity="0.013"/>
+      <rect x="38.43" y="7.08" width="27.84" height="38.84" rx="4.95" fill="#0A0E16" opacity="0.018"/>
+      <rect x="38.91" y="7.56" width="26.88" height="37.88" rx="4.64" fill="#0A0E16" opacity="0.026"/>
+      <rect x="39.39" y="8.04" width="25.92" height="36.92" rx="4.32" fill="#0A0E16" opacity="0.038"/>
+      <rect x="39.87" y="8.52" width="24.96" height="35.96" rx="4.01" fill="#0A0E16" opacity="0.049"/>
+      <rect x="40.35" y="9" width="24" height="35" rx="3.7" fill="#0A0E16" opacity="0.067"/>
+      <rect x="40.83" y="9.48" width="23.04" height="34.04" rx="3.39" fill="#0A0E16" opacity="0.083"/>
+    </g>
+    <g id="corte-5">
+      <rect x="6" y="45" width="57" height="19" rx="3.4" fill="url(#paving)"/>
+      <rect x="9" y="56" width="24" height="6.5" rx="2.4" fill="url(#asphalt)"/>
+      <rect x="16.3" y="57.1" width="1.4" height="4.3" rx="0.7" fill="#E2E6EC" opacity="0.83"/>
+      <rect x="24.3" y="57.1" width="1.4" height="4.3" rx="0.7" fill="#E2E6EC" opacity="0.83"/>
+      <rect x="47" y="55" width="15" height="8.5" rx="3.23" fill="url(#garden)"/>
+      <circle cx="58.2" cy="59.9" r="3.35" fill="#0A0E16" opacity="0.2"/>
+      <circle cx="57.5" cy="59" r="3.35" fill="url(#tree)"/>
+      <circle cx="56.7965" cy="58.0285" r="1.4405000000000001" fill="#D6E4C9" opacity="0.44"/>
+    </g>
+    <g id="magazzino-5">
+      <rect x="6" y="22" width="55" height="35" rx="3.3600000000000003" fill="url(#wall)"/>
+      <rect x="7.5" y="42" width="52" height="2.4" rx="1.1" fill="#697787" opacity="0.52"/>
+    <g id="baia-5-1">
+      <rect x="11.05" y="45" width="7.3" height="10.5" rx="1.5" fill="#3C4A5E"/>
+      <rect x="12.05" y="46.2" width="5.3" height="7.9" rx="0.8" fill="url(#steel)"/>
+      <rect x="12.25" y="48.99" width="4.9" height="0.85" rx="0.4" fill="#3C4A5E" opacity="0.57"/>
+      <rect x="12.25" y="51.93" width="4.9" height="0.85" rx="0.4" fill="#3C4A5E" opacity="0.57"/>
+    </g>
+    <g id="baia-5-2">
+      <rect x="20.45" y="45" width="7.3" height="10.5" rx="1.5" fill="#3C4A5E"/>
+      <rect x="21.45" y="46.2" width="5.3" height="7.9" rx="0.8" fill="url(#steel)"/>
+      <rect x="21.65" y="48.99" width="4.9" height="0.85" rx="0.4" fill="#3C4A5E" opacity="0.57"/>
+      <rect x="21.65" y="51.93" width="4.9" height="0.85" rx="0.4" fill="#3C4A5E" opacity="0.57"/>
+    </g>
+    <g id="baia-5-3">
+      <rect x="29.85" y="45" width="7.3" height="10.5" rx="1.5" fill="#3C4A5E"/>
+      <rect x="30.85" y="46.2" width="5.3" height="7.9" rx="0.8" fill="url(#steel)"/>
+      <rect x="31.05" y="48.99" width="4.9" height="0.85" rx="0.4" fill="#3C4A5E" opacity="0.57"/>
+      <rect x="31.05" y="51.93" width="4.9" height="0.85" rx="0.4" fill="#3C4A5E" opacity="0.57"/>
+    </g>
+    <g id="baia-5-4">
+      <rect x="39.25" y="45" width="7.3" height="10.5" rx="1.5" fill="#3C4A5E"/>
+      <rect x="40.25" y="46.2" width="5.3" height="7.9" rx="0.8" fill="url(#steel)"/>
+      <rect x="40.45" y="48.99" width="4.9" height="0.85" rx="0.4" fill="#3C4A5E" opacity="0.57"/>
+      <rect x="40.45" y="51.93" width="4.9" height="0.85" rx="0.4" fill="#3C4A5E" opacity="0.57"/>
+    </g>
+    <g id="baia-5-5">
+      <rect x="48.65" y="45" width="7.3" height="10.5" rx="1.5" fill="#3C4A5E"/>
+      <rect x="49.65" y="46.2" width="5.3" height="7.9" rx="0.8" fill="url(#steel)"/>
+      <rect x="49.85" y="48.99" width="4.9" height="0.85" rx="0.4" fill="#3C4A5E" opacity="0.57"/>
+      <rect x="49.85" y="51.93" width="4.9" height="0.85" rx="0.4" fill="#3C4A5E" opacity="0.57"/>
+    </g>
+      <rect x="6" y="19" width="55" height="24" rx="3.3600000000000003" fill="url(#roof)"/>
+      <rect x="8" y="21" width="51" height="20" rx="1.7600000000000002" fill="url(#deck)"/>
+      <rect x="9.36" y="20" width="48.28" height="1.35" rx="0.67" fill="#F5F7FA" opacity="0.63"/>
+      <rect x="9.36" y="41" width="48.28" height="1.5" rx="0.75" fill="#A7ADB6" opacity="0.72"/>
+    </g>
+    <g id="fotovoltaico-5">
+      <rect x="11.75" y="25" width="12" height="6" rx="1.7" fill="#0A0E16" opacity="0.2"/>
+      <rect x="11" y="24" width="12" height="6" rx="1.7" fill="url(#solar)"/>
+      <rect x="12.1" y="25" width="9.8" height="1.05" rx="0.5" fill="#86A9C3" opacity="0.78"/>
+      <rect x="16.55" y="25.1" width="0.9" height="3.85" rx="0.45" fill="#96B6CC" opacity="0.58"/>
+      <rect x="25.75" y="25" width="12" height="6" rx="1.7" fill="#0A0E16" opacity="0.2"/>
+      <rect x="25" y="24" width="12" height="6" rx="1.7" fill="url(#solar)"/>
+      <rect x="26.1" y="25" width="9.8" height="1.05" rx="0.5" fill="#86A9C3" opacity="0.78"/>
+      <rect x="30.55" y="25.1" width="0.9" height="3.85" rx="0.45" fill="#96B6CC" opacity="0.58"/>
+      <rect x="11.75" y="33" width="12" height="6" rx="1.7" fill="#0A0E16" opacity="0.2"/>
+      <rect x="11" y="32" width="12" height="6" rx="1.7" fill="url(#solar)"/>
+      <rect x="12.1" y="33" width="9.8" height="1.05" rx="0.5" fill="#86A9C3" opacity="0.78"/>
+      <rect x="16.55" y="33.1" width="0.9" height="3.85" rx="0.45" fill="#96B6CC" opacity="0.58"/>
+      <rect x="25.75" y="33" width="12" height="6" rx="1.7" fill="#0A0E16" opacity="0.2"/>
+      <rect x="25" y="32" width="12" height="6" rx="1.7" fill="url(#solar)"/>
+      <rect x="26.1" y="33" width="9.8" height="1.05" rx="0.5" fill="#86A9C3" opacity="0.78"/>
+      <rect x="30.55" y="33.1" width="0.9" height="3.85" rx="0.45" fill="#96B6CC" opacity="0.58"/>
+    </g>
+    <g id="uffici-5">
+      <rect x="39" y="11" width="24" height="31" rx="3.5999999999999996" fill="url(#office-wall)"/>
+      <rect x="39.9" y="26" width="22.2" height="2.9" rx="1.2" fill="#64798C" opacity="0.6"/>
+      <rect x="40.7" y="29" width="20.6" height="5" rx="1.3" fill="#3C4A5E"/>
+      <rect x="41.9" y="30.1" width="5.33" height="2.8" rx="0.65" fill="url(#glass)"/>
+      <rect x="48.33" y="30.1" width="5.33" height="2.8" rx="0.65" fill="url(#glass)"/>
+      <rect x="54.77" y="30.1" width="5.33" height="2.8" rx="0.65" fill="url(#glass)"/>
+      <rect x="40.7" y="34.7" width="20.6" height="6.199999999999999" rx="1.3" fill="#3C4A5E"/>
+      <rect x="41.9" y="35.800000000000004" width="5.33" height="3.999999999999999" rx="0.65" fill="url(#glass)"/>
+      <rect x="48.33" y="35.800000000000004" width="5.33" height="3.999999999999999" rx="0.65" fill="url(#glass)"/>
+      <rect x="54.77" y="35.800000000000004" width="5.33" height="3.999999999999999" rx="0.65" fill="url(#glass)"/>
+      <rect x="39" y="7" width="24" height="20" rx="3.5999999999999996" fill="url(#roof)"/>
+      <rect x="41" y="9" width="20" height="16" rx="1.9999999999999996" fill="url(#deck)"/>
+      <rect x="42.6" y="8" width="16.8" height="1.35" rx="0.67" fill="#F5F7FA" opacity="0.63"/>
+      <rect x="42.6" y="25" width="16.8" height="1.5" rx="0.75" fill="#A7ADB6" opacity="0.72"/>
+      <circle cx="46.8" cy="16.2" r="4.4" fill="#0A0E16" opacity="0.23"/>
+      <circle cx="46" cy="15" r="4.4" fill="#8796A7"/>
+      <circle cx="46" cy="14.4" r="3.8" fill="url(#tank)"/>
+      <rect x="44.65" y="12.4" width="2.7" height="1.4" rx="0.7" fill="#F5F7FA"/>
+      <rect x="51" y="12" width="8" height="11" rx="3.04" fill="url(#garden)"/>
+      <circle cx="55.7" cy="16.9" r="2.8" fill="#0A0E16" opacity="0.2"/>
+      <circle cx="55" cy="16" r="2.8" fill="url(#tree)"/>
+      <circle cx="54.412" cy="15.188" r="1.204" fill="#D6E4C9" opacity="0.44"/>
+    </g>
+  </g>
+  <g id="livello-6-campus-logistico" transform="translate(360 0)">
+    <g id="ombre-6">
+      <rect x="3.95" y="13.6" width="61.8" height="47.8" rx="5.56" fill="#0A0E16" opacity="0.013"/>
+      <rect x="4.43" y="14.08" width="60.84" height="46.84" rx="5.25" fill="#0A0E16" opacity="0.018"/>
+      <rect x="4.91" y="14.56" width="59.88" height="45.88" rx="4.94" fill="#0A0E16" opacity="0.026"/>
+      <rect x="5.39" y="15.04" width="58.92" height="44.92" rx="4.62" fill="#0A0E16" opacity="0.038"/>
+      <rect x="5.87" y="15.52" width="57.96" height="43.96" rx="4.31" fill="#0A0E16" opacity="0.049"/>
+      <rect x="6.35" y="16" width="57" height="43" rx="4" fill="#0A0E16" opacity="0.067"/>
+      <rect x="6.83" y="16.48" width="56.04" height="42.04" rx="3.69" fill="#0A0E16" opacity="0.083"/>
+      <rect x="40.95" y="4.6" width="26.8" height="43.8" rx="5.46" fill="#0A0E16" opacity="0.013"/>
+      <rect x="41.43" y="5.08" width="25.84" height="42.84" rx="5.15" fill="#0A0E16" opacity="0.018"/>
+      <rect x="41.91" y="5.56" width="24.88" height="41.88" rx="4.84" fill="#0A0E16" opacity="0.026"/>
+      <rect x="42.39" y="6.04" width="23.92" height="40.92" rx="4.52" fill="#0A0E16" opacity="0.038"/>
+      <rect x="42.87" y="6.52" width="22.96" height="39.96" rx="4.21" fill="#0A0E16" opacity="0.049"/>
+      <rect x="43.35" y="7" width="22" height="39" rx="3.9" fill="#0A0E16" opacity="0.067"/>
+      <rect x="43.83" y="7.48" width="21.04" height="38.04" rx="3.59" fill="#0A0E16" opacity="0.083"/>
+    </g>
+    <g id="corte-6">
+      <rect x="5" y="43" width="61" height="23" rx="3.4" fill="url(#paving)"/>
+      <rect x="8" y="56.5" width="31" height="8" rx="2.4" fill="url(#asphalt)"/>
+      <rect x="15.05" y="57.6" width="1.4" height="5.8" rx="0.7" fill="#E2E6EC" opacity="0.83"/>
+      <rect x="22.8" y="57.6" width="1.4" height="5.8" rx="0.7" fill="#E2E6EC" opacity="0.83"/>
+      <rect x="30.55" y="57.6" width="1.4" height="5.8" rx="0.7" fill="#E2E6EC" opacity="0.83"/>
+      <rect x="40.5" y="57" width="4.5" height="7" rx="1.5" fill="#E2E6EC"/>
+      <rect x="46.5" y="53.5" width="18.5" height="11.5" rx="4.37" fill="url(#garden)"/>
+      <rect x="61" y="40" width="5" height="19" rx="1.9" fill="url(#garden)"/>
+      <circle cx="51.2" cy="59.699999999999996" r="3.35" fill="#0A0E16" opacity="0.2"/>
+      <circle cx="50.5" cy="58.8" r="3.35" fill="url(#tree)"/>
+      <circle cx="49.7965" cy="57.8285" r="1.4405000000000001" fill="#D6E4C9" opacity="0.44"/>
+      <circle cx="58.7" cy="60.6" r="3.6" fill="#0A0E16" opacity="0.2"/>
+      <circle cx="58" cy="59.7" r="3.6" fill="url(#tree)"/>
+      <circle cx="57.244" cy="58.656000000000006" r="1.548" fill="#D6E4C9" opacity="0.44"/>
+      <circle cx="63.7" cy="47.9" r="2.75" fill="#0A0E16" opacity="0.2"/>
+      <circle cx="63" cy="47" r="2.75" fill="url(#tree)"/>
+      <circle cx="62.4225" cy="46.2025" r="1.1824999999999999" fill="#D6E4C9" opacity="0.44"/>
+    </g>
+    <g id="magazzino-6">
+      <rect x="5" y="17" width="57" height="40" rx="4.2" fill="url(#wall)"/>
+      <rect x="6.5" y="43" width="54" height="2.4" rx="1.1" fill="#697787" opacity="0.52"/>
+    <g id="baia-6-1">
+      <rect x="10.05" y="46" width="6.07" height="9.5" rx="1.5" fill="#3C4A5E"/>
+      <rect x="11.05" y="47.2" width="4.07" height="6.9" rx="0.8" fill="url(#steel)"/>
+      <rect x="11.25" y="49.61" width="3.6700000000000004" height="0.85" rx="0.4" fill="#3C4A5E" opacity="0.57"/>
+      <rect x="11.25" y="52.27" width="3.6700000000000004" height="0.85" rx="0.4" fill="#3C4A5E" opacity="0.57"/>
+    </g>
+    <g id="baia-6-2">
+      <rect x="18.22" y="46" width="6.07" height="9.5" rx="1.5" fill="#3C4A5E"/>
+      <rect x="19.22" y="47.2" width="4.07" height="6.9" rx="0.8" fill="url(#steel)"/>
+      <rect x="19.419999999999998" y="49.61" width="3.6700000000000004" height="0.85" rx="0.4" fill="#3C4A5E" opacity="0.57"/>
+      <rect x="19.419999999999998" y="52.27" width="3.6700000000000004" height="0.85" rx="0.4" fill="#3C4A5E" opacity="0.57"/>
+    </g>
+    <g id="baia-6-3">
+      <rect x="26.38" y="46" width="6.07" height="9.5" rx="1.5" fill="#3C4A5E"/>
+      <rect x="27.38" y="47.2" width="4.07" height="6.9" rx="0.8" fill="url(#steel)"/>
+      <rect x="27.58" y="49.61" width="3.6700000000000004" height="0.85" rx="0.4" fill="#3C4A5E" opacity="0.57"/>
+      <rect x="27.58" y="52.27" width="3.6700000000000004" height="0.85" rx="0.4" fill="#3C4A5E" opacity="0.57"/>
+    </g>
+    <g id="baia-6-4">
+      <rect x="34.55" y="46" width="6.07" height="9.5" rx="1.5" fill="#3C4A5E"/>
+      <rect x="35.55" y="47.2" width="4.07" height="6.9" rx="0.8" fill="url(#steel)"/>
+      <rect x="35.75" y="49.61" width="3.6700000000000004" height="0.85" rx="0.4" fill="#3C4A5E" opacity="0.57"/>
+      <rect x="35.75" y="52.27" width="3.6700000000000004" height="0.85" rx="0.4" fill="#3C4A5E" opacity="0.57"/>
+    </g>
+    <g id="baia-6-5">
+      <rect x="42.72" y="46" width="6.07" height="9.5" rx="1.5" fill="#3C4A5E"/>
+      <rect x="43.72" y="47.2" width="4.07" height="6.9" rx="0.8" fill="url(#steel)"/>
+      <rect x="43.92" y="49.61" width="3.6700000000000004" height="0.85" rx="0.4" fill="#3C4A5E" opacity="0.57"/>
+      <rect x="43.92" y="52.27" width="3.6700000000000004" height="0.85" rx="0.4" fill="#3C4A5E" opacity="0.57"/>
+    </g>
+    <g id="baia-6-6">
+      <rect x="50.88" y="46" width="6.07" height="9.5" rx="1.5" fill="#3C4A5E"/>
+      <rect x="51.88" y="47.2" width="4.07" height="6.9" rx="0.8" fill="url(#steel)"/>
+      <rect x="52.080000000000005" y="49.61" width="3.6700000000000004" height="0.85" rx="0.4" fill="#3C4A5E" opacity="0.57"/>
+      <rect x="52.080000000000005" y="52.27" width="3.6700000000000004" height="0.85" rx="0.4" fill="#3C4A5E" opacity="0.57"/>
+    </g>
+      <rect x="5" y="14" width="57" height="30" rx="4.2" fill="url(#roof)"/>
+      <rect x="7" y="16" width="53" height="26" rx="2.6" fill="url(#deck)"/>
+      <rect x="9.2" y="15" width="48.6" height="1.35" rx="0.67" fill="#F5F7FA" opacity="0.63"/>
+      <rect x="9.2" y="42" width="48.6" height="1.5" rx="0.75" fill="#A7ADB6" opacity="0.72"/>
+    </g>
+    <g id="fotovoltaico-6">
+      <rect x="10.75" y="21" width="9" height="6" rx="1.7" fill="#0A0E16" opacity="0.2"/>
+      <rect x="10" y="20" width="9" height="6" rx="1.7" fill="url(#solar)"/>
+      <rect x="11.1" y="21" width="6.8" height="1.05" rx="0.5" fill="#86A9C3" opacity="0.78"/>
+      <rect x="14.05" y="21.1" width="0.9" height="3.85" rx="0.45" fill="#96B6CC" opacity="0.58"/>
+      <rect x="21.25" y="21" width="9" height="6" rx="1.7" fill="#0A0E16" opacity="0.2"/>
+      <rect x="20.5" y="20" width="9" height="6" rx="1.7" fill="url(#solar)"/>
+      <rect x="21.6" y="21" width="6.8" height="1.05" rx="0.5" fill="#86A9C3" opacity="0.78"/>
+      <rect x="24.55" y="21.1" width="0.9" height="3.85" rx="0.45" fill="#96B6CC" opacity="0.58"/>
+      <rect x="31.75" y="21" width="9" height="6" rx="1.7" fill="#0A0E16" opacity="0.2"/>
+      <rect x="31" y="20" width="9" height="6" rx="1.7" fill="url(#solar)"/>
+      <rect x="32.1" y="21" width="6.8" height="1.05" rx="0.5" fill="#86A9C3" opacity="0.78"/>
+      <rect x="35.05" y="21.1" width="0.9" height="3.85" rx="0.45" fill="#96B6CC" opacity="0.58"/>
+      <rect x="10.75" y="29" width="9" height="6" rx="1.7" fill="#0A0E16" opacity="0.2"/>
+      <rect x="10" y="28" width="9" height="6" rx="1.7" fill="url(#solar)"/>
+      <rect x="11.1" y="29" width="6.8" height="1.05" rx="0.5" fill="#86A9C3" opacity="0.78"/>
+      <rect x="14.05" y="29.1" width="0.9" height="3.85" rx="0.45" fill="#96B6CC" opacity="0.58"/>
+      <rect x="21.25" y="29" width="9" height="6" rx="1.7" fill="#0A0E16" opacity="0.2"/>
+      <rect x="20.5" y="28" width="9" height="6" rx="1.7" fill="url(#solar)"/>
+      <rect x="21.6" y="29" width="6.8" height="1.05" rx="0.5" fill="#86A9C3" opacity="0.78"/>
+      <rect x="24.55" y="29.1" width="0.9" height="3.85" rx="0.45" fill="#96B6CC" opacity="0.58"/>
+      <rect x="31.75" y="29" width="9" height="6" rx="1.7" fill="#0A0E16" opacity="0.2"/>
+      <rect x="31" y="28" width="9" height="6" rx="1.7" fill="url(#solar)"/>
+      <rect x="32.1" y="29" width="6.8" height="1.05" rx="0.5" fill="#86A9C3" opacity="0.78"/>
+      <rect x="35.05" y="29.1" width="0.9" height="3.85" rx="0.45" fill="#96B6CC" opacity="0.58"/>
+      <rect x="10.75" y="37" width="9" height="6" rx="1.7" fill="#0A0E16" opacity="0.2"/>
+      <rect x="10" y="36" width="9" height="6" rx="1.7" fill="url(#solar)"/>
+      <rect x="11.1" y="37" width="6.8" height="1.05" rx="0.5" fill="#86A9C3" opacity="0.78"/>
+      <rect x="14.05" y="37.1" width="0.9" height="3.85" rx="0.45" fill="#96B6CC" opacity="0.58"/>
+      <rect x="21.25" y="37" width="9" height="6" rx="1.7" fill="#0A0E16" opacity="0.2"/>
+      <rect x="20.5" y="36" width="9" height="6" rx="1.7" fill="url(#solar)"/>
+      <rect x="21.6" y="37" width="6.8" height="1.05" rx="0.5" fill="#86A9C3" opacity="0.78"/>
+      <rect x="24.55" y="37.1" width="0.9" height="3.85" rx="0.45" fill="#96B6CC" opacity="0.58"/>
+      <rect x="31.75" y="37" width="9" height="6" rx="1.7" fill="#0A0E16" opacity="0.2"/>
+      <rect x="31" y="36" width="9" height="6" rx="1.7" fill="url(#solar)"/>
+      <rect x="32.1" y="37" width="6.8" height="1.05" rx="0.5" fill="#86A9C3" opacity="0.78"/>
+      <rect x="35.05" y="37.1" width="0.9" height="3.85" rx="0.45" fill="#96B6CC" opacity="0.58"/>
+    </g>
+    <g id="uffici-vetrati-6">
+      <rect x="42" y="9" width="22" height="35" rx="3.3" fill="url(#office-wall)"/>
+      <rect x="42.9" y="27" width="20.2" height="2.9" rx="1.2" fill="#64798C" opacity="0.6"/>
+      <rect x="43.7" y="30" width="18.6" height="5" rx="1.3" fill="#3C4A5E"/>
+      <rect x="44.9" y="31.1" width="4.67" height="2.8" rx="0.65" fill="url(#glass)"/>
+      <rect x="50.67" y="31.1" width="4.67" height="2.8" rx="0.65" fill="url(#glass)"/>
+      <rect x="56.43" y="31.1" width="4.67" height="2.8" rx="0.65" fill="url(#glass)"/>
+      <rect x="43.7" y="35.7" width="18.6" height="7.199999999999999" rx="1.3" fill="#3C4A5E"/>
+      <rect x="44.9" y="36.800000000000004" width="4.67" height="4.999999999999999" rx="0.65" fill="url(#glass)"/>
+      <rect x="50.67" y="36.800000000000004" width="4.67" height="4.999999999999999" rx="0.65" fill="url(#glass)"/>
+      <rect x="56.43" y="36.800000000000004" width="4.67" height="4.999999999999999" rx="0.65" fill="url(#glass)"/>
+      <rect x="42" y="5" width="22" height="23" rx="3.3" fill="url(#roof)"/>
+      <rect x="44" y="7" width="18" height="19" rx="1.6999999999999997" fill="url(#deck)"/>
+      <rect x="45.3" y="6" width="15.4" height="1.35" rx="0.67" fill="#F5F7FA" opacity="0.63"/>
+      <rect x="45.3" y="26" width="15.4" height="1.5" rx="0.75" fill="#A7ADB6" opacity="0.72"/>
+      <rect x="46.1" y="10" width="15" height="8" rx="2" fill="#0A0E16" opacity="0.17"/>
+      <rect x="45.4" y="9" width="15" height="8" rx="1.3" fill="#3C4A5E"/>
+      <rect x="46.6" y="10.1" width="5.75" height="5.8" rx="0.65" fill="url(#glass)"/>
+      <rect x="53.45" y="10.1" width="5.75" height="5.8" rx="0.65" fill="url(#glass)"/>
+      <rect x="45.4" y="19" width="15" height="5.7" rx="2.166" fill="url(#garden)"/>
+      <circle cx="57.400000000000006" cy="22.5" r="2.35" fill="#0A0E16" opacity="0.2"/>
+      <circle cx="56.7" cy="21.6" r="2.35" fill="url(#tree)"/>
+      <circle cx="56.206500000000005" cy="20.9185" r="1.0105" fill="#D6E4C9" opacity="0.44"/>
+    </g>
+  </g>
+</svg>

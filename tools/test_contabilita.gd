@@ -34,9 +34,9 @@ func _test_partita() -> void:
 	var bid: float = g.rival_bid("station")
 	g.submit_bid("station", bid)
 	_check(g.buy_hq("hq_centro"), "acquisto sede")
-	_check(g.manage_warehouse("buy"), "acquisto distributore")
+	_check(g.manage_warehouse("hq_centro", "buy"), "acquisto distributore")
 	_check(g.buy_machine("station"), "installazione dal magazzino")
-	_check(g.manage_hq("buy_van") and g.manage_hq("hire") and g.manage_hq("hire_tech"), "acquisto furgone, assunzione operatore e tecnico")
+	_check(g.manage_hq("hq_centro", "buy_van") and g.manage_hq("hq_centro", "hire") and g.manage_hq("hq_centro", "hire_tech"), "acquisto furgone, assunzione operatore e tecnico")
 	g.restock("station")
 	g.repair("station")
 	_check_identity(g, "dopo acquisti, installazione, rifornimento e riparazione")
@@ -49,17 +49,18 @@ func _test_partita() -> void:
 	var before: Dictionary = g.accounting_summary()
 	g.advance_day()
 	var totals: Dictionary = g.accounting_summary()
-	_check(_near(totals["stock_cost"], GameData.MACHINE_CAPACITY * float(water["cost"]) + projected["deliveries"]) \
+	_check(_near(totals["stock_cost"], GameData.MACHINE_CAPACITY * float(water["cost"]) + projected["deliveries"] - projected["transport"]) \
 			and projected["deliveries"] > 0.0, "scorte manuali e automatiche")
+	_check(_near(totals["logistics"], projected["transport"]) and projected["transport"] > 0.0, "trasporti separati dalle scorte")
 	_check(_near(totals["hq_cost"], 2 * g.hq_daily_cost()) and _near(totals["rent"], 2.0 * bid), "costi sede e canoni pagati")
 	_check(totals["revenue"] > before["revenue"], "vendite cumulate su più giorni")
 	machine["broken"] = true
 	g.advance_day()
 	_check(_near(g.accounting_summary()["maintenance"], 2.0 * GameData.REPAIR_COST), "riparazioni manuali e automatiche")
 	_check_identity(g, "dopo le consegne e il tecnico")
-	_check(g.manage_hq("sell_van"), "rivendita furgone")
+	_check(g.manage_hq("hq_centro", "sell_van"), "rivendita furgone")
 	var transfer: Dictionary = g.hq_offer("hq_quartiere")
-	_check(g.transfer_hq("hq_quartiere"), "trasferimento sede")
+	_check(g.transfer_hq("hq_centro", "hq_quartiere"), "trasferimento sede")
 	_check_identity(g, "dopo la permuta")
 	var sale: Dictionary = g.hq_offer("hq_quartiere")
 	_check(g.sell_hq("hq_quartiere"), "vendita sede")
@@ -69,9 +70,9 @@ func _test_partita() -> void:
 	g.renew_concession("station")
 	var summary: Dictionary = g.accounting_summary()
 	var detail: Dictionary = summary["invest_detail"]
-	_check(_near(summary["resale"], GameData.VEHICLE_RESALE + transfer["trade_in"] + sale["resale"]), "rivendite e permuta, senza doppio conteggio")
+	_check(_near(summary["resale"], GameData.VEHICLE_RESALE + GameData.HQ_LOT_PRICE * GameData.HQ_RESALE_FRACTION + sale["resale"]), "rivendite e permuta, senza doppio conteggio")
 	_check(detail == {
-		"invest_hq": float(GameData.HQ_SITES["hq_centro"]["price"]) + transfer["price"],
+		"invest_hq": GameData.HQ_LOT_PRICE + transfer["price"],
 		"invest_machine": GameData.MACHINE_COST, "invest_vehicles": GameData.VEHICLE_PRICE,
 		"invest_staff": GameData.STAFF_HIRE_COST, "invest_techs": GameData.TECHNICIAN_HIRE_COST,
 		"invest_contracts": bid + float(g._location("gym")["patto"]) + renewal,
@@ -89,11 +90,10 @@ func _test_partita() -> void:
 			and restored.accounting_summary() == g.accounting_summary(), "round-trip di tutte le categorie dopo la simulazione")
 
 	var warehouse = _new_game()
-	_check(warehouse.buy_hq("hq_centro") and warehouse.manage_warehouse("buy"), "acquisto in magazzino")
-	var site: Dictionary = GameData.HQ_SITES["hq_centro"]
-	var residual: float = site["price"] * GameData.HQ_RESALE_FRACTION + GameData.MACHINE_WAREHOUSE_RESALE
+	_check(warehouse.buy_hq("hq_centro") and warehouse.manage_warehouse("hq_centro", "buy"), "acquisto in magazzino")
+	var residual: float = GameData.HQ_LOT_PRICE * GameData.HQ_RESALE_FRACTION + GameData.MACHINE_WAREHOUSE_RESALE
 	_check(_near(warehouse.accounting_summary()["residual_value"], residual), "residuo di sede e magazzino")
-	_check(warehouse.manage_warehouse("sell"), "rivendita in magazzino")
+	_check(warehouse.manage_warehouse("hq_centro", "sell"), "rivendita in magazzino")
 	_check(_near(warehouse.accounting_summary()["resale"], GameData.MACHINE_WAREHOUSE_RESALE), "rimborso da magazzino")
 	_check_identity(warehouse, "dopo rivendita in magazzino")
 	var legacy = _new_game()
@@ -156,7 +156,7 @@ func _test_previsione() -> void:
 	_check(g.forecast_next_day()["neutral"], "previsione neutra senza concessioni")
 	var bid: float = g.rival_bid("station")
 	g.submit_bid("station", bid)
-	_check(g.buy_hq("hq_centro") and g.manage_hq("hire_tech"), "sede con un tecnico")
+	_check(g.buy_hq("hq_centro") and g.manage_hq("hq_centro", "hire_tech"), "sede con un tecnico")
 	var loc: Dictionary = g._location("station")
 	loc["concessione"]["scade_al"] = g.day + 1
 	# Stesso prodotto: la prima macchina è limitata dalle scorte e più
@@ -189,20 +189,20 @@ func _test_previsione() -> void:
 
 	var delivery = _new_game()
 	delivery.submit_bid("station", delivery.rival_bid("station"))
-	_check(delivery.buy_hq("hq_centro") and delivery.manage_hq("buy_van") and delivery.manage_hq("hire"), "squadra operativa")
-	_check(delivery.manage_warehouse("buy") and delivery.buy_machine("station"), "candidato con macchina vuota")
+	_check(delivery.buy_hq("hq_centro") and delivery.manage_hq("hq_centro", "buy_van") and delivery.manage_hq("hq_centro", "hire"), "squadra operativa")
+	_check(delivery.manage_warehouse("hq_centro", "buy") and delivery.buy_machine("station"), "candidato con macchina vuota")
 	var plan: Dictionary = delivery.delivery_capacity(delivery.day + 1)
 	var expected: Dictionary = delivery.forecast_next_day()
 	_check(expected["deliveries"] > 0.0 and _near(expected["deliveries"], plan["cost"]) \
 			and _near(expected["income"], 0.0), "consegne dal piano, incassi stimati sulle sole scorte correnti")
 	delivery.advance_day()
-	_check(_near(delivery.accounting_summary()["stock_cost"], expected["deliveries"]), "consegna prevista uguale all'addebito reale")
+	_check(_near(delivery.accounting_summary()["stock_cost"] + delivery.accounting_summary()["logistics"], expected["deliveries"]), "consegna prevista uguale all'addebito reale")
 
 
 func _check_identity(g, label: String) -> void:
 	var s: Dictionary = g.accounting_summary()
 	var expected: float = GameData.STARTING_CASH + s["revenue"] + s["resale"] - s["stock_cost"] \
-			- s["rent"] - s["maintenance"] - s["hq_cost"] - s["market_survey"] \
+			- s["rent"] - s["logistics"] - s["maintenance"] - s["hq_cost"] - s["market_survey"] \
 			- s["other_expenses"] - s["investments"]
 	_check(_near(s["cash"], expected), "identità contabile %s: %.2f = %.2f" % [label, s["cash"], expected])
 

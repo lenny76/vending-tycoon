@@ -98,6 +98,7 @@ func _test_v2_slots() -> void:
 	var max_by_id := _gamedata_max_machines()
 	var districts: Array = layout["districts"]
 	check(districts.size() == 48, "v2: slot verificati per tutte le 48 locazioni")
+	check(layout["hq_sites"].size() == 8, "v2: controllo interferenze con tutti gli otto lotti sede")
 	var problemi := 0
 	var controlli := 0
 	for d in districts:
@@ -130,14 +131,14 @@ func _test_v2_slots() -> void:
 					problemi += 1
 					if problemi <= 8:
 						print("  FAIL  v2 '%s': pad %d e %d sovrapposti" % [id, i, j])
-			# Nessuna sovrapposizione stretta con gli altri quartieri.
-			for other in districts:
+			# Nessuna sovrapposizione stretta con altri quartieri o lotti sede.
+			for other in districts + layout["hq_sites"]:
 				if String(other["id"]) == id:
 					continue
 				if _strict_overlap(pad, other["rect"]):
 					problemi += 1
 					if problemi <= 8:
-						print("  FAIL  v2 '%s' pad %d invade il quartiere '%s'" \
+						print("  FAIL  v2 '%s' pad %d invade il lotto '%s'" \
 								% [id, i, String(other["id"])])
 	check(problemi == 0, "v2: %d quartieri, pad validi dentro lotto e senza overlap (%d problemi)" \
 			% [controlli, problemi])

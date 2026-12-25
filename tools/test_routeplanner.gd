@@ -10,12 +10,20 @@ var failed := 0
 
 class FakeGame:
 	extends Node
-	var hq_site_id: String = ""
+	var sites := {}
+	var day := 1
 	var locations: Array = []
 
 	func _init(hq_id: String = "", locs: Array = []) -> void:
-		hq_site_id = hq_id
+		if not hq_id.is_empty():
+			sites[hq_id] = 1
 		locations = locs
+
+	func owned_hq_ids() -> Array:
+		return sites.keys()
+
+	func hq_offer(site_id: String) -> Dictionary:
+		return {"level": sites.get(site_id, 0)}
 
 
 func _initialize() -> void:
@@ -160,8 +168,18 @@ func _run() -> void:
 
 	# -- vehicle_capacity --
 	_check(RoutePlanner.vehicle_capacity("hq_centro") == GameData.VEHICLE_CAPACITY, "vehicle_capacity hq_centro = 1*VEHICLE_CAPACITY")
-	_check(RoutePlanner.vehicle_capacity("hq_quartiere") == 2 * GameData.VEHICLE_CAPACITY, "vehicle_capacity hq_quartiere = 2*VEHICLE_CAPACITY")
-	_check(RoutePlanner.vehicle_capacity("hq_periferia") == 3 * GameData.VEHICLE_CAPACITY, "vehicle_capacity hq_periferia = 3*VEHICLE_CAPACITY")
+	game.sites["hq_quartiere"] = 3
+	_check(RoutePlanner.vehicle_capacity("hq_quartiere", game) == 3 * GameData.VEHICLE_CAPACITY,
+		"vehicle_capacity usa il livello posseduto")
+	_check(RoutePlanner.vehicle_capacity("hq_periferia", game) == GameData.VEHICLE_CAPACITY,
+		"un lotto libero mostra capacità livello 1")
+	_check(RoutePlanner.build_config(layout, game).has("error"), "multi-sede: scelta obbligatoria")
+	var selected := RoutePlanner.build_config(layout, game, {"site_id": "hq_quartiere"})
+	_check(selected.get("depot") == "hq_quartiere" and selected.get("load") == 3 * GameData.VEHICLE_CAPACITY,
+		"multi-sede: lotto scelto e capacità di livello applicati")
+	_check(RoutePlanner.build_config(layout, game, {"site_id": "hq_est"}).has("error"),
+		"non si può scegliere un lotto libero")
+	game.sites.erase("hq_quartiere")
 	_check(RoutePlanner.vehicle_capacity("sconosciuta") == 0, "vehicle_capacity sconosciuta = 0")
 
 	# -- load da opzioni / default da sede --

@@ -75,9 +75,9 @@ func _log_has(g, needle: String) -> bool:
 func _test_default_senza_tecnici() -> void:
 	print("-- Default: nessun tecnico, riparazione manuale --")
 	var g = _new_game()
-	_check(g.hq_technicians == 0, "partita fresca: nessun tecnico")
+	_check(g._hq_resource_total("technicians") == 0, "partita fresca: nessun tecnico")
 	_unlock(g, "gym")
-	g.hq_machines += 1  # fixture: distributore pronto in magazzino (issue #21)
+	_fixture_warehouse(g, 1, true)  # fixture: distributore pronto in magazzino (issue #21)
 	g.buy_machine("gym")
 	g.restock("gym", 0)
 	var loc: Dictionary = g._location("gym")
@@ -85,7 +85,8 @@ func _test_default_senza_tecnici() -> void:
 	var cash: float = g.cash
 	g.advance_day()
 	_check(bool(loc["machines"][0]["broken"]), "senza tecnici la macchina resta rotta")
-	_check(is_equal_approx(g.cash, cash), "nessun addebito di riparazione senza tecnici")
+	_check(is_equal_approx(g.cash, cash - g.hq_daily_cost()) and g.accounting_summary()["maintenance"] == 0.0,
+		"nessun addebito di riparazione senza tecnici")
 	# Riparazione manuale invariata.
 	g.repair("gym", 0)
 	_check(not bool(loc["machines"][0]["broken"]) and float(loc["machines"][0]["condition"]) == 100.0,
@@ -98,39 +99,39 @@ func _test_assunzione_congedo() -> void:
 	print("-- Assunzione e congedo tecnici --")
 	var g = _new_game()
 	# Senza sede: nessuna azione possibile.
-	_check(g.manage_hq("hire_tech") == false, "senza sede: hire_tech rifiutato")
-	_check(g.manage_hq("dismiss_tech") == false, "senza sede: dismiss_tech rifiutato")
-	g.hq_site_id = "hq_centro"  # fixture: sede posseduta (posto: 1 tecnico)
-	_check(g.manage_hq("hire_tech", true) == true, "preview hire_tech ok")
-	_check(g.hq_technicians == 0 and g.cash == GameData.STARTING_CASH, "preview: nessuno stato modificato")
+	_check(g.manage_hq("hq_centro", "hire_tech") == false, "senza sede: hire_tech rifiutato")
+	_check(g.manage_hq("hq_centro", "dismiss_tech") == false, "senza sede: dismiss_tech rifiutato")
+	g.hq_sites.get_or_add("hq_centro", g._new_hq(1))  # fixture: sede posseduta (posto: 1 tecnico)
+	_check(g.manage_hq("hq_centro", "hire_tech", true) == true, "preview hire_tech ok")
+	_check(g._hq_resource_total("technicians") == 0 and g.cash == GameData.STARTING_CASH, "preview: nessuno stato modificato")
 	# Fondi insufficienti: rifiuto senza addebiti.
 	g.cash = GameData.TECHNICIAN_HIRE_COST - 1.0
-	_check(g.manage_hq("hire_tech") == false, "cassa insufficiente: hire_tech rifiutato")
+	_check(g.manage_hq("hq_centro", "hire_tech") == false, "cassa insufficiente: hire_tech rifiutato")
 	_check(is_equal_approx(g.cash, GameData.TECHNICIAN_HIRE_COST - 1.0), "cassa invariata a fondi insufficienti")
 	g.cash = GameData.STARTING_CASH
-	_check(g.manage_hq("hire_tech") == true, "hire_tech riuscito")
-	_check(g.hq_technicians == 1, "tecnico assunto")
+	_check(g.manage_hq("hq_centro", "hire_tech") == true, "hire_tech riuscito")
+	_check(g._hq_resource_total("technicians") == 1, "tecnico assunto")
 	_check(is_equal_approx(g.cash, GameData.STARTING_CASH - GameData.TECHNICIAN_HIRE_COST),
 		"cassa ridotta del costo di assunzione")
 	# Limite del lotto: hq_centro ha 1 posto.
-	_check(g.manage_hq("hire_tech") == false, "secondo tecnico rifiutato (lotto pieno)")
-	_check(g.hq_technicians == 1, "numero tecnici invariato al limite")
-	# Wage nel costo sede: upkeep 9 + tecnico 18 (niente veicoli/operatori).
-	_check(is_equal_approx(g.hq_daily_cost(), 9.0 + GameData.TECHNICIAN_WAGE),
+	_check(g.manage_hq("hq_centro", "hire_tech") == false, "secondo tecnico rifiutato (lotto pieno)")
+	_check(g._hq_resource_total("technicians") == 1, "numero tecnici invariato al limite")
+	# Wage nel costo sede: upkeep 6 + tecnico 18 (niente veicoli/operatori).
+	_check(is_equal_approx(g.hq_daily_cost(), GameData.hq_upkeep(1) + GameData.TECHNICIAN_WAGE),
 		"hq_daily_cost include il wage del tecnico (%.2f)" % g.hq_daily_cost())
 	# Congedo senza tecnici: rifiuto.
 	var g2 = _new_game()
-	g2.hq_site_id = "hq_centro"
-	_check(g2.manage_hq("dismiss_tech") == false, "dismiss_tech senza tecnici rifiutato")
+	g2.hq_sites.get_or_add("hq_centro", g2._new_hq(1))
+	_check(g2.manage_hq("hq_centro", "dismiss_tech") == false, "dismiss_tech senza tecnici rifiutato")
 	# Congedo senza rimborso.
 	var cash_before: float = g.cash
-	_check(g.manage_hq("dismiss_tech") == true, "dismiss_tech riuscito")
-	_check(g.hq_technicians == 0, "tecnico cedato")
+	_check(g.manage_hq("hq_centro", "dismiss_tech") == true, "dismiss_tech riuscito")
+	_check(g._hq_resource_total("technicians") == 0, "tecnico cedato")
 	_check(is_equal_approx(g.cash, cash_before), "congedo senza rimborso")
 	# Vendita sede: tecnici azzerati.
-	g.hq_technicians = 1
+	g.hq_sites["hq_centro"]["technicians"] = 1
 	_check(g.sell_hq("hq_centro") == true, "sede venduta")
-	_check(g.hq_technicians == 0, "vendita sede: tecnici azzerati")
+	_check(g._hq_resource_total("technicians") == 0, "vendita sede: tecnici azzerati")
 
 
 # --- 3. Riparazione automatica e rivendita il giorno dopo -------------------
@@ -139,11 +140,11 @@ func _test_riparazione_automatica() -> void:
 	print("-- Riparazione automatica e rivendita --")
 	var g = _new_game()
 	_unlock(g, "gym")
-	g.hq_machines += 1  # fixture: distributore pronto in magazzino (issue #21)
+	_fixture_warehouse(g, 1, true)  # fixture: distributore pronto in magazzino (issue #21)
 	g.buy_machine("gym")
 	g.restock("gym", 0)
-	g.hq_site_id = "hq_centro"  # fixture: sede con 1 posto tecnico
-	g.hq_technicians = 1
+	g.hq_sites.get_or_add("hq_centro", g._new_hq(1))  # fixture: sede con 1 posto tecnico
+	g.hq_sites["hq_centro"]["technicians"] = 1
 	var loc: Dictionary = g._location("gym")
 	loc["machines"][0]["broken"] = true
 	var cash: float = g.cash
@@ -164,10 +165,10 @@ func _test_riparazione_automatica() -> void:
 	# Senza tecnici il giorno non ripara nulla.
 	var g2 = _new_game()
 	_unlock(g2, "gym")
-	g2.hq_machines += 1
+	_fixture_warehouse(g2, 1, true)
 	g2.buy_machine("gym")
-	g2.hq_site_id = "hq_centro"
-	g2.hq_technicians = 0
+	g2.hq_sites.get_or_add("hq_centro", g2._new_hq(1))
+	g2.hq_sites["hq_centro"]["technicians"] = 0
 	var loc2: Dictionary = g2._location("gym")
 	loc2["machines"][0]["broken"] = true
 	g2.advance_day()
@@ -181,11 +182,11 @@ func _test_un_tecnico_un_giorno() -> void:
 	var g = _new_game()
 	_unlock(g, "station")   # locazione pubblica: canone giornaliero
 	_unlock(g, "gym")       # privata: nessun canone
-	g.hq_machines += 2  # fixture: magazzini per le due installazioni
+	_fixture_warehouse(g, 2, true)  # fixture: magazzini per le due installazioni
 	g.buy_machine("station")
 	g.buy_machine("gym")
-	g.hq_site_id = "hq_centro"
-	g.hq_technicians = 1
+	g.hq_sites.get_or_add("hq_centro", g._new_hq(1))
+	g.hq_sites["hq_centro"]["technicians"] = 1
 	var loc_station: Dictionary = g._location("station")
 	var loc_gym: Dictionary = g._location("gym")
 	loc_station["machines"][0]["broken"] = true
@@ -206,22 +207,22 @@ func _test_bancarotta_riparazione_saltata() -> void:
 	print("-- Bancarotta: riparazione saltata --")
 	var g = _new_game()
 	_unlock(g, "gym")  # privata: nessun canone, solo i costi sede
-	g.hq_machines += 1  # fixture: distributore pronto in magazzino (issue #21)
+	_fixture_warehouse(g, 1, true)  # fixture: distributore pronto in magazzino (issue #21)
 	g.buy_machine("gym")
-	g.hq_site_id = "hq_centro"
-	g.hq_technicians = 1
+	g.hq_sites.get_or_add("hq_centro", g._new_hq(1))
+	g.hq_sites["hq_centro"]["technicians"] = 1
 	var loc: Dictionary = g._location("gym")
 	loc["machines"][0]["broken"] = true
-	# Cassa 30: i costi sede (9 + 18 = 27) sono pagabili, ma restano 3 < 40
+	# Cassa 30: i costi sede (6 + 18 = 24) sono pagabili, ma restano 6 < 40
 	# (REPAIR_COST): la riparazione viene saltata, la cassa non va in negativo.
 	g.cash = 30.0
 	g.advance_day()
-	_check(is_equal_approx(g.cash, 3.0), "cassa 30 - 27 (sede) = 3 dopo il giorno")
+	_check(is_equal_approx(g.cash, 6.0), "cassa 30 - 24 (sede) = 6 dopo il giorno")
 	_check(g.cash >= 0.0, "cassa mai negativa")
 	_check(bool(loc["machines"][0]["broken"]), "riparazione saltata a fondi insufficienti")
 	_check(_log_has(g, "Fondi insufficienti per la riparazione automatica del tecnico"),
 		"log della riparazione saltata")
-	_check(not bool(g.is_bankrupt()), "non bancarotta con cassa 3 > 0")
+	_check(not bool(g.is_bankrupt()), "non bancarotta con cassa 6 > 0")
 
 
 # --- 6. Snapshot: persistenza e validazione -----------------------------------
@@ -229,32 +230,47 @@ func _test_bancarotta_riparazione_saltata() -> void:
 func _test_snapshot() -> void:
 	print("-- Snapshot tecnici --")
 	var g = _new_game()
-	g.hq_site_id = "hq_centro"
-	g.hq_technicians = 1
+	g.hq_sites.get_or_add("hq_centro", g._new_hq(1))
+	g.hq_sites["hq_centro"]["technicians"] = 1
 	var snap: Dictionary = g._build_snapshot()
-	_check(snap.has("hq_technicians") and int(snap["hq_technicians"]) == 1,
-		"snapshot scrive hq_technicians")
+	_check(int(snap["hq_sites"][0]["technicians"]) == 1,
+		"snapshot persiste i tecnici della singola sede")
 	SaveSystem.write_snapshot(snap)
 	var res: Error = g.load_saved_game()
 	_check(res == OK, "round-trip snapshot con tecnico")
-	_check(g.hq_technicians == 1, "tecnico ripristinato dal caricamento")
+	_check(g._hq_resource_total("technicians") == 1, "tecnico ripristinato dal caricamento")
 	# Oltre i posti del lotto: rifiutato.
 	var bad: Dictionary = snap.duplicate(true)
-	bad["hq_technicians"] = 2
+	bad["hq_sites"][0]["technicians"] = 2
 	_check(SaveSystem.validate_snapshot(bad) == ERR_FILE_CORRUPT, "tecnico oltre il lotto rifiutato")
 	var bad_neg: Dictionary = snap.duplicate(true)
-	bad_neg["hq_technicians"] = -1
+	bad_neg["hq_sites"][0]["technicians"] = -1
 	_check(SaveSystem.validate_snapshot(bad_neg) == ERR_FILE_CORRUPT, "tecnico negativo rifiutato")
 	# Senza sede: nessun tecnico possibile.
 	var bad_nosite: Dictionary = snap.duplicate(true)
-	bad_nosite["hq_site_id"] = ""
+	bad_nosite["schema_version"] = 1
+	bad_nosite.erase("hq_sites")
 	bad_nosite["hq_technicians"] = 1
 	_check(SaveSystem.validate_snapshot(bad_nosite) == ERR_FILE_CORRUPT, "tecnico senza sede rifiutato")
 	# Snapshot vecchio senza il campo: valido, caricato con 0 tecnici.
 	var legacy: Dictionary = snap.duplicate(true)
-	legacy.erase("hq_technicians")
+	legacy["schema_version"] = 1
+	legacy.erase("hq_sites")
+	legacy["hq_site_id"] = "hq_centro"
 	_check(SaveSystem.validate_snapshot(legacy) == OK, "snapshot senza hq_technicians valido")
 	SaveSystem.write_snapshot(legacy)
 	var res2: Error = g.load_saved_game()
 	_check(res2 == OK, "round-trip snapshot legacy")
-	_check(g.hq_technicians == 0, "snapshot legacy: tecnici a 0")
+	_check(g._hq_resource_total("technicians") == 0, "snapshot legacy: tecnici a 0")
+
+
+# Prepara le scorte di magazzino senza alterare la cassa del test.
+func _fixture_warehouse(game, count: int, add := false) -> void:
+	if game.world_version != GameData.CURRENT_WORLD:
+		return  # Il mondo storico compra il distributore in cassa.
+	var site: Dictionary = game.hq_sites.get_or_add("hq_centro", game._new_hq(1))
+	if add:
+		count += int(site["machines"])
+	if count > 2 * int(site["level"]):
+		site["level"] = ceili(count / 2.0)
+	site["machines"] = count

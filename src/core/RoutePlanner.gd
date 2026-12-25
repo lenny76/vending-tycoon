@@ -9,9 +9,9 @@ extends RefCounted
 #     -> config passabile a DeliveryTrial.new(config)
 #     -> oppure {"error": "messaggio in italiano"} se manca sede / nessun cliente servibile
 #   options: start, end, load (capacita' totale veicoli; se omesso usa vehicle_capacity),
-#            priority.
+#            priority, site_id (obbligatorio se si possiedono più sedi).
 #
-#   static func vehicle_capacity(site_id: String) -> int  # vehicles * VEHICLE_CAPACITY
+#   static func vehicle_capacity(site_id: String, game: Node = null) -> int
 #
 # Formato config prodotto (compatibile con DeliveryTrial):
 #   depot: id sede (String)
@@ -33,20 +33,30 @@ const KM_PER_TILE := 0.045
 # Numero di vendite periodiche nel turno DeliveryTrial (08:00..10:00 ogni 15 min).
 const TRIAL_SALES_TICKS := 9
 
-# Capacita' totale del parco veicoli per la sede (veicoli * capacita' furgone).
-static func vehicle_capacity(site_id: String) -> int:
-	var site: Dictionary = GameData.HQ_SITES.get(String(site_id), {})
-	return maxi(0, int(site.get("vehicles", 0))) * int(GameData.VEHICLE_CAPACITY)
+# Capacità teorica dei posti furgone, non il parco effettivamente acquistato.
+# Senza partita o senza possesso, un lotto valido mostra il livello iniziale.
+static func vehicle_capacity(site_id: String, game: Node = null) -> int:
+	if not GameData.HQ_SITES.has(site_id):
+		return 0
+	var level := 1
+	if game != null:
+		level = maxi(1, int(game.hq_offer(site_id).get("level", 0)))
+	return level * GameData.VEHICLE_CAPACITY
 
 
 # Costruisce il config DeliveryTrial dalla mappa e dallo stato partita.
-# game: nodo GameState (usa hq_site_id e locations). options: start/end/load/priority.
+# game: nodo GameState (usa owned_hq_ids(), hq_offer() e locations).
 static func build_config(layout: Dictionary, game: Node, options: Dictionary = {}) -> Dictionary:
 	if game == null:
 		return {"error": "Stato partita non disponibile."}
-	var hq_site_id := String(game.get("hq_site_id"))
-	if hq_site_id.is_empty():
+	var owned: Array = game.owned_hq_ids()
+	if owned.is_empty():
 		return {"error": "Nessuna sede acquistata: compra una sede per pianificare le consegne."}
+	if owned.size() > 1 and not options.has("site_id"):
+		return {"error": "Hai più sedi: scegli una sede per pianificare le consegne."}
+	var hq_site_id := String(options.get("site_id", owned[0]))
+	if not owned.has(hq_site_id):
+		return {"error": "Sede '%s' non posseduta." % hq_site_id}
 	if typeof(layout) != TYPE_DICTIONARY:
 		return {"error": "Mappa non disponibile."}
 	var hq_sites: Array = layout.get("hq_sites", [])
@@ -103,7 +113,7 @@ static func build_config(layout: Dictionary, game: Node, options: Dictionary = {
 		"max_stock": GameData.MACHINE_CAPACITY,
 	}
 	# Carico: opzione esplicita, altrimenti capacita' totale veicoli della sede.
-	var load := int(options.get("load", vehicle_capacity(hq_site_id)))
+	var load := int(options.get("load", vehicle_capacity(hq_site_id, game)))
 	if load > 0:
 		config["load"] = load
 	if options.has("start"):
@@ -240,8 +250,8 @@ static func point_for_node(config: Dictionary, node_id: String) -> Vector2:
 # Costruisce un grafo 4-connesso sulle celle tile appartenenti a una qualsiasi
 # road rect del layout. Ogni cella e' un nodo "x,y"; ogni adiacenza ortogonale
 # vale 1 tile. Ritorna {nodes: Dictionary cella->true, roads: Array [a,b,min,km]}.
-static func _build_road_graph(layout: Dictionary) -> Dictionary:
-	var nodes := {}
+static func road_cells(layout: Dictionary) -> Dictionary:
+	var cells := {}
 	var roads_arr: Array = layout.get("roads", [])
 	for rv in roads_arr:
 		if typeof(rv) != TYPE_RECT2:
@@ -253,7 +263,12 @@ static func _build_road_graph(layout: Dictionary) -> Dictionary:
 		var y1 := int(rect.end.y)
 		for y in range(y0, y1):
 			for x in range(x0, x1):
-				nodes[_cell_key(x, y)] = true
+				cells[_cell_key(x, y)] = Vector2i(x, y)
+	return cells
+
+
+static func _build_road_graph(layout: Dictionary) -> Dictionary:
+	var nodes := road_cells(layout)
 	# Archi 4-connessi (solo verso destra e basso per evitare duplicati).
 	var edges: Array = []
 	var keys := nodes.keys()
@@ -269,25 +284,22 @@ static func _build_road_graph(layout: Dictionary) -> Dictionary:
 	return {"nodes": nodes, "roads": edges}
 
 
-# Collega un punto (depot/cliente) al nodo strada piu' vicino. Aggiunge
-# l'arco di accesso in road_graph["roads"] e restituisce l'id nodo del punto.
-# Il nodo punto non viene inserito in nodes (non serve per la 4-connessione).
-static func _attach_point(id: String, point: Vector2, road_graph: Dictionary, used_nodes: Dictionary = {}) -> String:
-	var nodes: Dictionary = road_graph["nodes"]
-	if nodes.is_empty():
-		return ""
+static func nearest_road_cell(point: Vector2, cells: Dictionary) -> String:
 	var best_key := ""
 	var best_dist := INF
-	var keys := nodes.keys()
-	keys.sort()
-	for key in keys:
-		var xy := _parse_cell(String(key))
-		var cell_center := Vector2(float(xy.x) + 0.5, float(xy.y) + 0.5)
-		var d := cell_center.distance_to(point)
-		# A parita' di distanza preferisce la chiave minore (determinismo, gia' garantito da sort).
-		if d < best_dist:
+	for key in cells:
+		var cell_center := Vector2(cells[key]) + Vector2(0.5, 0.5)
+		var d := cell_center.distance_squared_to(point)
+		# In caso di parità usa la chiave lessicograficamente minore.
+		if d < best_dist or (d == best_dist and String(key) < best_key):
 			best_dist = d
 			best_key = String(key)
+	return best_key
+
+
+# L'arco fuori strada si usa nella prova guidata, non nel costo stradale BFS.
+static func _attach_point(id: String, point: Vector2, road_graph: Dictionary, used_nodes: Dictionary = {}) -> String:
+	var best_key := nearest_road_cell(point, road_graph["nodes"])
 	if best_key.is_empty():
 		return ""
 	# Se il punto coincide con una cella gia' usata (raro), riusa il nodo cella.

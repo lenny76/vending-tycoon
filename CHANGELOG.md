@@ -2,6 +2,11 @@
 
 Le novità e le correzioni rilevanti per chi gioca vengono raccolte sotto **In sviluppo** fino al prossimo rilascio. Al rilascio, le voci passano in una sezione con numero di versione e data.
 
+## In sviluppo
+
+- **Sedi multiple con lotti uguali, livelli 1–6, raggio d'azione e costi di trasporto (issue #56):** tutti i lotti sede sono 10×6 (3 storici + 5 nuovi, 3 a sud e 2 esterni), si acquistano senza limiti; ogni sede sale di livello (1–6) con upgrade a pagamento, più furgoni/operatori/tecnici/magazzino, utenza e raggio maggiori (fino a 50 tile). La distanza stradale conta: efficienza a fasce (100/85/70/55%), costo di trasporto per fermata (voce «Trasporti» in Contabilità/bilancio/previsione) e capacità consumata in proporzione; con più sedi le consegne si ripartiscono per efficienza. Risorse per sede, spostamento gratuito tra sedi, vendita/trasferimento per singola sede, salvataggi schema 2 con migrazione automatica; nuove grafiche della sede per ogni livello.
+- **Interruttori Musica ed Effetti sonori (issue #57):** nelle Impostazioni si possono disattivare separatamente la musica di sottofondo e tutti gli effetti sonori, senza perdere i volumi regolati (riattivandoli tornano ai valori memorizzati); le scelte sono salvate nel file impostazioni e retrocompatibili.
+
 ## 0.18 - 2026-12-25
 
 - **Mappa più alta con 24 nuove locazioni (issue #55):** la città passa da 128×104 a **128×152** tile con due nuove fasce di quartieri a sud e **24 nuove concessioni** (Teatro, Pizzeria, Metro, Farmacia, Municipio, Galleria d'arte, Centro ricerche, Planetario, Accademia, Discoteca, Tribunale, Fioraio, Porto, Pescheria, Lido, Negozio bici, Centro congressi, Orto botanico, Birrificio, Osservatorio, Pattinaggio, Polo tecnologico, Deposito tram, Terme), nuovi viali, strade locali e blocchi urbani; camera, minimappa e salvataggi esistenti restano compatibili (i nuovi lotti partono bloccati).

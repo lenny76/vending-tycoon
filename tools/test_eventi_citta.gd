@@ -207,15 +207,17 @@ func _test_inflation() -> void:
 			and not game.is_bankrupt() and m["stock"] == 0, "stallo: costo inflazionato e nessun acquisto in perdita")
 	var delivery := _game(inflation - 1)
 	_machine(delivery, "office", "water", 0)
-	delivery.hq_site_id = "hq_centro"
-	delivery.hq_vehicles = 1
-	delivery.hq_staff = 1
+	delivery.hq_sites.get_or_add("hq_centro", delivery._new_hq(1))
+	delivery.hq_sites["hq_centro"]["vehicles"] = 1
+	delivery.hq_sites["hq_centro"]["staff"] = 1
 	var plan := delivery.delivery_capacity(inflation)
-	_check(plan["cost"] == 23.0 and delivery.forecast_next_day()["deliveries"] == 23.0,
+	_check(plan["stock_cost"] == 23.0 and delivery.forecast_next_day()["deliveries"] == plan["cost"]
+			and delivery.forecast_next_day()["transport"] == plan["transport_cost"],
 			"inflazione: preventivo scorte automatiche di domani +15%")
 	delivery.advance_day()
 	_check(delivery.last_delivery_report["cost"] == plan["cost"]
-			and delivery.accounting_summary()["stock_cost"] == plan["cost"],
+			and delivery.accounting_summary()["stock_cost"] == plan["stock_cost"]
+			and delivery.accounting_summary()["logistics"] == plan["transport_cost"],
 			"inflazione: preventivo uguale al costo effettivo del giro")
 
 
@@ -238,9 +240,9 @@ func _test_blackout_and_strike() -> void:
 	_check(roll_diff, "blackout: il sorteggio usa la soglia ampliata")
 	var strike := _date(game, "van_strike", "")
 	game.day = strike - 1
-	game.hq_site_id = "hq_centro"
-	game.hq_vehicles = 1
-	game.hq_staff = 1
+	game.hq_sites.get_or_add("hq_centro", game._new_hq(1))
+	game.hq_sites["hq_centro"]["vehicles"] = 1
+	game.hq_sites["hq_centro"]["staff"] = 1
 	var m := _machine(game, "office", "water", 0)
 	var plan := game.delivery_capacity(strike)
 	_check(game.delivery_capacity(normal)["teams"] == 1 and plan["teams"] == 0
@@ -412,7 +414,7 @@ func _test_surprise_traffic() -> void:
 			if spec[2]:
 				_machine(fixture, lid, "coffee", GameData.MACHINE_CAPACITY)
 			fixture.set_price(lid, 3.0)
-			fixture.hq_site_id = "hq_centro"
+			fixture.hq_sites.get_or_add("hq_centro", fixture._new_hq(1))
 		var plan := RoutePlanner.build_config(layout, game)
 		var clients: Array = plan.get("clients", [])
 		_check(not plan.has("error") and plan == RoutePlanner.build_config(layout, control)
@@ -597,7 +599,7 @@ func _test_surprise_cash_and_reputation() -> void:
 	_check(legacy.accounting_summary()["other_expenses"] == 0.0, "other_expenses assente ripristinato a zero")
 	var refund := _surprise_game("tax_refund")
 	refund.cash = 1.0
-	refund.hq_site_id = "hq_centro"
+	refund.hq_sites.get_or_add("hq_centro", refund._new_hq(1))
 	var hq_cost := refund.hq_daily_cost()
 	refund.advance_day()
 	_check(refund.cash == 61.0 - hq_cost and refund.accounting_summary()["hq_cost"] == hq_cost,

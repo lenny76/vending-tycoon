@@ -87,9 +87,10 @@ func _run() -> void:
 	# Una locazione nuova firmata e realmente vendente; il turno automatico
 	# deve produrre le stesse vendite stimate con macchina nuova a listino.
 	game.day = 5
+	game.cash = 3000.0
 	game.sign_agreement("factory")
-	game.hq_machines += 1  # fixture: distributore pronto in magazzino (issue #21)
-	game.buy_machine("factory")
+	_check(game.buy_hq("hq_est") and game.manage_warehouse("hq_est", "buy")
+		and game.buy_machine("factory", "hq_est"), "fabbrica servita dal magazzino del lotto est")
 	game.set_product("factory", "coffee")
 	game.restock("factory")
 	var before: Dictionary = game._build_snapshot()
@@ -144,8 +145,8 @@ func _run() -> void:
 			else:
 				game.sign_agreement(id)
 		if game._location(id)["machine"] == null:
-			game.hq_machines += 1  # fixture: distributore pronto in magazzino (issue #21)
-			game.buy_machine(id)
+			_check(game.manage_warehouse("hq_est", "buy") and game.buy_machine(id, "hq_est"),
+				"%s: installazione dal magazzino del lotto est" % definition["name"])
 		game.restock(id)
 		var installed: Variant = game._location(id)["machine"]
 		_check(installed != null and int(installed["stock"]) == GameData.MACHINE_CAPACITY, \

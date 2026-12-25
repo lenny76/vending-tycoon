@@ -22,7 +22,7 @@ func _run() -> void:
 	var map = app.city_map
 	var camera = map.camera
 	var sites: Array = map._layout.get("hq_sites", [])
-	_check(sites.size() == GameData.HQ_SITES.size(), "tre lotti sede visibili nella mappa attiva")
+	_check(sites.size() == 8 and sites.size() == GameData.HQ_SITES.size(), "otto lotti sede visibili nella mappa attiva")
 	var districts: Array = map._layout["districts"]
 	_check(districts.size() == 48, "impronta compatta verificata su tutti i 48 quartieri")
 	for candidate in sites + districts:
@@ -44,34 +44,37 @@ func _run() -> void:
 		app._hide_modal()
 
 	game.cash = 100.0
-	_check(not game.buy_hq("hq_centro") and game.hq_site_id.is_empty() and game.cash == 100.0, "fondi insufficienti senza addebiti")
+	app._on_hq_site_clicked("hq_centro")
+	var poor := _button(app, "Acquista sede")
+	_check(poor != null and poor.disabled and _has_label(app, "Ti mancano €80.00"), "cassa insufficiente spiegata nel preventivo")
+	_check(not game.buy_hq("hq_centro") and not game.has_hq() and game.cash == 100.0, "fondi insufficienti senza addebiti")
 	game.cash = 600.0
 	app._on_hq_site_clicked("hq_quartiere")
 	var buy := _button(app, "Acquista sede")
 	if buy != null:
 		buy.pressed.emit()
-	_check(game.hq_site_id == "hq_quartiere" and game.cash == 200.0, "acquisto con addebito e una sola sede")
-	_check(not game.buy_hq("hq_centro"), "secondo lotto non acquistabile")
+	_check(game.owned_hq_ids() == ["hq_quartiere"] and game.cash == 420.0, "acquisto con addebito di €180")
+	_check(not game.buy_hq("hq_quartiere"), "non si può riacquistare un lotto già posseduto")
 	_check(is_zero_approx(game.hq_cost_7d()), "il prezzo d'acquisto non è costo operativo")
-	_check(game.load_saved_game() == OK and game.hq_site_id == "hq_quartiere", "la sede acquistata persiste")
+	_check(game.load_saved_game() == OK and game.owned_hq_ids() == ["hq_quartiere"], "la sede acquistata persiste")
 	app._hide_modal()
 	game.advance_day()
-	_check(game.cash == 192.0 and game.hq_cost_7d() == 8.0, "mantenimento giornaliero addebitato una volta")
-	_check(is_equal_approx(float(game.location_finances("@sede")["maintenance"]), 8.0) \
-			and is_equal_approx(float(game.location_finances("@sede")["net"]), -8.0), \
+	_check(game.cash == 414.0 and game.hq_cost_7d() == 6.0, "mantenimento giornaliero addebitato una volta")
+	_check(is_equal_approx(float(game.location_finances("@sede")["maintenance"]), 6.0) \
+			and is_equal_approx(float(game.location_finances("@sede")["net"]), -6.0), \
 			"il conto della sede include il mantenimento nel margine")
 	app._on_hq_site_clicked("hq_quartiere")
 	var sell := _button(app, "Vendi sede")
 	if sell != null:
 		sell.pressed.emit()
-	_check(game.hq_site_id == "hq_quartiere", "la vendita richiede conferma")
+	_check(game.owned_hq_ids() == ["hq_quartiere"] and _has_label(app, "È l’ultima sede"), "la vendita richiede conferma e segnala l'ultima sede")
 	var confirm := _button(app, "Conferma vendita")
 	if confirm != null:
 		confirm.pressed.emit()
-	_check(game.hq_site_id.is_empty() and game.cash == 472.0, "rivendita al 70%")
+	_check(not game.has_hq() and game.cash == 540.0, "rivendita al 70%")
 	app._hide_modal()
 	game.advance_day()
-	_check(game.cash == 472.0 and game.hq_cost_7d() == 8.0, "la sede venduta non costa più, storico conservato")
+	_check(game.cash == 540.0 and game.hq_cost_7d() == 6.0, "la sede venduta non costa più, storico conservato")
 	game.cash = 2000.0
 	game.buy_hq("hq_centro")
 	app._on_hq_site_clicked("hq_centro")
@@ -89,7 +92,7 @@ func _run() -> void:
 		_check(hire_tech != null and not hire_tech.disabled, "si può assumere un tecnico dalla sede")
 		if hire_tech != null:
 			hire_tech.pressed.emit()
-		_check(game.hq_technicians == 1 and is_equal_approx(game.cash, tech_cash - GameData.TECHNICIAN_HIRE_COST),
+		_check(_resource(game, "technicians") == 1 and is_equal_approx(game.cash, tech_cash - GameData.TECHNICIAN_HIRE_COST),
 				"il tecnico si assume una volta sola e addebita il costo di assunzione")
 		_check(_has_label(app, "tecnici €%.2f" % GameData.TECHNICIAN_WAGE),
 				"la riga dei costi della sede include la componente tecnici")
@@ -103,13 +106,13 @@ func _run() -> void:
 				"con un tecnico in forza il congedo è disponibile")
 		if dismiss_tech != null:
 			dismiss_tech.pressed.emit()
-		_check(game.hq_technicians == 0, "il tecnico si congeda dalla sede")
+		_check(_resource(game, "technicians") == 0, "il tecnico si congeda dalla sede")
 		var back := _button(app, "Torna alla sede")
 		_check(back != null, "si può tornare alla sede dalla squadra")
 		if back != null:
 			back.pressed.emit()
 	game.sign_agreement("gym")
-	game.manage_warehouse("buy")  # issue #21: distributore pronto in magazzino
+	game.manage_warehouse("hq_centro", "buy")  # issue #21: distributore pronto in magazzino
 	game.buy_machine("gym")
 	app._on_hq_site_clicked("hq_centro")
 	preview = _button(app, "Squadra e capacità consegne")
@@ -128,14 +131,16 @@ func _run() -> void:
 				"una squadra copre la Palestra e la sede mostra lo stipendio")
 		var more := _button(app, "Compra furgone")
 		_check(more != null and more.disabled, "il garage centrale non può ospitare due furgoni")
-		var legacy: Dictionary = game._build_snapshot()
-		legacy.erase("hq_staff")
-		legacy.erase("hq_vehicles")
-		_check(SaveSystem.validate_snapshot(legacy) == OK, "il salvataggio senza squadra resta compatibile")
-		legacy["hq_vehicles"] = 2
-		_check(SaveSystem.validate_snapshot(legacy) == ERR_FILE_CORRUPT, "salvataggio respinto se supera i posti della sede")
+		var saved: Dictionary = game._build_snapshot()
+		_check(SaveSystem.validate_snapshot(saved) == OK, "il salvataggio con squadra è valido")
+		saved["hq_sites"][0]["vehicles"] = 2
+		_check(SaveSystem.validate_snapshot(saved) == ERR_FILE_CORRUPT, "salvataggio respinto se supera i posti della sede")
 		app._on_district_clicked("office")
-		_check(_has_label(app, "da 1/1 a 2/2 clienti"), "il contratto mostra come cambia la copertura con un nuovo distributore")
+		var before_plan: Dictionary = game.delivery_capacity(game.day + 1)
+		var with_office: Dictionary = game.delivery_capacity(game.day + 1, "office")
+		_check(with_office["requested"] == 2 and _has_label(app, "da %d/%d a %d/%d clienti" % [
+			before_plan["covered"], before_plan["requested"], with_office["covered"], with_office["requested"]]),
+			"il contratto mostra la copertura corretta anche con l'efficienza ridotta dalla distanza")
 	app._hide_modal()
 	app._on_machine_clicked("gym")
 	var priority_found := false
@@ -153,7 +158,9 @@ func _run() -> void:
 	if report_button != null:
 		report_button.pressed.emit()
 	_check(_has_label(app, "ULTIME CONSEGNE") \
-			and _has_label(app, "Palestra · Consegnate %d" % GameData.MACHINE_CAPACITY),
+			and _has_label(app, "Palestra · Consegnate %d" % GameData.MACHINE_CAPACITY)
+			and game.last_delivery_report["stops"][0]["site_id"] == "hq_centro"
+			and _has_label(app, "Trasporti €%.2f" % game.last_delivery_report["transport_cost"]),
 			"la sede mostra quanto il furgone ha consegnato davvero")
 
 	app._hide_modal()
@@ -168,45 +175,46 @@ func _run() -> void:
 		if purchase != null:
 			var cash_before := float(game.cash)
 			purchase.pressed.emit()
-			_check(game.hq_machines == 1 and is_equal_approx(game.cash, cash_before - GameData.MACHINE_COST),
+			_check(_resource(game, "machines") == 1 and is_equal_approx(game.cash, cash_before - GameData.MACHINE_COST),
 					"l'acquisto anticipato aggiunge un distributore e addebita il prezzo una volta")
-			_check(game.load_saved_game() == OK and game.hq_machines == 1, "il magazzino sopravvive al caricamento")
+			_check(game.load_saved_game() == OK and _resource(game, "machines") == 1, "il magazzino sopravvive al caricamento")
 			var install := _button(app, "Installa: Ufficio")
 			if install != null:
 				install.pressed.emit()
-			_check(game.hq_machines == 0 and game._location("office")["machine"] != null
+			_check(_resource(game, "machines") == 0 and game._location("office")["machine"] != null
 					and is_equal_approx(game.cash, cash_before - GameData.MACHINE_COST),
 					"l'installazione usa la macchina a magazzino e non addebita un secondo acquisto")
-			_check(game.manage_warehouse("buy") and game.manage_warehouse("buy")
-					and not game.manage_warehouse("buy"), "il magazzino rispetta la capienza del garage")
+			_check(game.manage_warehouse("hq_centro", "buy") and game.manage_warehouse("hq_centro", "buy")
+					and not game.manage_warehouse("hq_centro", "buy"), "il magazzino rispetta la capienza del garage")
 			var full: Dictionary = game._build_snapshot()
-			full["hq_machines"] = 3
+			full["hq_sites"][0]["machines"] = 3
 			_check(SaveSystem.validate_snapshot(full) == ERR_FILE_CORRUPT, "il salvataggio non può superare i posti magazzino")
 			var full_cash := float(game.cash)
-			_check(game.manage_warehouse("sell")
+			_check(game.manage_warehouse("hq_centro", "sell")
 					and is_equal_approx(game.cash, full_cash + GameData.MACHINE_WAREHOUSE_RESALE),
 					"la rivendita di una macchina inutilizzata restituisce il valore dichiarato")
 			# Issue #25: assunto poco fa, il tecnico resta FUORI dal resale
 			# della sede (che conta solo lotto, furgoni e macchine) e viene
 			# azzerato dalla vendita.
 			var tech_cash_before := float(game.cash)
-			_check(game.manage_hq("hire_tech") and game.hq_technicians == 1
+			_check(game.manage_hq("hq_centro", "hire_tech") and _resource(game, "technicians") == 1
 					and is_equal_approx(game.cash, tech_cash_before - GameData.TECHNICIAN_HIRE_COST),
 					"il tecnico assunto prima della vendita addebita il costo di assunzione")
 			var cash_before_sale := float(game.cash)
-			var site_resale := float(GameData.HQ_SITES["hq_centro"]["price"]) * GameData.HQ_RESALE_FRACTION \
+			var site_resale := GameData.HQ_LOT_PRICE * GameData.HQ_RESALE_FRACTION \
 					+ GameData.VEHICLE_RESALE + GameData.MACHINE_WAREHOUSE_RESALE
-			_check(game.sell_hq("hq_centro") and game.hq_machines == 0
+			_check(game.sell_hq("hq_centro") and not game.has_hq()
 					and is_equal_approx(game.cash, cash_before_sale + site_resale)
 					and game._location("office")["machine"] != null,
 					"vendere la sede liquida il magazzino senza rimuovere i distributori installati")
-			_check(game.hq_technicians == 0,
+			_check(_resource(game, "technicians") == 0,
 					"la vendita della sede azzera i tecnici senza includerli nel resale (issue #25)")
 		else:
 			_check(false, "azione per acquistare un distributore dal magazzino")
 	_check_starter_budget(game)
 	_check_transfer_ui(app, game)
 	_check_operatori_senza_furgone(app, game)
+	_check_multisede_ui(app, game)
 	for suffix in ["", ".tmp", ".bak"]:
 		var path := SaveSystem.save_path + String(suffix)
 		if FileAccess.file_exists(path):
@@ -220,114 +228,60 @@ func _run() -> void:
 func _check_starter_budget(game: Node) -> void:
 	_check(game.start_new_game(12345) == OK and is_equal_approx(game.cash, 1200.0),
 			"nuova partita con €1.200 senza cassa aggiunta")
-	_check(game.buy_hq("hq_centro") and game.manage_hq("buy_van") and game.manage_hq("hire"),
+	_check(game.buy_hq("hq_centro") and game.manage_hq("hq_centro", "buy_van") and game.manage_hq("hq_centro", "hire"),
 			"il budget iniziale paga sede, furgone e operatore")
 	game.sign_agreement("gym")
-	_check(game.manage_warehouse("buy"), "il budget paga il primo distributore dopo l'accordo")
+	_check(game.manage_warehouse("hq_centro", "buy"), "il budget paga il primo distributore dopo l'accordo")
 	game.buy_machine("gym")
 	# 1200 − sede 180 − furgone 180 − operatore 25 − patto Palestra 210 − distributore 250 = 355.
 	_check(game._location("gym")["machine"] != null and is_equal_approx(game.cash, 355.0),
 			"distributore installato e €355 disponibili prima del giro")
 	game.advance_day()
-	# 355 − scorte al costo del giorno − (sede 9 + furgone 4 + stipendio 14),
+	# Cassa − scorte − trasporto − (sede 6 + furgone 4 + stipendio 14),
 	# più le vendite del giorno: la cassa resta sopra il minimo.
 	var water_cost := snappedf(GameData.MACHINE_CAPACITY * 0.25 * float(game.event_modifiers()["cost_mult"]), 0.01)
 	_check(is_equal_approx(float(game.location_finances("gym")["stock_cost"]), water_cost)
-			and is_equal_approx(game.hq_cost_7d(), 27.0) and game.cash >= 355.0 - water_cost - 27.0,
+			and is_equal_approx(game.hq_cost_7d(), 24.0) and game.hq_delivery_cost_7d() > 0.0
+			and game.cash >= 355.0 - water_cost - 24.0 - game.hq_delivery_cost_7d(),
 			"il budget copre rifornimento automatico d'acqua e costi del primo giorno")
 
 
-# Issue #44: trasferimento sede dal modal del lotto (riepilogo con permuta e
-# conguaglio/rimborso, blocco verso sedi più piccole con elenco eccedenze,
-# conferma in due passaggi, conservazione di flotta/personale/tecnici/magazzino).
+# Trasferimento dal lotto libero: con due sedi va selezionata l'origine.
 func _check_transfer_ui(app: MainApp, game: Node) -> void:
 	game.start_new_game(12345)
 	game.cash = 5000.0
-	_check(game.buy_hq("hq_periferia"), "fixture trasferimento: sede periferica acquistata")
-	for i in range(3):
-		game.manage_hq("buy_van")
-	for i in range(3):
-		game.manage_hq("hire")
-	_check(not game.manage_hq("hire"), "Capannone periferico: niente più operatori dei furgoni (issue #48)")
-	for i in range(3):
-		game.manage_hq("hire_tech")
-	for i in range(6):
-		game.manage_warehouse("buy")
-	app._on_hq_site_clicked("hq_centro")
-	_check(_has_label(app, "Trasferisci qui la sede"),
-			"il lotto libero propone il trasferimento della sede (issue #44)")
-	_check(_has_label(app, "Permuta Capannone periferico (70%): €336.00 · Nuova sede: €180.00 · Rimborso a tuo favore: €156.00"),
-			"il riepilogo mostra permuta e rimborso (issue #44)")
-	_check(_has_label(app, "Per trasferire qui riduci prima: 2 furgoni, 2 operatori, 2 tecnici, 4 distributori in magazzino"),
-			"il blocco verso una sede più piccola elenca le eccedenze (issue #44)")
-	var blocked := _button(app, "Trasferisci sede qui")
-	_check(blocked != null and blocked.disabled,
-			"verso una sede più piccola il trasferimento è disabilitato (issue #44)")
-	_check(game.hq_site_id == "hq_periferia", "il blocco non trasferisce la sede (issue #44)")
-	app._hide_modal()
-	# Riduce entro i limiti del Garage centrale (1 furgone, 1 operatore, 1 tecnico, 2 magazzino).
-	game.manage_hq("sell_van")
-	game.manage_hq("sell_van")
-	game.manage_hq("dismiss")
-	game.manage_hq("dismiss")
-	game.manage_hq("dismiss_tech")
-	game.manage_hq("dismiss_tech")
-	for i in range(4):
-		game.manage_warehouse("sell")
-	app._on_hq_site_clicked("hq_centro")
-	var go := _button(app, "Trasferisci sede qui")
-	_check(go != null and not go.disabled, "ridotte le eccedenze il trasferimento si abilita (issue #44)")
-	if go != null:
-		go.pressed.emit()
-	_check(_has_label(app, "Conferma trasferimento sede") and _button(app, "Conferma trasferimento") != null,
-			"il trasferimento richiede conferma (issue #44)")
-	var cancel := _button(app, "Annulla")
-	if cancel != null:
-		cancel.pressed.emit()
-	_check(game.hq_site_id == "hq_periferia" and _button(app, "Trasferisci sede qui") != null,
-			"annullare non trasferisce la sede (issue #44)")
-	go = _button(app, "Trasferisci sede qui")
-	if go != null:
-		go.pressed.emit()
+	var source := "hq_periferia"
+	_check(game.buy_hq("hq_ovest") and game.buy_hq(source) and game.upgrade_hq(source) and game.upgrade_hq(source),
+		"fixture trasferimento: due sedi e Capannone al livello 3")
+	for action in ["buy_van", "hire", "hire_tech", "buy_van", "hire"]:
+		_check(game.manage_hq(source, action), "fixture trasferimento: " + action)
+	_check(game.manage_warehouse(source, "buy"), "fixture trasferimento: distributore in magazzino")
+	var original: Dictionary = game.hq_offer(source)["resources"]
+	app._on_hq_site_clicked("hq_sud_a")
+	_press(app, "Trasferisci una sede qui")
+	_check(_button(app, "Trasferisci · Lotto ovest") != null, "il selettore offre entrambe le sedi")
+	_press(app, "Trasferisci · Capannone periferico")
 	var cash_before := float(game.cash)
-	var confirm := _button(app, "Conferma trasferimento")
-	if confirm != null:
-		confirm.pressed.emit()
-	_check(game.hq_site_id == "hq_centro" and is_equal_approx(game.cash, cash_before + 156.0),
-			"il trasferimento verso una sede più piccola accredita il rimborso (issue #44)")
-	_check(game.hq_vehicles == 1 and game.hq_staff == 1 and game.hq_technicians == 1 and game.hq_machines == 2,
-			"il trasferimento conserva flotta, personale, tecnici e magazzino (issue #44)")
-	_check(_has_label(app, "La tua sede"), "dopo il trasferimento il lotto è la sede attuale (issue #44)")
-	# Upgrade Garage → Quartiere: conguaglio 400 − 126 = 274.
-	app._hide_modal()
-	game.cash = 1000.0
-	app._on_hq_site_clicked("hq_quartiere")
-	_check(_has_label(app, "Permuta Garage centrale (70%): €126.00 · Nuova sede: €400.00 · Conguaglio da pagare: €274.00"),
-			"il riepilogo mostra il conguaglio (issue #44)")
-	var up := _button(app, "Trasferisci sede qui")
-	_check(up != null and not up.disabled, "si può salire a una sede più grande (issue #44)")
-	if up != null:
-		up.pressed.emit()
-	confirm = _button(app, "Conferma trasferimento")
-	var cash_up := float(game.cash)
-	if confirm != null:
-		confirm.pressed.emit()
-	_check(game.hq_site_id == "hq_quartiere" and is_equal_approx(game.cash, cash_up - 274.0),
-			"il trasferimento addebita il conguaglio (issue #44)")
-	_check(game.hq_vehicles == 1 and game.hq_staff == 1 and game.hq_technicians == 1 and game.hq_machines == 2,
-			"l'upgrade conserva flotta, personale, tecnici e magazzino (issue #44)")
-	_check(not bool(game.hq_offer("hq_centro")["owned"]) and not bool(game.hq_offer("hq_centro")["can_buy"]),
-			"il vecchio lotto torna libero ma non acquistabile finché si possiede una sede (issue #44)")
-	# Conguaglio non coperto dalla cassa: pulsante disabilitato e motivo chiaro.
-	app._hide_modal()
-	game.cash = 100.0
-	app._on_hq_site_clicked("hq_periferia")
-	var due_up := 480.0 - 400.0 * GameData.HQ_RESALE_FRACTION
-	_check(_has_label(app, "Ti mancano €%.2f per il conguaglio." % (due_up - 100.0)),
-			"con cassa insufficiente il modal dice quanto manca per il conguaglio (issue #44)")
-	var poor := _button(app, "Trasferisci sede qui")
-	_check(poor != null and poor.disabled and game.hq_site_id == "hq_quartiere",
-			"conguaglio non coperto: trasferimento disabilitato e sede invariata (issue #44)")
+	_check(_has_label(app, "Permuta del lotto (70%): €126.00 · Nuovo lotto: €180.00")
+			and _has_label(app, "Conguaglio da pagare: €54.00"), "preventivo con permuta e conguaglio esatti")
+	_press(app, "Annulla")
+	_check(game.hq_offer(source)["owned"] and not game.hq_offer("hq_sud_a")["owned"]
+			and game.cash == cash_before, "annullare non trasferisce la sede")
+	_press(app, "Trasferisci una sede qui")
+	_press(app, "Trasferisci · Capannone periferico")
+	_press(app, "Conferma trasferimento")
+	_check(not game.hq_offer(source)["owned"] and game.hq_offer(source)["can_buy"]
+			and game.hq_offer("hq_ovest")["owned"] and is_equal_approx(game.cash, cash_before - 54.0),
+			"il trasferimento libera solo l'origine e addebita €54")
+	_check(game.hq_offer("hq_sud_a")["level"] == 3 and game.hq_offer("hq_sud_a")["resources"] == original
+			and _has_label(app, "Liv. 3"), "il trasferimento conserva livello e tutte le risorse")
+	game.cash = 30.0
+	app._on_hq_site_clicked(source)
+	_press(app, "Trasferisci una sede qui")
+	_press(app, "Trasferisci · Lotto sud A")
+	var poor := _button(app, "Conferma trasferimento")
+	_check(poor != null and poor.disabled and _has_label(app, "Ti mancano €24.00")
+			and game.hq_offer("hq_sud_a")["owned"], "trasferimento bloccato se manca il conguaglio")
 	app._hide_modal()
 
 
@@ -335,21 +289,22 @@ func _check_transfer_ui(app: MainApp, game: Node) -> void:
 # senza un furgone libero, motivo mostrato in «Squadra e capacità consegne»).
 func _check_operatori_senza_furgone(app: MainApp, game: Node) -> void:
 	var coerenti := true
-	for sid in GameData.HQ_SITES:
-		var site: Dictionary = GameData.HQ_SITES[sid]
+	for level in range(1, 7):
+		var site := GameData.hq_capacity(level)
 		if int(site["staff"]) > int(site["vehicles"]):
 			coerenti = false
 	_check(coerenti, "dati delle sedi coerenti: operatori ≤ furgoni (issue #48)")
-	_check(int(GameData.HQ_SITES["hq_periferia"]["staff"]) == 3,
-			"Capannone periferico: 3 operatori come i 3 furgoni (issue #48)")
+	_check(int(GameData.hq_capacity(3)["staff"]) == 3,
+			"Livello 3: 3 operatori come i 3 furgoni (issue #48)")
 	game.start_new_game(12345)
 	game.cash = 5000.0
-	_check(game.buy_hq("hq_periferia"), "fixture regola operatori/furgoni: Capannone periferico")
-	_check(not game.manage_hq("hire") and game.hq_staff == 0,
+	var site_id := "hq_periferia"
+	_check(game.buy_hq(site_id) and game.upgrade_hq(site_id), "fixture operatori: Capannone al livello 2")
+	_check(not game.manage_hq(site_id, "hire") and _resource(game, "staff", site_id) == 0,
 			"senza furgoni non si assume un operatore (issue #48)")
-	_check(game.manage_hq("buy_van") and game.manage_hq("hire"),
+	_check(game.manage_hq(site_id, "buy_van") and game.manage_hq(site_id, "hire"),
 			"con un furgone si assume un operatore (issue #48)")
-	_check(not game.manage_hq("hire") and game.hq_staff == 1,
+	_check(not game.manage_hq(site_id, "hire") and _resource(game, "staff", site_id) == 1,
 			"niente secondo operatore senza un secondo furgone (issue #48)")
 	app._on_hq_site_clicked("hq_periferia")
 	var team := _button(app, "Squadra e capacità consegne")
@@ -370,6 +325,58 @@ func _check_operatori_senza_furgone(app: MainApp, game: Node) -> void:
 		_check(hire_btn != null and not hire_btn.disabled,
 				"con il secondo furgone si può assumere un altro operatore (issue #48)")
 	app._hide_modal()
+
+
+func _check_multisede_ui(app: MainApp, game: Node) -> void:
+	game.start_new_game(12345)
+	game.cash = 5000.0
+	for id in ["hq_centro", "hq_est"]:
+		app._on_hq_site_clicked(id)
+		_check(_has_label(app, "Lotto edificabile · 10×6") and _has_label(app, "Raggio 25 tile")
+			and _has_label(app, "Utenza €6.00") and _has_label(app, "Magazzino 2"), "anteprima del lotto " + id)
+		_press(app, "Acquista sede · €180")
+	_check(game.owned_hq_ids() == ["hq_centro", "hq_est"] and game.cash == 4640.0, "acquisto UI di due sedi")
+	for level in [1, 2]:
+		var price := GameData.hq_upgrade_cost(level)
+		var before := float(game.cash)
+		_press(app, "Potenzia sede · €%.2f" % price)
+		_check(game.hq_offer("hq_est")["level"] == level and game.cash == before
+			and _has_label(app, "Prima: Furgoni %d" % level)
+			and _has_label(app, "Dopo: Furgoni %d" % (level + 1)), "anteprima del potenziamento senza addebiti")
+		_press(app, "Conferma potenziamento")
+		_check(game.hq_offer("hq_est")["level"] == level + 1 and game.cash == before - price, "potenziamento confermato")
+	_check(int(app.city_map._decor_hq_sites["hq_est"]["level"]) == 3
+			and int(app.city_map._decor_hq_sites["hq_centro"]["level"]) == 1, "cache grafica indipendente per sede e livello")
+	_check(game.manage_hq("hq_est", "buy_van") and game.manage_hq("hq_est", "hire")
+			and game.manage_hq("hq_est", "hire_tech") and game.manage_warehouse("hq_est", "buy"),
+			"fixture di risorse della sede da svuotare")
+	var before_move := float(game.cash)
+	_press(app, "Sposta risorse")
+	_press(app, "Scegli · Garage centrale")
+	var confirm := _button(app, "Conferma spostamento")
+	_check(confirm != null and confirm.disabled, "non si conferma uno spostamento vuoto")
+	for node in app.modal_panel.find_children("*", "Button", true, false):
+		var plus := node as Button
+		if plus.text == "+":
+			plus.pressed.emit()
+	_check(_has_label(app, "origine 1 → 0 · destinazione 0 → 1") and _has_label(app, "Magazzino 1/2")
+			and _resource(game, "staff", "hq_est") == 1, "anteprima aggiorna posti e squadre senza mutare lo stato")
+	_press(app, "Conferma spostamento")
+	for key in GameData.HQ_RESOURCE_KEYS:
+		_check(_resource(game, key) == 1 and _resource(game, key, "hq_est") == 0, "risorsa spostata: " + key)
+	_check(game.cash == before_move, "lo spostamento è gratuito")
+	app._hide_modal()
+
+
+func _resource(game: Node, key: String, site_id := "hq_centro") -> int:
+	return int(game.hq_offer(site_id).get("resources", {}).get(key, 0))
+
+
+func _press(app: MainApp, text: String) -> void:
+	var button := _button(app, text)
+	_check(button != null and not button.disabled, "azione disponibile: " + text)
+	if button != null and not button.disabled:
+		button.pressed.emit()
 
 
 func _button(app: MainApp, text: String) -> Button:

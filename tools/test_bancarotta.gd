@@ -71,16 +71,16 @@ func _test_fondi_insufficienti() -> void:
 	# Issue #21: buy_machine non tocca la cassa; l'unico addebito del flusso
 	# è l'acquisto del distributore per il magazzino (manage_warehouse "buy").
 	# Fixture: sede hq_centro posseduta (il test non verifica il suo costo).
-	g.hq_site_id = "hq_centro"
+	g.hq_sites.get_or_add("hq_centro", g._new_hq(1))
 	g.cash = 10.0
-	_check(g.manage_warehouse("buy") == false, "manage_warehouse buy rifiutato con cassa 10")
+	_check(g.manage_warehouse("hq_centro", "buy") == false, "manage_warehouse buy rifiutato con cassa 10")
 	_check(g.cash == 10.0, "cassa invariata (10)")
-	_check(g.hq_machines == 0, "magazzino invariato")
+	_check(g._hq_resource_total("machines") == 0, "magazzino invariato")
 
 	g.cash = GameData.STARTING_CASH
-	_check(g.manage_warehouse("buy") == true, "manage_warehouse buy ok (cassa 1200)")
+	_check(g.manage_warehouse("hq_centro", "buy") == true, "manage_warehouse buy ok (cassa 1200)")
 	_check(is_equal_approx(g.cash, 950.0), "cassa 950 dopo l'acquisto (-250)")
-	_check(g.hq_machines == 1, "distributore pronto in magazzino")
+	_check(g._hq_resource_total("machines") == 1, "distributore pronto in magazzino")
 	# Installazione dal magazzino: nessun altro addebito in cassa.
 	var cash_before_install: float = g.cash
 	_check(g.buy_machine("park") == true, "buy_machine ok dal magazzino senza addebito")
@@ -129,7 +129,7 @@ func _test_cassa_never_negative() -> void:
 	print("-- Sequenza normale: cassa sempre >= 0 --")
 	var g = _new_game()
 	_unlock(g, "park")
-	g.hq_machines += 1  # fixture: distributore pronto in magazzino (issue #21)
+	_fixture_warehouse(g, 1, true)  # fixture: distributore pronto in magazzino (issue #21)
 	_check(g.buy_machine("park") == true, "macchina installata dal magazzino")
 	g.restock("park", 0)
 	for i in range(5):
@@ -155,3 +155,15 @@ func _test_bancarotta_a_zero() -> void:
 	var day_after: int = int(g.day)
 	g.advance_day()
 	_check(int(g.day) == day_after, "giorno non avanza dopo la bancarotta")
+
+
+# Prepara le scorte di magazzino senza alterare la cassa del test.
+func _fixture_warehouse(game, count: int, add := false) -> void:
+	if game.world_version != GameData.CURRENT_WORLD:
+		return  # Il mondo storico compra il distributore in cassa.
+	var site: Dictionary = game.hq_sites.get_or_add("hq_centro", game._new_hq(1))
+	if add:
+		count += int(site["machines"])
+	if count > 2 * int(site["level"]):
+		site["level"] = ceili(count / 2.0)
+	site["machines"] = count

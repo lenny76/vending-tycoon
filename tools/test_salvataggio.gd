@@ -96,7 +96,7 @@ func _test_ripresa_con_prezzo() -> void:
 	_check(g.day == 1 and g.cash == GameData.STARTING_CASH and g.reputation == 50.0, "start: stato azzerato ai default")
 	g.cash = 5000.0
 	g.submit_bid("station", g.rival_bid("station"))
-	g.hq_machines += 1  # fixture: distributore pronto in magazzino (issue #21)
+	_fixture_warehouse(g, 1, true)  # fixture: distributore pronto in magazzino (issue #21)
 	g.buy_machine("station")
 	g.restock("station")
 	g.advance_day()
@@ -148,10 +148,22 @@ func _test_ripresa_mondo_v2_24_locazioni() -> void:
 	var g = _new_game()
 	_check(g.start_new_game(55) == OK, "nuova partita v2: OK")
 	g.sign_agreement("coworking")
-	g.hq_machines += 1
+	_fixture_warehouse(g, 1, true)
 	g.buy_machine("coworking")
 	var snap: Dictionary = g._build_snapshot()
-	snap["locations"] = snap["locations"].slice(0, 24)
+	for count in [48, 24]:
+		var legacy: Dictionary = snap.duplicate(true)
+		legacy["schema_version"] = 1
+		legacy.erase("hq_sites")
+		legacy["hq_site_id"] = "hq_centro"
+		legacy["locations"] = legacy["locations"].slice(0, count)
+		_check(SaveSystem.validate_snapshot(legacy) == OK, "schema 1, mondo v2, %d locazioni: valido" % count)
+		_write_raw(SaveSystem.save_path, JSON.stringify(legacy))
+		var loaded = _new_game()
+		_check(loaded.load_saved_game() == OK and loaded.owned_hq_ids() == ["hq_centro"]
+				and loaded.hq_offer("hq_centro")["level"] == 1, "schema 1 (%d locazioni): sede migrata" % count)
+		if count == 24:
+			snap = legacy
 	_check(snap["locations"].size() == 24 and snap["locations"].back()["id"] == "coworking",
 			"fixture v2: presenti solo i 24 lotti pre-espansione")
 	_check(snap["locations"].back()["unlocked"] and snap["locations"].back()["machines"].size() == 1,
@@ -177,7 +189,7 @@ func _test_autosave_su_changed() -> void:
 	_check(g.start_new_game() == OK, "start_new_game: OK")
 	g.cash = 5000.0
 	g.submit_bid("station", g.rival_bid("station"))
-	g.hq_machines += 1  # fixture: distributore pronto in magazzino (issue #21)
+	_fixture_warehouse(g, 1, true)  # fixture: distributore pronto in magazzino (issue #21)
 	g.buy_machine("station")
 	# Rimuovo i file: la mutazione successiva deve ricrearli SOLO via autosave.
 	_cleanup_files()
@@ -329,6 +341,14 @@ func _test_nuova_partita_con_fallimento() -> void:
 		_check(save_errors[0] == err, "save_failed riporta lo stesso errore")
 	_check(g2.day == 1 and g2.cash == GameData.STARTING_CASH, "nuova partita attiva in memoria nonostante il fallimento")
 	_check(g2.seed == 0, "seme ripristinato al valore precedente (0) dopo il fallimento")
+	g.world_version = GameData.CURRENT_WORLD
+	g.hq_sites = {
+		"hq_centro": {"level": 2, "vehicles": 2, "staff": 1, "technicians": 0, "machines": 4},
+		"hq_sud_a": {"level": 5, "vehicles": 3, "staff": 2, "technicians": 4, "machines": 1},
+	}
+	var before: Dictionary = g._build_snapshot()
+	_check(g.start_new_game(55) != OK and g._build_snapshot() == before,
+			"rollback completo: livelli e risorse di più sedi ripristinati")
 	# Il salvataggio precedente è ancora intatto e caricabile.
 	SaveSystem.save_path = good_path
 	var g3 = _new_game()
@@ -470,7 +490,7 @@ func _test_slot_manuale_scrivi_lee() -> void:
 	_check(g.has_manual_save() == false, "start_new_game: non crea lo slot manuale")
 	g.cash = 5000.0
 	g.submit_bid("station", g.rival_bid("station"))
-	g.hq_machines += 1  # fixture: distributore pronto in magazzino (issue #21)
+	_fixture_warehouse(g, 1, true)  # fixture: distributore pronto in magazzino (issue #21)
 	g.buy_machine("station")
 	var auto_before := _read_raw(SaveSystem.save_path)
 	_changed_events = 0
@@ -501,7 +521,7 @@ func _test_autosave_non_tocca_manuale() -> void:
 	_check(g.start_new_game() == OK, "start_new_game: OK")
 	g.cash = 5000.0
 	g.submit_bid("station", g.rival_bid("station"))
-	g.hq_machines += 1  # fixture: distributore pronto in magazzino (issue #21)
+	_fixture_warehouse(g, 1, true)  # fixture: distributore pronto in magazzino (issue #21)
 	g.buy_machine("station")
 	_check(g.save_manual_game() == OK, "save_manual_game: OK")
 	var manual_before := _read_raw(SaveSystem.manual_save_path)
@@ -533,7 +553,7 @@ func _test_ripristino_manuale_aggiorna_autosave() -> void:
 	_check(g.start_new_game(999) == OK, "start_new_game(999): OK")
 	g.cash = 5000.0
 	g.submit_bid("station", g.rival_bid("station"))
-	g.hq_machines += 1  # fixture: distributore pronto in magazzino (issue #21)
+	_fixture_warehouse(g, 1, true)  # fixture: distributore pronto in magazzino (issue #21)
 	g.buy_machine("station")
 	g.restock("station")
 	_check(g.save_manual_game() == OK, "save_manual_game: OK")
@@ -613,6 +633,7 @@ func _test_manuale_legacy() -> void:
 	_check(g.start_new_game(31337) == OK, "start_new_game(31337): OK")
 	g.cash = 5000.0
 	g.submit_bid("station", g.rival_bid("station"))
+	_check(g.buy_hq("hq_quartiere"), "fixture: lotto storico")
 	_check(g.save_manual_game() == OK, "save_manual_game: OK")
 	# Rimuovo la chiave "seed": presento uno slot manuale in formato v0.4.x.
 	var parsed: Variant = JSON.parse_string(_read_raw(SaveSystem.manual_save_path))
@@ -620,7 +641,15 @@ func _test_manuale_legacy() -> void:
 			"legacy: 'seed' presente prima della rimozione")
 	if typeof(parsed) == TYPE_DICTIONARY:
 		parsed.erase("seed")
-		_write_raw(SaveSystem.manual_save_path, JSON.stringify(parsed))
+		parsed.erase("hq_sites")
+		parsed["schema_version"] = 1
+		parsed["hq_site_id"] = "hq_quartiere"
+		parsed["hq_vehicles"] = 2
+		parsed["hq_staff"] = 1
+		# Anche il recupero del manuale dal backup valida e normalizza
+		# prima di copiare sullo slot automatico.
+		_write_raw(SaveSystem.manual_save_path + ".bak", JSON.stringify(parsed))
+		_write_raw(SaveSystem.manual_save_path, "{}")
 	var g2 = _new_game()
 	g2.seed = 777  # valore in memoria: il load legacy deve riportarlo a 0
 	_changed_events = 0
@@ -632,6 +661,14 @@ func _test_manuale_legacy() -> void:
 	_check(is_equal_approx(g2.cash, g.cash), "manuale legacy: stessa cassa")
 	_check(bool(g2._location("station")["unlocked"]) == true, \
 			"manuale legacy: concessione stazione intatta")
+	var normalized: Variant = JSON.parse_string(_read_raw(SaveSystem.save_path))
+	_check(normalized is Dictionary and int(normalized["schema_version"]) == 2
+			and not normalized.has("hq_site_id") and normalized["hq_sites"].size() == 1
+			and normalized["hq_sites"][0]["site_id"] == "hq_quartiere"
+			and int(normalized["hq_sites"][0]["level"]) == 2
+			and int(normalized["hq_sites"][0]["vehicles"]) == 2
+			and g2.hq_offer("hq_quartiere")["resources"]["staff"] == 1,
+			"backup v1 migrato prima della scrittura dell'autosave")
 
 
 func _test_manuale_fallimenti_scrittura() -> void:
@@ -697,6 +734,7 @@ func _check(cond: bool, msg: String) -> void:
 func _minimal_snapshot() -> Dictionary:
 	return {
 		"schema_version": SaveSystem.SCHEMA_VERSION,
+		"hq_sites": [],
 		"day": 3,
 		"cash": 100.0,
 		"reputation": 50.0,
@@ -736,3 +774,15 @@ func _read_raw(path: String) -> String:
 	var t := f.get_as_text()
 	f.close()
 	return t
+
+
+# Prepara le scorte di magazzino senza alterare la cassa del test.
+func _fixture_warehouse(game, count: int, add := false) -> void:
+	if game.world_version != GameData.CURRENT_WORLD:
+		return  # Il mondo storico compra il distributore in cassa.
+	var site: Dictionary = game.hq_sites.get_or_add("hq_centro", game._new_hq(1))
+	if add:
+		count += int(site["machines"])
+	if count > 2 * int(site["level"]):
+		site["level"] = ceili(count / 2.0)
+	site["machines"] = count

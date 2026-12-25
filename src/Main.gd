@@ -194,6 +194,12 @@ var _volume_labels := {}
 var _player_musica: AudioStreamPlayer
 var _musica_indice := 0
 var _musica_in_pausa := false
+# Interruttori audio (#57): musica ed effetti attivabili/disattivabili dalle
+# impostazioni, indipendenti dai volumi (riaccendendo si ritrova il volume).
+var _musica_attiva := true
+var _suoni_attivi := true
+var _musica_toggle: CheckButton
+var _suoni_toggle: CheckButton
 
 # Riferimenti dell'HUD per il layout responsivo (v0.6.0).
 var hud_top_h: HBoxContainer
@@ -282,13 +288,14 @@ const MODAL_SMALL_SIZE := Design.DETAIL_SIZE
 const MODAL_CTA_SIZE := Design.CTA_SIZE
 # Schede della vista Rete (issue #43), nell'ordine dei pulsanti.
 const NETWORK_TABS := ["Panoramica", "Concessioni", "Sede", "Distributori", "Contabilità", "Domanda"]
-const DATA_CHIPS := ["Nessuno", "Domanda", "Scorte", "Canoni", "Usura"]
+const DATA_CHIPS := ["Nessuno", "Domanda", "Scorte", "Canoni", "Usura", "Distanza"]
 const DATA_LEGENDS := [
 	"Prestigio: verde alto · giallo neutro · rosso basso",
 	"Domanda: verde coperta · arancio parziale · rosso scoperta · grigio non analizzata o non applicabile",
 	"Scorte: verde ok · arancio basse o vuote · rosso guasto · grigio senza distributori",
 	"Canoni: giallo bassi · arancio alti · grigio non applicabile",
 	"Usura: verde condizione ≥60 · arancio 30–59 · rosso <30 · grigio senza distributori",
+	"Distanza: verde 100% · verde chiaro 85% · arancio 70% · rosso 55% · grigio senza collegamento",
 ]
 const CONCESSION_WARNING_DAYS := 3
 const TRAFFIC_TOOLTIP := "Transito stimato per il prossimo turno: passaggi di base del luogo × ritmo del giorno."
@@ -333,6 +340,8 @@ func _apply_touch_heights(portrait: bool) -> void:
 				label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if portrait else int(label.get_meta("desktop_wrap"))
 		for node in root.find_children("*", "Button", true, false):
 			_scale_mobile_text(node as Button, portrait, MOBILE_BUTTON_TEXT_SIZE)
+	for chip in data_chips:
+		chip.custom_minimum_size.y = TOUCH_MIN_HEIGHT if portrait else 0.0
 
 
 func _scale_mobile_text(control: Control, portrait: bool, minimum: int) -> void:
@@ -452,13 +461,16 @@ func _ready() -> void:
 	_build_audio()
 	_load_impostazioni()
 	_applica_volumi()
+	_applica_stato_musica()
 	# Demo per screenshot/test: vince il bando alla Stazione, piazza e rifornisce.
 	if _debug_hooks and not OS.get_environment("VT_DEMO").is_empty():
 		# Nessuna sessione di salvataggio: il demo non sovrascrive i progressi.
 		game._reset_state()
 		game.seed = 12345
 		game.submit_bid("station", game.rival_bid("station"))
-		game.buy_machine("station")
+		game.buy_hq("hq_centro")
+		game.manage_warehouse("hq_centro", "buy")
+		game.buy_machine("station", "hq_centro")
 		game.restock("station")
 		playing = true
 	_build_world()
@@ -836,11 +848,19 @@ func _map_control(title: String, description: String, parent: Control, action: C
 # Tasto «Sede» (issue #15): riporta la visuale sulla sede. Se la sede non
 # risulta più nel layout attivo (mai in pratica) non fa nulla.
 func _on_map_home_pressed() -> void:
-	if game.hq_site_id.is_empty():
-		return
-	var center: Vector2 = city_map.hq_site_world_center(game.hq_site_id)
+	var ids: Array = game.owned_hq_ids()
+	if ids.size() == 1:
+		_focus_hq(String(ids[0]))
+	elif ids.size() > 1:
+		_show_hq_picker("Inquadra una sede", "Inquadra", ids, _focus_hq, _hide_modal)
+
+
+func _focus_hq(site_id: String) -> void:
+	var center: Vector2 = city_map.hq_site_world_center(site_id)
 	if center == Vector2.ZERO:
 		return
+	if modal_panel.visible:
+		_hide_modal()
 	city_map.center_camera_on(center)
 
 
@@ -1027,7 +1047,26 @@ func _build_settings(card: PanelContainer) -> void:
 	var title := _label("Impostazioni", 18)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	contents.add_child(title)
-	# Sezione Volume (v0.5.0): tre slider 0–100%, uno per evento sonoro.
+	# Interruttori audio (#57): musica ed effetti si possono disattivare
+	# completamente, senza perdere i volumi regolati.
+	var audio_title := _label("Audio", 14)
+	audio_title.modulate = MapData.COL["highlight"]
+	contents.add_child(audio_title)
+	_musica_toggle = CheckButton.new()
+	_musica_toggle.text = "Musica di sottofondo"
+	_musica_toggle.tooltip_text = "Attiva o disattiva la musica (il volume resta memorizzato)."
+	_musica_toggle.add_theme_font_size_override("font_size", 13)
+	_musica_toggle.button_pressed = _musica_attiva
+	_musica_toggle.toggled.connect(_on_musica_toggle)
+	contents.add_child(_musica_toggle)
+	_suoni_toggle = CheckButton.new()
+	_suoni_toggle.text = "Effetti sonori"
+	_suoni_toggle.tooltip_text = "Attiva o disattiva tutti gli effetti sonori."
+	_suoni_toggle.add_theme_font_size_override("font_size", 13)
+	_suoni_toggle.button_pressed = _suoni_attivi
+	_suoni_toggle.toggled.connect(_on_suoni_toggle)
+	contents.add_child(_suoni_toggle)
+	# Sezione Volume (v0.5.0): tre slider 0-100%, uno per evento sonoro.
 	# Ogni modifica aggiorna in tempo reale player ed etichetta; al rilascio
 	# dello slider (drag_ended) si fa sentire un ascolto d'esempio del suono
 	# e il file impostazioni viene riscritto UNA sola volta (debounce v0.6.0:
@@ -1577,6 +1616,7 @@ func _rebuild_panel() -> void:
 	info.modulate = Color(1, 1, 1, 0.7)
 	_explain(info, TRAFFIC_TOOLTIP)
 	vbox.add_child(info)
+	_add_hq_service_line(vbox, lid)
 
 	# Concessione scaduta (v0.9): anche con il pannello già aperto il rinnovo
 	# deve restare raggiungibile — CTA prominente che apre la stessa finestra
@@ -1713,7 +1753,7 @@ func _build_slot_actions_ui(vbox: VBoxContainer, loc: Dictionary, k: int, max_k:
 	var lid: String = String(loc["id"])
 	_section(vbox, "DISTRIBUTORI DEL LUOGO")
 	if k < max_k:
-		var hq_stock := int(game.hq_machines)
+		var hq_stock := _hq_resource_count("machines")
 		var install := Button.new()
 		if hq_stock > 0:
 			# buy_machine consuma la macchina pronta dal magazzino: nessun
@@ -1724,9 +1764,7 @@ func _build_slot_actions_ui(vbox: VBoxContainer, loc: Dictionary, k: int, max_k:
 		# L'installazione è gratuita: il blocco dipende SOLO dal magazzino,
 		# mai dalla cassa (issue #21).
 		install.disabled = hq_stock == 0
-		install.pressed.connect(func() -> void:
-			game.buy_machine(lid)
-		)
+		install.pressed.connect(_install_from_slot.bind(lid))
 		_style_cta(install, not install.disabled)
 		vbox.add_child(install)
 		if hq_stock == 0:
@@ -1736,7 +1774,9 @@ func _build_slot_actions_ui(vbox: VBoxContainer, loc: Dictionary, k: int, max_k:
 			hint.modulate = COL_DIM
 			vbox.add_child(hint)
 	if k > 0:
-		var space: int = game.warehouse_space()
+		var space := 0
+		for id in game.owned_hq_ids():
+			space += int(game.warehouse_space(id))
 		var remove := Button.new()
 		remove.text = "Rimuovi distributore (torna in magazzino)"
 		# La rimozione riporta la macchina in magazzino: serve un posto libero
@@ -1747,7 +1787,7 @@ func _build_slot_actions_ui(vbox: VBoxContainer, loc: Dictionary, k: int, max_k:
 		vbox.add_child(remove)
 		if space <= 0:
 			var why_text := "Per rimuovere un distributore serve una sede con posto in magazzino."
-			if not String(game.hq_site_id).is_empty():
+			if game.has_hq():
 				why_text = "Magazzino pieno: vendi un distributore dal magazzino o libera un posto nella sede."
 			var why := _label(why_text, MODAL_SMALL_SIZE)
 			why.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -1765,6 +1805,23 @@ func _on_machine_remove_pressed(loc_id: String, slot: int) -> void:
 			"Il distributore dello slot %d verrà rimosso: le sue %d unità andranno perse.\nTorna in magazzino (nessun rimborso in cassa)." \
 			% [slot + 1, int(m["stock"])]
 	machine_remove_confirm.popup_centered()
+
+
+func _install_from_slot(loc_id: String) -> void:
+	var stocked: Array = []
+	for id in game.owned_hq_ids():
+		if int(game.hq_offer(id)["resources"]["machines"]) > 0:
+			stocked.append(id)
+	if stocked.size() == 1:
+		game.buy_machine(loc_id, stocked[0])
+	elif stocked.size() > 1:
+		_show_hq_picker("Da quale magazzino vuoi installare?", "Usa", stocked,
+			_install_from_hq_picker.bind(loc_id), _hide_modal)
+
+
+func _install_from_hq_picker(site_id: String, loc_id: String) -> void:
+	if game.buy_machine(loc_id, site_id):
+		_hide_modal()
 
 
 func _on_machine_remove_confirmed() -> void:
@@ -1946,7 +2003,7 @@ func _build_machine_ui(vbox: VBoxContainer, loc: Dictionary, m: Dictionary, slot
 		broken_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		broken_note.modulate = COL_WARN
 		vbox.add_child(broken_note)
-		if int(game.hq_technicians) > 0:
+		if _hq_resource_count("technicians") > 0:
 			# Issue #25: con un tecnico in forza la riparazione automatica
 			# arriva a fine giornata; resta possibile riparare a mano subito.
 			var tech_note := _label("Tecnico in forza: riparazione automatica al prossimo giorno (€%.2f)." % GameData.REPAIR_COST, 12)
@@ -1969,7 +2026,7 @@ func _build_machine_ui(vbox: VBoxContainer, loc: Dictionary, m: Dictionary, slot
 		repair_btn.pressed.connect(game.repair.bind(lid, slot))
 		vbox.add_child(repair_btn)
 
-	if not String(game.hq_site_id).is_empty() and not bool(loc["concessione"]["scaduta"]):
+	if game.has_hq() and not bool(loc["concessione"]["scaduta"]):
 		_section(vbox, "CONSEGNE AUTOMATICHE")
 		var priority := OptionButton.new()
 		priority.tooltip_text = "A parità di priorità, viene servito prima chi ha meno scorte."
@@ -2473,150 +2530,245 @@ func _on_hq_site_clicked(site_id: String) -> void:
 		_show_hq_site(site_id)
 
 
-func _show_hq_site(site_id: String, confirm_sale := false, confirm_transfer := false) -> void:
-	var offer: Dictionary = game.hq_offer(site_id)
-	if offer.is_empty():
-		return
-	# Trasferimento sede (issue #44): si possiede già un'altra sede e il lotto
-	# scelto è libero. Riepilogo con permuta del lotto attuale (70%), conguaglio
-	# o rimborso; conserva flotta, personale, tecnici, magazzino e priorità.
-	var owns_other := not bool(offer["owned"]) and not String(game.hq_site_id).is_empty()
-	var old_offer: Dictionary = game.hq_offer(String(game.hq_site_id)) if owns_other else {}
-	var contents := _new_modal_contents()
-	contents.add_child(_label(String(offer["name"]), MODAL_TITLE_SIZE))
-	var status := "La tua sede" if bool(offer["owned"]) else "Lotto edificabile · acquisto e costruzione"
-	if owns_other:
-		status = "Conferma trasferimento sede" if confirm_transfer else "Trasferisci qui la sede"
-	var status_label := _label(status, MODAL_BODY_SIZE)
-	status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	contents.add_child(status_label)
-	# Dati in una sola riga compatta (issue #7).
-	var details := _label("Acquisto €%.2f · Sede €%.2f/g · Posti: %d furgoni, %d operatori, %d distributori" \
-			% [offer["price"], offer["upkeep"], offer["vehicles"], offer["staff"], offer["storage"]], MODAL_BODY_SIZE)
-	details.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	contents.add_child(details)
-
-	var transfer_block := ""
-	if owns_other:
-		var old_name := String(old_offer.get("name", "sede attuale"))
-		var trade_in := float(offer["trade_in"])
-		var due := float(offer["transfer_due"])
-		var money_line := "Permuta %s (70%%): €%.2f · Nuova sede: €%.2f" % [old_name, trade_in, offer["price"]]
-		if due > 0.0:
-			money_line += " · Conguaglio da pagare: €%.2f" % due
-		elif due < 0.0:
-			money_line += " · Rimborso a tuo favore: €%.2f" % -due
-		else:
-			money_line += " · Nessun conguaglio"
-		var money := _label(money_line, MODAL_BODY_SIZE)
-		money.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		contents.add_child(money)
-		# Blocco per sede più piccola: elenca cosa ridurre prima (nessuna
-		# vendita/congedo automatico, issue #44).
-		var ex: Dictionary = offer["excess"]
-		var lacks := PackedStringArray()
-		if int(ex["vehicles"]) > 0:
-			lacks.append(_it_count(int(ex["vehicles"]), "furgone", "furgoni"))
-		if int(ex["staff"]) > 0:
-			lacks.append(_it_count(int(ex["staff"]), "operatore", "operatori"))
-		if int(ex["technicians"]) > 0:
-			lacks.append(_it_count(int(ex["technicians"]), "tecnico", "tecnici"))
-		if int(ex["machines"]) > 0:
-			lacks.append(_it_count(int(ex["machines"]), "distributore in magazzino", "distributori in magazzino"))
-		if not lacks.is_empty():
-			transfer_block = "Per trasferire qui riduci prima: %s (vendi/congeda dalla sede attuale)." % ", ".join(lacks)
-		elif not bool(offer["transfer_fits"]):
-			transfer_block = "La sede attuale è troppo piena per questo lotto."
-		elif game.cash < maxf(0.0, due):
-			transfer_block = "Ti mancano €%.2f per il conguaglio." % (maxf(0.0, due) - game.cash)
-
-	var note := "Una squadra = furgone + operatore. Puoi anche rifornire a mano."
-	if confirm_sale:
-		note = "Ricavi €%.2f · operatori congedati · macchine e contratti restano tuoi, ma senza una sede non potrai rimuovere o installare distributori finché non ne acquisti un'altra." % offer["resale"]
-	elif owns_other:
-		if confirm_transfer:
-			note = "Confermi il trasferimento a %s? Conservi furgoni, operatori, tecnici, magazzino e priorità di consegna; il lotto attuale torna libero." % offer["name"]
-		else:
-			note = "Conservi furgoni, operatori, tecnici, magazzino e priorità di consegna: i distributori installati restano dove sono e il lotto attuale torna libero."
-	elif not bool(offer["owned"]) and game.cash < float(offer["price"]):
-		note = "Ti mancano €%.2f per acquistare questo lotto." % (float(offer["price"]) - game.cash)
-	var info := _label(note, MODAL_SMALL_SIZE)
-	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	info.modulate = COL_DIM
-	contents.add_child(info)
-	if not transfer_block.is_empty():
-		var block_label := _label(transfer_block, MODAL_SMALL_SIZE)
-		block_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		block_label.modulate = COL_ALERT
-		contents.add_child(block_label)
-
-	# Ordine uniforme (issue #7): azione primaria prima delle secondarie.
-	var action := Button.new()
-	if bool(offer["owned"]):
-		action.text = "Conferma vendita" if confirm_sale else "Vendi sede…"
-		action.pressed.connect(func() -> void:
-			if not confirm_sale:
-				_show_hq_site(site_id, true)
-			elif game.sell_hq(site_id):
-				_show_hq_site(site_id)
-		)
-	elif owns_other:
-		if confirm_transfer:
-			action.text = "Conferma trasferimento"
-			action.pressed.connect(func() -> void:
-				if game.transfer_hq(site_id):
-					_show_hq_site(site_id)
-			)
-		else:
-			action.text = "Trasferisci sede qui…"
-			action.disabled = not bool(offer["can_transfer"])
-			action.pressed.connect(func() -> void:
-				_show_hq_site(site_id, false, true)
-			)
+func _hq_button(parent: Container, title: String, action: Callable, primary := false, disabled := false) -> Button:
+	var button := Button.new()
+	button.text = title
+	button.disabled = disabled
+	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	if action.is_valid():
+		button.pressed.connect(action)
+	if primary:
+		_style_top_cta(button)
 	else:
-		action.text = "Acquista sede · €%.2f" % offer["price"]
-		action.disabled = not bool(offer["can_buy"])
-		action.pressed.connect(func() -> void:
-			if game.buy_hq(site_id):
-				_show_hq_site(site_id)
-		)
-	contents.add_child(action)
-	_style_top_cta(action)
+		_style_secondary(button)
+	parent.add_child(button)
+	return button
 
-	if bool(offer["owned"]) and not confirm_sale:
-		var forecast := Button.new()
-		forecast.text = "Squadra e capacità consegne"
-		forecast.pressed.connect(_show_delivery_team.bind(site_id))
-		_style_secondary(forecast)
-		contents.add_child(forecast)
-		var warehouse := Button.new()
-		warehouse.text = "Magazzino distributori"
-		warehouse.pressed.connect(_show_machine_warehouse.bind(site_id))
-		_style_secondary(warehouse)
-		contents.add_child(warehouse)
 
-	var close := Button.new()
-	close.text = "Annulla" if (confirm_sale or confirm_transfer) else "Chiudi"
-	close.pressed.connect(func() -> void:
-		if confirm_sale or confirm_transfer:
-			_show_hq_site(site_id)
-		else:
-			_hide_modal()
-	)
-	_style_secondary(close)
-	contents.add_child(close)
+func _hq_modal(title: String) -> VBoxContainer:
+	var contents := _new_modal_contents(false)
+	_add_summary_line(contents, title, MODAL_TITLE_SIZE)
+	return contents
+
+
+func _open_hq_modal() -> void:
 	modal_loc_id = ""
 	modal_panel.show()
 	modal_backdrop.show()
 	_refresh_touch_heights()
 
 
-func _show_delivery_team(site_id: String) -> void:
-	if site_id != String(game.hq_site_id) or site_id.is_empty():
-		return
+func _hq_level(level: int) -> String:
+	return "Liv. %d %s" % [level, "★".repeat(level)]
+
+
+func _hq_capacity_line(cap: Dictionary) -> String:
+	return "Furgoni %d · Operatori %d · Tecnici %d · Magazzino %d" % [
+		cap["vehicles"], cap["staff"], cap["technicians"], cap["storage"]]
+
+
+func _hq_used_line(res: Dictionary, cap: Dictionary) -> String:
+	return "Furgoni %d/%d · Operatori %d/%d · Tecnici %d/%d · Magazzino %d/%d" % [
+		res["vehicles"], cap["vehicles"], res["staff"], cap["staff"],
+		res["technicians"], cap["technicians"], res["machines"], cap["storage"]]
+
+
+func _hq_shortfall(contents: VBoxContainer, price: float, purpose: String) -> void:
+	if game.cash < price:
+		_add_summary_line(contents, "Ti mancano €%.2f %s." % [price - game.cash, purpose],
+			MODAL_SMALL_SIZE).modulate = COL_ALERT
+
+
+func _show_hq_site(site_id: String, confirm_sale := false, confirm_upgrade := false) -> void:
 	var offer: Dictionary = game.hq_offer(site_id)
+	if offer.is_empty():
+		return
+	var contents := _hq_modal(String(offer["name"]))
+	var level := int(offer["level"])
+	var resources: Dictionary = offer["resources"]
+	if not bool(offer["owned"]):
+		var cap := GameData.hq_capacity(1)
+		_add_summary_line(contents, "Lotto edificabile · 10×6")
+		_add_summary_line(contents, "Anteprima Liv. 1 · Raggio %d tile · Utenza €%.2f/giorno" % [
+			cap["radius"], GameData.hq_upkeep(1)])
+		_add_summary_line(contents, "Posti: " + _hq_capacity_line(cap))
+		_hq_shortfall(contents, float(offer["price"]), "per acquistare questo lotto")
+		_hq_button(contents, "Acquista sede · €%.2f" % offer["price"], func() -> void:
+			if game.buy_hq(site_id):
+				_show_hq_site(site_id)
+		, true, not bool(offer["can_buy"]))
+		if game.has_hq():
+			_hq_button(contents, "Trasferisci una sede qui…", _choose_hq_transfer.bind(site_id))
+	elif confirm_sale:
+		var vans := int(resources["vehicles"]) * GameData.VEHICLE_RESALE
+		var stock := int(resources["machines"]) * GameData.MACHINE_WAREHOUSE_RESALE
+		_add_summary_line(contents, "Ricavi €%.2f" % offer["resale"])
+		_add_summary_line(contents, "Lotto e potenziamenti (70%%): €%.2f · Furgoni: €%.2f · Magazzino: €%.2f" % [
+			float(offer["resale"]) - vans - stock, vans, stock])
+		_add_summary_line(contents, "Operatori e tecnici congedati. Distributori installati e contratti restano tuoi.")
+		if game.owned_hq_ids().size() == 1:
+			_add_summary_line(contents, "È l’ultima sede: senza una sede non puoi installare o rimuovere distributori.").modulate = COL_ALERT
+		_hq_button(contents, "Conferma vendita", func() -> void:
+			if game.sell_hq(site_id):
+				_show_hq_site(site_id)
+		, true)
+	elif confirm_upgrade and level < int(offer["max_level"]):
+		var next := GameData.hq_capacity(level + 1)
+		_add_summary_line(contents, "Anteprima: Liv. %d → Liv. %d" % [level, level + 1])
+		_add_summary_line(contents, "Prima: " + _hq_capacity_line(offer["capacity"]))
+		_add_summary_line(contents, "Dopo: " + _hq_capacity_line(next))
+		_add_summary_line(contents, "Raggio %d → %d tile · Utenza €%.2f → €%.2f/giorno" % [
+			offer["radius"], next["radius"], offer["upkeep"], GameData.hq_upkeep(level + 1)])
+		_hq_shortfall(contents, float(offer["upgrade_cost"]), "per potenziare la sede")
+		_hq_button(contents, "Conferma potenziamento · €%.2f" % offer["upgrade_cost"], func() -> void:
+			if game.upgrade_hq(site_id):
+				_show_hq_site(site_id)
+		, true, not bool(offer["can_upgrade"]))
+	else:
+		_add_summary_line(contents, "%s · Raggio %d tile" % [_hq_level(level), offer["radius"]])
+		_add_summary_line(contents, _hq_used_line(resources, offer["capacity"]))
+		_add_summary_line(contents, "Squadre attive %d · Costo €%.2f/giorno" % [offer["teams"], offer["daily_cost"]])
+		_hq_button(contents, "Squadra e capacità consegne", _show_delivery_team.bind(site_id))
+		_hq_button(contents, "Magazzino distributori", _show_machine_warehouse.bind(site_id))
+		if level < int(offer["max_level"]):
+			_hq_shortfall(contents, float(offer["upgrade_cost"]), "per potenziare la sede")
+			_hq_button(contents, "Potenzia sede · €%.2f" % offer["upgrade_cost"],
+				_show_hq_site.bind(site_id, false, true), true, not bool(offer["can_upgrade"]))
+		if game.owned_hq_ids().size() > 1:
+			_hq_button(contents, "Sposta risorse…", _choose_hq_move.bind(site_id))
+		_hq_button(contents, "Vendi sede…", _show_hq_site.bind(site_id, true))
+	if confirm_sale or confirm_upgrade:
+		_hq_button(contents, "Annulla", _show_hq_site.bind(site_id))
+	else:
+		_hq_button(contents, "Chiudi", _hide_modal)
+	_open_hq_modal()
+
+
+func _choose_hq_transfer(to_id: String) -> void:
+	var ids: Array = game.owned_hq_ids()
+	if ids.size() == 1:
+		_preview_hq_transfer(String(ids[0]), to_id)
+	elif ids.size() > 1:
+		_show_hq_picker("Quale sede vuoi trasferire?", "Trasferisci", ids,
+			func(from_id: String) -> void: _preview_hq_transfer(from_id, to_id), _show_hq_site.bind(to_id))
+
+
+func _preview_hq_transfer(from_id: String, to_id: String) -> void:
+	var origin: Dictionary = game.hq_offer(from_id)
+	var target: Dictionary = game.hq_offer(to_id)
+	if not bool(origin.get("owned", false)) or target.is_empty() or bool(target["owned"]):
+		return
+	var contents := _hq_modal("Conferma trasferimento sede")
+	var trade_in := GameData.HQ_LOT_PRICE * GameData.HQ_RESALE_FRACTION
+	var due := GameData.HQ_LOT_PRICE - trade_in
+	_add_summary_line(contents, "%s → %s · %s" % [origin["name"], target["name"], _hq_level(origin["level"])])
+	_add_summary_line(contents, "Permuta del lotto (70%%): €%.2f · Nuovo lotto: €%.2f" % [trade_in, target["price"]])
+	_add_summary_line(contents, "Conguaglio da pagare: €%.2f" % due)
+	_add_summary_line(contents, "Sposti livello e risorse senza congedi. Il lotto di origine torna libero; i distributori installati restano dove sono.")
+	_hq_shortfall(contents, due, "per il conguaglio")
+	_hq_button(contents, "Conferma trasferimento", func() -> void:
+		if game.transfer_hq(from_id, to_id):
+			_show_hq_site(to_id)
+	, true, game.cash < due)
+	_hq_button(contents, "Annulla", _show_hq_site.bind(to_id))
+	_open_hq_modal()
+
+
+func _show_hq_picker(title: String, action: String, ids: Array, selected: Callable, back: Callable) -> void:
+	var contents := _hq_modal(title)
+	var rows := VBoxContainer.new()
+	for id: String in ids:
+		var offer: Dictionary = game.hq_offer(id)
+		_hq_button(rows, "%s · %s · Liv. %d" % [action, offer["name"], offer["level"]], selected.bind(id))
+	_add_rows_block(contents, rows, ids.size() > 5 and not _modal_portrait, 220.0)
+	_hq_button(contents, "Annulla", back)
+	_open_hq_modal()
+
+
+func _choose_hq_move(from_id: String) -> void:
+	var targets: Array = game.owned_hq_ids()
+	targets.erase(from_id)
+	_show_hq_picker("Sposta risorse · scegli la destinazione", "Scegli", targets,
+		func(to_id: String) -> void: _show_hq_move(from_id, to_id), _show_hq_site.bind(from_id))
+
+
+func _show_hq_move(from_id: String, to_id: String) -> void:
+	var origin: Dictionary = game.hq_offer(from_id)
+	var target: Dictionary = game.hq_offer(to_id)
+	if not bool(origin.get("owned", false)) or not bool(target.get("owned", false)):
+		return
+	var contents := _hq_modal("Sposta risorse")
+	_add_summary_line(contents, "%s → %s" % [origin["name"], target["name"]])
+	var cap: Dictionary = target["capacity"]
+	var incoming := {}
+	var amounts := {}
+	var preview := _label("", MODAL_SMALL_SIZE)
+	preview.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	var confirm := Button.new()
+	var refresh := func() -> void:
+		var total := 0
+		for key in GameData.HQ_RESOURCE_KEYS:
+			incoming[key] = int(target["resources"][key]) + int(amounts[key])
+			total += int(amounts[key])
+		preview.text = "Destinazione: %s\nSquadre: origine %d → %d · destinazione %d → %d" % [
+			_hq_used_line(incoming, cap), origin["teams"],
+			mini(int(origin["resources"]["vehicles"]) - int(amounts["vehicles"]),
+				int(origin["resources"]["staff"]) - int(amounts["staff"])),
+			target["teams"], mini(int(incoming["vehicles"]), int(incoming["staff"]))]
+		confirm.disabled = total == 0 or not game.move_hq_resources(from_id, to_id, amounts, true)
+	for pair in [["vehicles", "Furgoni"], ["staff", "Operatori"], ["technicians", "Tecnici"], ["machines", "Distributori"]]:
+		var key := String(pair[0])
+		var limit := int(cap["storage" if key == "machines" else key]) - int(target["resources"][key])
+		var available := mini(limit, int(origin["resources"][key]))
+		amounts[key] = 0
+		var row := HBoxContainer.new()
+		contents.add_child(row)
+		var label := _label(String(pair[1]), MODAL_BODY_SIZE)
+		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(label)
+		var counter := _label("0/%d" % available, MODAL_BODY_SIZE)
+		counter.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		counter.custom_minimum_size.x = 40
+		var minus := _hq_button(row, "−", Callable(), false, true)
+		row.add_child(counter)
+		var plus := _hq_button(row, "+", Callable(), false, available <= 0)
+		for button in [minus, plus]:
+			button.custom_minimum_size.x = 44
+			button.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		minus.accessibility_name = "Sposta meno " + String(pair[1]).to_lower()
+		plus.accessibility_name = "Sposta più " + String(pair[1]).to_lower()
+		var adjust := func(delta: int) -> void:
+			var amount := clampi(int(amounts[key]) + delta, 0, available)
+			amounts[key] = amount
+			counter.text = "%d/%d" % [amount, available]
+			minus.disabled = amount == 0
+			plus.disabled = amount == available
+			refresh.call()
+		minus.pressed.connect(adjust.bind(-1))
+		plus.pressed.connect(adjust.bind(1))
+	contents.add_child(preview)
+	_add_summary_line(contents, "Spostamento gratuito. Nessun congedo.", MODAL_SMALL_SIZE)
+	confirm.text = "Conferma spostamento"
+	_style_top_cta(confirm)
+	confirm.pressed.connect(func() -> void:
+		if game.move_hq_resources(from_id, to_id, amounts):
+			_show_hq_site(to_id)
+	)
+	contents.add_child(confirm)
+	_hq_button(contents, "Annulla", _show_hq_site.bind(from_id))
+	refresh.call()
+	_open_hq_modal()
+
+
+func _show_delivery_team(site_id: String) -> void:
+	var offer: Dictionary = game.hq_offer(site_id)
+	if not bool(offer.get("owned", false)):
+		return
+	var res: Dictionary = offer["resources"]
+	var cap: Dictionary = offer["capacity"]
 	var tomorrow := int(game.day) + 1
 	var report: Dictionary = game.delivery_capacity(tomorrow)
+	var site_plan: Dictionary = report["sites"].get(site_id, {})
 	var contents := _new_modal_contents()
 	contents.add_child(_label("Squadra · %s" % offer["name"], MODAL_TITLE_SIZE))
 	# Sintesi compatta fuori da scroll (issue #7/#23): righe unite e
@@ -2626,58 +2778,62 @@ func _show_delivery_team(site_id: String) -> void:
 	summary_box.add_theme_constant_override("separation", 2)
 	contents.add_child(summary_box)
 	# La componente tecnici compare SOLO con tecnici in forza (issue #25):
-	# a 0 il testo resta identico a prima e il totale coincide comunque con
-	# game.hq_daily_cost() (che include sempre il wage dei tecnici).
+	# a 0 il testo resta compatto; i costi si riferiscono a questo lotto.
 	var cost_line := "€%.2f/giorno: sede €%.2f + flotta €%.2f + stipendi €%.2f" % [
-		game.hq_daily_cost(), offer["upkeep"], game.hq_vehicles * GameData.VEHICLE_UPKEEP,
-		game.hq_staff * GameData.STAFF_WAGE]
-	if int(game.hq_technicians) > 0:
-		cost_line += " + tecnici €%.2f" % (int(game.hq_technicians) * GameData.TECHNICIAN_WAGE)
+		offer["daily_cost"], offer["upkeep"], int(res["vehicles"]) * GameData.VEHICLE_UPKEEP,
+		int(res["staff"]) * GameData.STAFF_WAGE]
+	if int(res["technicians"]) > 0:
+		cost_line += " + tecnici €%.2f" % (int(res["technicians"]) * GameData.TECHNICIAN_WAGE)
 	var lines := PackedStringArray([
 		"Furgoni %d/%d · Operatori %d/%d · Tecnici %d/%d · Squadre attive %d" % [
-			game.hq_vehicles, offer["vehicles"], game.hq_staff, offer["staff"],
-			int(game.hq_technicians), int(offer["technicians"]), report["teams"]],
+			res["vehicles"], cap["vehicles"], res["staff"], cap["staff"],
+			res["technicians"], cap["technicians"], offer["teams"]],
 		cost_line,
-		"Giorno %d · %d/%d clienti coperti · %d/%d unità richieste" % [tomorrow,
+		"Rete · Giorno %d · %d/%d clienti coperti · %d/%d unità richieste" % [tomorrow,
 			int(report["requested"]) - report["missed"].size(), report["requested"], report["units"], report["needed"]],
-		"Capacità al giorno: %d fermate, %d unità · scorte stimate €%.2f." % [
-			report["max_stops"], report["max_units"], report["cost"]],
+		"Questa sede: %d/%d fermate · %d/%d unità · scorte €%.2f%s" % [
+			site_plan.get("stops", []).size(), site_plan.get("max_stops", 0), site_plan.get("units", 0),
+			site_plan.get("max_units", 0), site_plan.get("stock_cost", 0.0),
+			_transport_suffix(float(site_plan.get("transport_cost", 0.0)))],
 	])
-	if int(game.hq_technicians) > 0:
+	if int(res["technicians"]) > 0:
 		# Issue #25: la riparazione automatica è spiegata SOLO con un tecnico
 		# in forza: con 0 tecnici la riga è rumore e il modal resta compatto
 		# (issue #23) anche quando il registro consegne è lungo.
 		lines.append("Ogni tecnico ripara una macchina guasta al giorno (€%.2f a riparazione)." % GameData.REPAIR_COST)
 	# Issue #48: motivo esplicito se l'assunzione è bloccata dall'assenza di un
 	# furgone libero (non dal limite della sede).
-	if int(game.hq_staff) < int(offer["staff"]) and int(game.hq_staff) >= int(game.hq_vehicles):
+	if int(res["staff"]) < int(cap["staff"]) and int(res["staff"]) >= int(res["vehicles"]):
 		lines.append("Per assumere un altro operatore serve prima un furgone.")
 	if int(report["requested"]) == 0:
 		lines.append("Nessun distributore da rifornire.")
 	elif int(report["teams"]) == 0:
 		lines.append("Per partire servono almeno un furgone e un operatore.")
 	elif game.cash < float(report["cost"]):
-		lines.append("Cassa insufficiente per acquistare tutte le scorte previste.")
+		lines.append("Cassa insufficiente per scorte e trasporti previsti.")
 	if not report["missed"].is_empty() and int(report["teams"]) > 0:
-		if game.hq_vehicles < game.hq_staff:
+		if int(res["vehicles"]) < int(res["staff"]):
 			lines.append("Il limite sono i furgoni.")
-		elif game.hq_staff < game.hq_vehicles:
+		elif int(res["staff"]) < int(res["vehicles"]):
 			lines.append("Il limite sono gli operatori.")
 		else:
 			lines.append("La squadra è al limite di carico o fermate.")
-		if int(report["teams"]) >= mini(int(offer["vehicles"]), int(offer["staff"])):
-			lines.append("Per un'altra squadra serve una sede più grande.")
-	for customer in report["missed"]:
+		if int(offer["teams"]) >= int(cap["vehicles"]) and int(offer["level"]) < int(offer["max_level"]):
+			lines.append("Potenzia questa sede per aggiungere una squadra.")
+	for customer in report["missed"].slice(0, 1):
 		lines.append("%s · %d unità non coperte" % [customer["name"], customer["units"]])
+	if report["missed"].size() > 1:
+		lines.append("Altri clienti non coperti: %d." % (report["missed"].size() - 1))
 	for line in lines:
 		var row := _label(line, 13)
 		row.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		summary_box.add_child(row)
-	# Azioni della squadra raggruppate (separazione 2, niente scroll interno):
-	# con operatori e tecnici (issue #25) sei pulsanti devono restare nel
-	# modal 500×490 insieme al registro consegne.
-	var actions := VBoxContainer.new()
-	actions.add_theme_constant_override("separation", 2)
+	# Coppie di azioni per risorsa; una griglia lascia spazio al consuntivo
+	# anche quando l'anteprima di rete ha più clienti scoperti.
+	var actions := GridContainer.new()
+	actions.columns = 2 if not _modal_portrait else 1
+	actions.add_theme_constant_override("v_separation", 2)
+	actions.add_theme_constant_override("h_separation", 6)
 	contents.add_child(actions)
 	for choice in [
 		["buy_van", "Compra furgone · €%.2f" % GameData.VEHICLE_PRICE],
@@ -2691,7 +2847,8 @@ func _show_delivery_team(site_id: String) -> void:
 	]:
 		var button := Button.new()
 		button.text = choice[1]
-		button.disabled = not game.manage_hq(choice[0], true)
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		button.disabled = not game.manage_hq(site_id, choice[0], true)
 		button.pressed.connect(_manage_delivery_team.bind(String(choice[0]), site_id))
 		_style_secondary(button)
 		actions.add_child(button)
@@ -2701,12 +2858,13 @@ func _show_delivery_team(site_id: String) -> void:
 		report_rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		report_rows.add_theme_constant_override("separation", 3)
 		_section(report_rows, "ULTIME CONSEGNE · GIORNO %d" % actual["day"])
-		var summary := _label("%d clienti serviti · Scorte addebitate: €%.2f" % [
-			actual["stops"].size(), actual["cost"]], 13)
-		summary.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		report_rows.add_child(summary)
+		var actual_site: Dictionary = actual["sites"].get(site_id, {})
+		_add_summary_line(report_rows, "Questa sede: %d fermate · Scorte addebitate: €%.2f%s" % [
+			actual_site.get("stops", []).size(), actual_site.get("stock_cost", 0.0),
+			_transport_suffix(float(actual_site.get("transport_cost", 0.0)))], 13)
 		for stop in actual["stops"]:
-			report_rows.add_child(_label("%s · Consegnate %d unità" % [stop["name"], stop["units"]], 13))
+			if String(stop.get("site_id", "")) == site_id:
+				_add_summary_line(report_rows, "%s · Consegnate %d unità" % [stop["name"], stop["units"]], 13)
 		for missed in actual["missed"]:
 			var reason := _label("%s · Mancano %d unità: %s" % [
 				missed["name"], missed["units"], missed["reason"]], 13)
@@ -2714,7 +2872,7 @@ func _show_delivery_team(site_id: String) -> void:
 			reason.modulate = COL_ALERT
 			report_rows.add_child(reason)
 		# Registro tipico (1 cliente) senza scroll; scroll solo se molto lungo.
-		_add_rows_block(contents, report_rows, report_rows.get_child_count() > 4, 85.0)
+		_add_rows_block(contents, report_rows, report_rows.get_child_count() > 4 and not _modal_portrait, 85.0)
 	var back := Button.new()
 	back.text = "Torna alla sede"
 	back.pressed.connect(_show_hq_site.bind(site_id))
@@ -2730,28 +2888,29 @@ func _show_delivery_team(site_id: String) -> void:
 
 
 func _manage_delivery_team(action: String, site_id: String) -> void:
-	if site_id == String(game.hq_site_id) and game.manage_hq(action):
+	if game.manage_hq(site_id, action):
 		_show_delivery_team(site_id)
 
 
 func _show_machine_warehouse(site_id: String) -> void:
-	if site_id.is_empty() or site_id != String(game.hq_site_id):
-		return
 	var offer: Dictionary = game.hq_offer(site_id)
+	if not bool(offer.get("owned", false)):
+		return
+	var stock := int(offer["resources"]["machines"])
 	var contents := _new_modal_contents()
 	contents.add_child(_label("Magazzino distributori", MODAL_TITLE_SIZE))
-	var status := _label("%d/%d distributori pronti · installa da qui o da uno slot libero sulla mappa." % [
-		game.hq_machines, offer["storage"]], MODAL_BODY_SIZE)
+	var status := _label("%s · %d/%d distributori pronti · installa da qui o da uno slot libero sulla mappa." % [
+		offer["name"], stock, stock + int(game.warehouse_space(site_id))], MODAL_BODY_SIZE)
 	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	contents.add_child(status)
 	var buy := Button.new()
 	buy.text = "Compra distributore · €%.2f" % GameData.MACHINE_COST
-	buy.disabled = not game.manage_warehouse("buy", true)
+	buy.disabled = not game.manage_warehouse(site_id, "buy", true)
 	buy.pressed.connect(_manage_machine_warehouse.bind("buy", site_id))
 	contents.add_child(buy)
 	var sell := Button.new()
 	sell.text = "Vendi dal magazzino · +€%.2f" % GameData.MACHINE_WAREHOUSE_RESALE
-	sell.disabled = not game.manage_warehouse("sell", true)
+	sell.disabled = not game.manage_warehouse(site_id, "sell", true)
 	sell.pressed.connect(_manage_machine_warehouse.bind("sell", site_id))
 	contents.add_child(sell)
 	# Elenco slot liberi diretto nel modal nei casi tipici (0-2 locazioni);
@@ -2769,14 +2928,14 @@ func _show_machine_warehouse(site_id: String) -> void:
 			continue
 		var place := Button.new()
 		place.text = "Installa: %s" % loc["name"]
-		place.disabled = int(game.hq_machines) == 0
+		place.disabled = stock == 0
 		place.pressed.connect(_install_warehouse_machine.bind(String(loc["id"]), site_id))
 		rows.add_child(place)
 	if rows.get_child_count() == 0:
 		var empty := _label("Nessuna concessione attiva con uno slot libero.", 13)
 		empty.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		rows.add_child(empty)
-	_add_rows_block(contents, rows, rows.get_child_count() > 4, 110.0)
+	_add_rows_block(contents, rows, rows.get_child_count() > 4 and not _modal_portrait, 110.0)
 	var back := Button.new()
 	back.text = "Torna alla sede"
 	back.pressed.connect(_show_hq_site.bind(site_id))
@@ -2790,13 +2949,12 @@ func _show_machine_warehouse(site_id: String) -> void:
 
 
 func _manage_machine_warehouse(action: String, site_id: String) -> void:
-	if site_id == String(game.hq_site_id) and game.manage_warehouse(action):
+	if game.manage_warehouse(site_id, action):
 		_show_machine_warehouse(site_id)
 
 
 func _install_warehouse_machine(loc_id: String, site_id: String) -> void:
-	if site_id == String(game.hq_site_id) and int(game.hq_machines) > 0:
-		game.buy_machine(loc_id)
+	if bool(game.hq_offer(site_id).get("owned", false)) and game.buy_machine(loc_id, site_id):
 		_show_machine_warehouse(site_id)
 
 
@@ -2927,11 +3085,15 @@ func _build_network_machines(contents: VBoxContainer) -> void:
 		var by_name := String(a["client"]).naturalnocasecmp_to(String(b["client"]))
 		return by_name < 0 if by_name != 0 else a["slot"] < b["slot"]
 	)
-	if game.hq_machines > 0:
+	for id in game.owned_hq_ids():
+		var offer: Dictionary = game.hq_offer(id)
+		var stock := int(offer["resources"]["machines"])
+		if stock == 0:
+			continue
 		entries.append({
-			"lid": "", "slot": -1, "name": "Magazzino distributori",
-			"detail": "Distributori disponibili: %d" % game.hq_machines,
-			"chips": [["In magazzino (%d)" % game.hq_machines, COL_DIM]],
+			"lid": "", "slot": -1, "site_id": id, "name": "Magazzino distributori",
+			"detail": "%s · Distributori disponibili: %d" % [offer["name"], stock],
+			"chips": [["In magazzino (%d)" % stock, COL_DIM]],
 			"tip": "Apri la gestione della sede.",
 		})
 
@@ -3016,7 +3178,7 @@ func _add_network_machine_row(parent: VBoxContainer, entry: Dictionary) -> void:
 	btn.custom_minimum_size.y = 42.0
 	btn.set_meta("machine_loc", entry["lid"])
 	btn.set_meta("machine_slot", entry["slot"])
-	btn.pressed.connect(_open_network_machine.bind(String(entry["lid"]), int(entry["slot"])))
+	btn.pressed.connect(_open_network_machine.bind(String(entry["lid"]), int(entry["slot"]), String(entry.get("site_id", ""))))
 	parent.add_child(btn)
 
 	var lines := VBoxContainer.new()
@@ -3058,12 +3220,12 @@ func _add_network_machine_row(parent: VBoxContainer, entry: Dictionary) -> void:
 	btn.accessibility_name = "%s · %s · %s" % [entry["name"], " · ".join(status), entry["detail"]]
 
 
-func _open_network_machine(lid: String, slot: int) -> void:
+func _open_network_machine(lid: String, slot: int, site_id := "") -> void:
 	if game.is_bankrupt():
 		return
 	_hide_modal()
 	if lid.is_empty():
-		_on_hq_site_clicked(game.hq_site_id)
+		_on_hq_site_clicked(site_id)
 		return
 	var loc: Dictionary = game._location(lid)
 	if loc.is_empty() or not bool(loc["unlocked"]):
@@ -3082,6 +3244,8 @@ func _build_network_accounting(contents: VBoxContainer) -> void:
 	_gazette_heading(block, "Bilancio ultimi 7 giorni")
 	_add_summary_line(block, "Entrate €%.2f · Costi fissi €%.2f · Costi variabili €%.2f" % [
 		weekly["revenue"], weekly["fixed"], weekly["variable"]], MODAL_SMALL_SIZE)
+	if float(weekly["logistics"]) > 0.0:
+		_add_summary_line(block, "Costi variabili: di cui Trasporti €%.2f" % weekly["logistics"], MODAL_SMALL_SIZE)
 	_add_net_line(block, "Netto settimanale", float(weekly["net"]))
 	var chart := WeeklyChart.new()
 	chart.name = "WeeklyBalanceChart"
@@ -3149,8 +3313,10 @@ class WeeklyChart extends Control:
 			_up = _bar_face(COL_OK)
 			_down = _bar_face(COL_WARN)
 		for row in days:
+			# Il netto del core include anche i trasporti, una volta sola.
 			_values.append(float(row["net"]))
-			_dates.append("G %d" % int(row["day"]) if int(row["day"]) > 0 else "—")
+			_dates.append("G %d" % int(row["day"]) if int(row["day"]) > 0 else "-")
+		tooltip_text = "Netto giornaliero dopo i costi fissi e variabili."
 		resized.connect(_cache_plot)
 		_cache_plot()
 		if DisplayServer.get_name() != "headless" and not OS.has_environment("VT_REDUCE_MOTION"):
@@ -3168,6 +3334,19 @@ class WeeklyChart extends Control:
 				amount = "%+.0f" % value
 			_amounts.append(amount)
 		queue_redraw()
+
+	func _get_tooltip(at_position: Vector2) -> String:
+		if days.is_empty() or _plot.size.x <= 0.0:
+			return tooltip_text
+		var index := clampi(floori((at_position.x - _plot.position.x) * days.size() / _plot.size.x),
+			0, days.size() - 1)
+		var row: Dictionary = days[index]
+		if int(row["day"]) <= 0:
+			return "Nessun movimento."
+		var line := "Giorno %d · Netto %+.2f €" % [row["day"], row["net"]]
+		if float(row.get("logistics", 0.0)) > 0.0:
+			line += "\nTrasporti inclusi nei costi variabili: €%.2f" % row["logistics"]
+		return line
 
 	func _draw() -> void:
 		var font := get_theme_default_font()
@@ -3261,6 +3440,7 @@ func _add_accounting_totals(contents: VBoxContainer, summary: Dictionary, final_
 	_add_summary_line(totals, "%s: €%.2f" % [expense_caption, summary["expenses_total"]])
 	_add_accounting_detail(totals, summary, [
 		["stock_cost", "Scorte"], ["rent", "Canoni"], ["maintenance", "Riparazioni/manutenzione"],
+		["logistics", "Trasporti"],
 		["hq_cost", "Sede, flotta e stipendi (tecnici inclusi)"], ["market_survey", "Indagini di mercato"],
 		["other_expenses", "Imprevisti"], ["investments", "Investimenti una tantum"],
 	])
@@ -3344,11 +3524,9 @@ func _build_network_overview(contents: VBoxContainer) -> void:
 	var margin_label := _label("Margine = incassi − spese: %+.2f €" % margin, 14)
 	margin_label.modulate = COL_ALERT if margin < 0.0 else COL_OK
 	kpi.add_child(margin_label)
-	var hq: Dictionary = game.hq_offer(String(game.hq_site_id))
 	var upkeep := float(totals["upkeep"])
-	if not hq.is_empty() or upkeep > 0.0:
-		var title := String(hq.get("name", "Sede venduta"))
-		var upkeep_label := _label("%s · Sede, flotta e stipendi (7 gg): €%.2f" % [title, upkeep], 14)
+	if game.has_hq() or upkeep > 0.0:
+		var upkeep_label := _label("Sedi, flotta e stipendi (7 gg): €%.2f" % upkeep, 14)
 		upkeep_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		kpi.add_child(upkeep_label)
 
@@ -3468,34 +3646,29 @@ static func _it_count(count: int, singular: String, plural: String) -> String:
 # Scheda Sede: sede posseduta, componenti giornaliere (flotta, stipendi,
 # tecnici) e totale dei costi fissi degli ultimi 7 giorni.
 func _build_network_hq(contents: VBoxContainer) -> void:
-	var hq: Dictionary = game.hq_offer(String(game.hq_site_id))
-	var owned := not String(game.hq_site_id).is_empty() and not hq.is_empty()
-	var upkeep := float(game.hq_cost_7d())
-	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 2)
-	contents.add_child(box)
-	if not owned and upkeep <= 0.0:
-		var none := _label("Nessuna sede posseduta: nessun costo fisso negli ultimi 7 giorni.", MODAL_BODY_SIZE)
-		none.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		box.add_child(none)
+	var ids: Array = game.owned_hq_ids()
+	_add_summary_line(contents, "Sedi possedute: %d · Totale giornaliero: €%.2f" % [ids.size(), game.hq_daily_cost()])
+	_add_summary_line(contents, "Totale 7 gg (sedi, flotta e stipendi): €%.2f" % game.hq_cost_7d())
+	_add_summary_line(contents, "Trasporti (7 gg): €%.2f" % game.hq_delivery_cost_7d())
+	if ids.is_empty():
+		var lots: Array = city_map._layout.get("hq_sites", [])
+		_add_summary_line(contents, "Nessun lotto sede in questa mappa storica." if lots.is_empty()
+			else "Nessuna sede: cerca sulla mappa i %d lotti con il bordo tratteggiato «Disponibile»." % lots.size())
 		return
-	if owned:
-		var site_name := String(hq.get("name", "Sede"))
-		var offer_upkeep := float(hq.get("upkeep", 0.0))
-		var vehicles_cost := int(game.hq_vehicles) * GameData.VEHICLE_UPKEEP
-		var staff_cost := int(game.hq_staff) * GameData.STAFF_WAGE
-		var tech_cost := int(game.hq_technicians) * GameData.TECHNICIAN_WAGE
-		box.add_child(_label("Sede posseduta: %s" % site_name, MODAL_BODY_SIZE))
-		box.add_child(_label("Sede: €%.2f/giorno" % offer_upkeep, MODAL_BODY_SIZE))
-		box.add_child(_label("Flotta: %s · €%.2f/giorno" % [_it_count(int(game.hq_vehicles), "furgone", "furgoni"), vehicles_cost], MODAL_BODY_SIZE))
-		box.add_child(_label("Stipendi: %s · €%.2f/giorno" % [_it_count(int(game.hq_staff), "operatore", "operatori"), staff_cost], MODAL_BODY_SIZE))
-		box.add_child(_label("Tecnici: %s · €%.2f/giorno" % [_it_count(int(game.hq_technicians), "tecnico", "tecnici"), tech_cost], MODAL_BODY_SIZE))
-		box.add_child(_label("Totale giornaliero: €%.2f/giorno" % float(game.hq_daily_cost()), MODAL_BODY_SIZE))
-	else:
-		box.add_child(_label("Sede posseduta: nessuna", MODAL_BODY_SIZE))
-	var total_label := _label("Totale 7 gg (sede, flotta e stipendi): €%.2f" % upkeep, MODAL_BODY_SIZE)
-	total_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	box.add_child(total_label)
+	var rows := VBoxContainer.new()
+	for id: String in ids:
+		var hq: Dictionary = game.hq_offer(id)
+		var row := HBoxContainer.new()
+		rows.add_child(row)
+		var label := _label("%s · %s\nSquadre: %d · €%.2f/giorno" % [
+			hq["name"], _hq_level(hq["level"]), hq["teams"], hq["daily_cost"]], MODAL_BODY_SIZE)
+		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		row.add_child(label)
+		var manage := _hq_button(row, "Gestisci", _show_hq_site.bind(id))
+		manage.size_flags_horizontal = Control.SIZE_SHRINK_END
+		manage.accessibility_name = "Gestisci " + String(hq["name"])
+	_add_rows_block(contents, rows, ids.size() > 4 and not _modal_portrait, 160.0)
 
 
 func _network_alerts(loc: Dictionary) -> String:
@@ -3574,7 +3747,8 @@ func _render_bankruptcy() -> void:
 	_add_summary_line(company, "Concessioni attive: %d · Distributori installati: %d" % [
 		summary["active_concessions"], summary["machines"]])
 	var hq_name := String(summary["hq_name"])
-	_add_summary_line(company, "Sede posseduta: %s" % ("nessuna" if hq_name.is_empty() else hq_name))
+	var site_caption := "Sedi possedute" if int(summary["hq_count"]) > 1 else "Sede posseduta"
+	_add_summary_line(company, "%s: %s" % [site_caption, "nessuna" if hq_name.is_empty() else hq_name])
 	_add_accounting_totals(contents, summary, true)
 	_add_summary_line(contents, "Cassa finale: €%.2f · Picco di cassa: €%.2f" % [summary["cash"], summary["peak_cash"]])
 	_add_summary_line(contents, "Valore residuo stimato: €%.2f" % summary["residual_value"])
@@ -3674,8 +3848,32 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 
+func _hq_resource_count(key: String) -> int:
+	var total := 0
+	for id in game.owned_hq_ids():
+		total += int(game.hq_offer(id)["resources"][key])
+	return total
+
+
+func _transport_suffix(cost: float) -> String:
+	return " · Trasporti €%.2f" % cost if cost > 0.0 else ""
+
+
+func _add_hq_service_line(parent: VBoxContainer, loc_id: String) -> void:
+	var ids: Array = game.owned_hq_ids()
+	var info := CityMapScript.service_for_location(game, ids, loc_id)
+	var caption := "Nessuna sede acquistata"
+	if not info.is_empty():
+		caption = "Sede migliore: %s · %d tile · efficienza %d%% · trasporto €%.2f/fermata" % [
+			game.hq_offer(info["site_id"])["name"], info["distance"],
+			roundi(float(info["efficiency"]) * 100.0), info["transport_cost"]]
+	elif not ids.is_empty():
+		caption = "Nessun collegamento stradale dalle sedi acquistate."
+	_add_summary_line(parent, caption, MODAL_SMALL_SIZE).modulate = COL_DIM
+
+
 func _add_contract_capacity(vbox: VBoxContainer, loc_id: String) -> void:
-	if String(game.hq_site_id).is_empty():
+	if not game.has_hq():
 		return
 	var tomorrow := int(game.day) + 1
 	var before: Dictionary = game.delivery_capacity(tomorrow)
@@ -4031,11 +4229,12 @@ func _refresh() -> void:
 	rep_label.text = "%d/100" % int(game.reputation)
 	# Seme 0 = layout predefinito/legacy (salvataggi v0.4.x senza seme).
 	seed_label.text = "Seme: predefinito" if int(game.seed) == 0 else "Seme: %d" % int(game.seed)
-	# Tasto «Sede» (issue #15): visibile solo con una sede acquistata.
-	map_home.visible = not game.hq_site_id.is_empty()
-	# Evidenzia il lotto della sede posseduta sulla minimappa.
+	var ids: Array = game.owned_hq_ids()
+	map_home.visible = not ids.is_empty()
+	map_home.text = "Sedi (%d)" % ids.size() if ids.size() > 1 else "Sede"
+	map_home.tooltip_text = "Scegli una sede da inquadrare" if ids.size() > 1 else "Centra la vista sulla tua sede"
 	if minimap_view != null:
-		minimap_view.set_owned_hq(game.hq_site_id)
+		minimap_view.set_owned_hqs(ids)
 	_refresh_clock_buttons()
 
 	var txt := ""
@@ -4112,8 +4311,11 @@ func _refresh_forecast() -> void:
 		var delta := float(forecast["delta"])
 		forecast_label.text = "Prev. %+.2f €" % delta
 		forecast_label.modulate = COL_ALERT if delta < 0.0 else COL_OK
-		tip = "Prossimo giorno: incassi ~€%.2f - sede €%.2f - canoni €%.2f - consegne €%.2f - riparazioni €%.2f" % [
-			forecast["income"], forecast["hq_cost"], forecast["rent"], forecast["deliveries"], forecast["repairs"]]
+		tip = "Prossimo giorno: incassi ~€%.2f - sede €%.2f - canoni €%.2f - consegne €%.2f" % [
+			forecast["income"], forecast["hq_cost"], forecast["rent"], forecast["deliveries"]]
+		if float(forecast["transport"]) > 0.0:
+			tip += " (di cui trasporti €%.2f)" % forecast["transport"]
+		tip += " - riparazioni €%.2f" % forecast["repairs"]
 		if fines > 0.0:
 			tip += " - multe €%.2f" % fines
 		tip += " = %+.2f €" % delta
@@ -4177,7 +4379,7 @@ func _on_musica_finita() -> void:
 		return
 	_musica_indice = (_musica_indice + 1) % MUSICHE.size()
 	_player_musica.stream = MUSICHE[_musica_indice]
-	if not _musica_in_pausa:
+	if not _musica_in_pausa and _musica_attiva:
 		_player_musica.play()
 
 
@@ -4194,14 +4396,48 @@ func _pausa_musica(pausa: bool) -> void:
 		_musica_in_pausa = false
 		if _player_musica.stream != null:
 			_player_musica.stream_paused = false
-			if not _player_musica.playing:
+			if _musica_attiva and not _player_musica.playing:
 				_player_musica.play()
+
+
+# Attiva/disattiva la musica dall'interruttore delle impostazioni (#57):
+# spenta ferma il player (niente audio in background), accesa riprende se
+# l'app ha il focus.
+func _applica_stato_musica() -> void:
+	if _player_musica == null:
+		return
+	if not _musica_attiva:
+		if _player_musica.playing:
+			_player_musica.stop()
+		_player_musica.stream_paused = false
+		_musica_in_pausa = false
+	else:
+		if _player_musica.stream == null:
+			_player_musica.stream = MUSICHE[_musica_indice]
+		if not _player_musica.playing and not _musica_in_pausa:
+			_player_musica.play()
+	_applica_volumi()
+
+
+# Interruttori del menu (#57): aggiornano subito lo stato audio e salvano.
+func _on_musica_toggle(enabled: bool) -> void:
+	_musica_attiva = enabled
+	_applica_stato_musica()
+	_save_impostazioni()
+
+
+func _on_suoni_toggle(enabled: bool) -> void:
+	_suoni_attivi = enabled
+	_applica_volumi()
+	_save_impostazioni()
 
 
 # Riproduce un evento sonoro: player del turno (round-robin nel pool del
 # tipo, così due attivazioni ravvicinate si sovrappongono) + incremento del
 # contatore per evento (ispezione headless dei trigger).
 func _play_suono(tipo: String) -> void:
+	if not _suoni_attivi:
+		return
 	if not SUONI.has(tipo) or not _suoni_players.has(tipo):
 		return
 	var players: Array = _suoni_players[tipo]
@@ -4211,14 +4447,18 @@ func _play_suono(tipo: String) -> void:
 	_suoni_contatore[tipo] = int(_suoni_contatore[tipo]) + 1
 
 
-# Applica i volumi correnti a tutti i player del pool (linear_to_db).
+# Applica i volumi correnti a tutti i player del pool (linear_to_db);
+# con gli effetti o la musica disattivati il volume effettivo è silenzio.
 func _applica_volumi() -> void:
 	for tipo in _suoni_players:
-		var db := _volume_db(float(_volumi.get(tipo, DEFAULT_VOLUME)))
+		var db := _VOLUME_SILENZIO_DB if not _suoni_attivi \
+				else _volume_db(float(_volumi.get(tipo, DEFAULT_VOLUME)))
 		for p in _suoni_players[tipo]:
 			p.volume_db = db
 	if _player_musica != null:
-		_player_musica.volume_db = _volume_db(float(_volumi.get("musica", MUSICA_VOLUME_DEFAULT)))
+		var mdb := _VOLUME_SILENZIO_DB if not _musica_attiva \
+				else _volume_db(float(_volumi.get("musica", MUSICA_VOLUME_DEFAULT)))
+		_player_musica.volume_db = mdb
 
 
 # Volume lineare (0..1) in dB: 0 => -80 dB (silenzio pratico), perché
@@ -4419,6 +4659,8 @@ func _incassi_per_locazione_del_giorno() -> Dictionary:
 func _load_impostazioni() -> void:
 	_volumi = {"monete": DEFAULT_VOLUME, "erogazione": DEFAULT_VOLUME, "guasto": DEFAULT_VOLUME,
 			"musica": MUSICA_VOLUME_DEFAULT}
+	_musica_attiva = true
+	_suoni_attivi = true
 	if not FileAccess.file_exists(settings_path):
 		return
 	var f := FileAccess.open(settings_path, FileAccess.READ)
@@ -4434,6 +4676,13 @@ func _load_impostazioni() -> void:
 		if typeof(v) != TYPE_INT and typeof(v) != TYPE_FLOAT:
 			continue  # chiave assente o non numerica: default
 		_volumi[tipo] = clampf(float(v), 0.0, 1.0)
+	# Interruttori (#57): assenti o non booleani => attivi di default.
+	var ma: Variant = d.get("musica_attiva", null)
+	if typeof(ma) == TYPE_BOOL:
+		_musica_attiva = bool(ma)
+	var sa: Variant = d.get("suoni_attivi", null)
+	if typeof(sa) == TYPE_BOOL:
+		_suoni_attivi = bool(sa)
 
 
 # Riscrive il file con i volumi correnti (a ogni modifica degli slider).
@@ -4445,6 +4694,8 @@ func _save_impostazioni() -> void:
 		"volume_erogazione": float(_volumi["erogazione"]),
 		"volume_guasto": float(_volumi["guasto"]),
 		"volume_musica": float(_volumi["musica"]),
+		"musica_attiva": _musica_attiva,
+		"suoni_attivi": _suoni_attivi,
 	}
 	var f := FileAccess.open(settings_path, FileAccess.WRITE)
 	if f == null:

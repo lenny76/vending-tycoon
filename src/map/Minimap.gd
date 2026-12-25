@@ -5,11 +5,13 @@ const BG := Color8(30, 48, 47)
 const WATER := Color8(66, 131, 157)
 const STREET := Color8(97, 113, 122)
 const VIEW := Color8(255, 220, 117)
+const CityMapScript := preload("res://src/map/CityMap.gd")
 
 var city: Node2D
-# ID della sede posseduta (vincibile dal gioco): il lotto corrispondente
-# viene disegnato in modo distintivo sulla minimappa.
-var owned_hq_id: String = ""
+var owned_hq_ids: Array = []
+var owned_hq_id: String:
+	get:
+		return String(owned_hq_ids[0]) if not owned_hq_ids.is_empty() else ""
 var _last_view := Rect2()
 var _last_layout: Dictionary = {}
 var _mouse_drag := false
@@ -23,9 +25,15 @@ func _ready() -> void:
 	visibility_changed.connect(_reset_pointer)
 
 
-# Sincronizza il sito sede posseduto (e ridisegna).
+# Compatibilità per chi sincronizza una singola sede.
 func set_owned_hq(id: String) -> void:
-	owned_hq_id = id
+	set_owned_hqs([id] if not id.is_empty() else [])
+
+
+func set_owned_hqs(ids: Array) -> void:
+	if ids == owned_hq_ids:
+		return
+	owned_hq_ids = ids.duplicate()
 	queue_redraw()
 
 
@@ -83,10 +91,12 @@ func _draw() -> void:
 		draw_rect(_plot_tiles(district["rect"], map, world), color.lerp(BG, 0.35))
 	for site in city._layout.get("hq_sites", []):
 		var r := _plot_tiles(site["rect"], map, world)
-		if String(site.get("id", "")) == owned_hq_id:
+		var id := String(site.get("id", ""))
+		if id in owned_hq_ids:
 			# Sede posseduta: colore distintivo + bordo accent.
-			draw_rect(r, Color8(126, 196, 230))
-			draw_rect(r, Color8(52, 120, 160), true, 2.0)
+			var accent: Color = CityMapScript.HQ_COLS[id]
+			draw_rect(r.grow(1.0), BG)
+			draw_rect(r, accent.lightened(0.20))
 		else:
 			draw_rect(r, Color8(179, 147, 79), false, 1.0)
 	draw_rect(map, Color8(107, 138, 139), false, 1.0)

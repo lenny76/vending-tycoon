@@ -38,7 +38,7 @@ signal hq_site_clicked(site_id: String)
 
 var game: Node
 var camera: Camera2D
-const DATA_MODES := ["", "demand", "stock", "rent", "wear"]
+const DATA_MODES := ["", "demand", "stock", "rent", "wear", "distance"]
 const DATA_OK := Color8(150, 220, 140)
 const DATA_ALERT := Color8(255, 170, 88)
 const DATA_BAD := Color8(255, 142, 128)
@@ -82,13 +82,60 @@ static func overlay_tint(mode: String, value: float) -> Color:
 			return Color8(255, 225, 133).lerp(Color8(239, 124, 54), clampf(value, 0.0, 1.0))
 		"wear":
 			return DATA_OK if value >= 60.0 else (DATA_BAD if value < 30.0 else DATA_ALERT)
+		"distance":
+			return distance_tint(value)
 	return Color.TRANSPARENT
+
+
+static func distance_tint(efficiency: float) -> Color:
+	if efficiency <= 0.0:
+		return DATA_UNKNOWN
+	if efficiency >= 1.0:
+		return DATA_OK
+	if efficiency >= 0.85:
+		return Color8(205, 217, 115)
+	return DATA_ALERT if efficiency >= 0.70 else DATA_BAD
+
+
+# Per il chip conta la distanza; nel pannello cliente conta l'efficienza,
+# con la distanza come spareggio e l'ordine del catalogo a parità di entrambe.
+static func service_for_location(state: Node, ids: Array, location_id: String, nearest := false) -> Dictionary:
+	var best := {}
+	for id in ids:
+		var info: Dictionary = state.hq_service_info(id, location_id)
+		if not bool(info["reachable"]):
+			continue
+		if best.is_empty() or (info["distance"] < best["distance"] if nearest else (
+			info["efficiency"] > best["efficiency"] or (info["efficiency"] == best["efficiency"]
+			and info["distance"] < best["distance"]))):
+			best = info
+			best["site_id"] = id
+	return best
+
+
+func _refresh_distance_cache() -> void:
+	if _distance_valid:
+		return
+	var ids: Array = game.owned_hq_ids()
+	_distance_values.clear()
+	for loc in game.locations:
+		var id := String(loc["id"])
+		var nearest := service_for_location(game, ids, id, true)
+		_distance_values[id] = float(nearest.get("efficiency", -1.0))
+	_distance_valid = true
 
 
 # Calcola al cambio di stato/strato, non durante ogni ridisegno animato.
 func _refresh_data_overlay() -> void:
 	_overlay_values.clear()
 	if game == null or _data_overlay.is_empty():
+		return
+	if _data_overlay == "distance":
+		_refresh_distance_cache()
+		for loc in game.locations:
+			if loc["unlocked"]:
+				var id := String(loc["id"])
+				_overlay_values[id] = _distance_values.get(id, -1.0)
 		return
 	if _data_overlay == "demand":
 		var board: Dictionary = game.city_demand_board()["locations"]
@@ -156,6 +203,7 @@ const TILES_MODERN := preload("res://assets/mappa/tiles_moderno.png")
 const TILE_CELL := 16
 const URBAN_CELL := Vector2(48, 48)
 const BUILDING_CELL := Vector2(72, 72)
+const HQ_ATLAS := preload("res://assets/ui/sedi_livelli.png")
 const BUILDING_FRAMES := {
 	"station": 0, "office": 1, "park": 2, "school": 3, "hospital": 4,
 	"gym": 5, "supermarket": 6, "stadium": 7, "university": 8, "factory": 9,
@@ -248,6 +296,11 @@ const HQ_COLS := {
 	"hq_centro": Color8(216, 158, 84),      # #D89E54 ambra
 	"hq_quartiere": Color8(110, 147, 200),  # #6E93C8 azzurro
 	"hq_periferia": Color8(143, 174, 110),  # #8FAE6E verde
+	"hq_sud_a": Color8(229, 174, 88),
+	"hq_sud_b": Color8(104, 184, 218),
+	"hq_sud_c": Color8(117, 194, 146),
+	"hq_ovest": Color8(202, 141, 177),
+	"hq_est": Color8(157, 151, 221),
 }
 
 # --- Helper puri di adattamento (v0.6.0) -------------------------------------
@@ -408,11 +461,9 @@ var _sign_lights_day := -1
 var _sign_lights_seed := 0
 var _sign_lights_enabled := true
 var _water_seeds: PackedVector3Array = []
-var _decor_hq_id := ""
-var _decor_hq_lot := Rect2()
-var _decor_hq_face := Vector2.ZERO
-var _decor_hq_accent := Color.WHITE
-var _decor_hq_parking: PackedVector2Array = []
+var _decor_hq_sites: Dictionary = {}
+var _distance_values: Dictionary = {}
+var _distance_valid := false
 var _machine_stock_seen: Dictionary = {}
 var _restock_glints: Dictionary = {}
 
@@ -437,6 +488,7 @@ var _day_phase := 0
 var _traffic_by_id: Dictionary = {}
 var _popups: Array = []
 var _stop_van_ids: Array[String] = []
+var _stop_van_accents: Dictionary = {}
 var _stop_van_timer := 0.0
 
 # pan
@@ -513,6 +565,8 @@ func _rebuild_layout() -> void:
 	_build_lanes()
 	_seed_citizens()
 	_rebuild_city_details(s)
+	_decor_hq_sites.clear()
+	_distance_valid = false
 	_update_hq_details()
 	_machine_stock_seen.clear()
 	_restock_glints.clear()
@@ -525,8 +579,8 @@ func _rebuild_layout() -> void:
 func _on_game_changed() -> void:
 	_rebuild_layout()
 	_sync_sign_lights()
-	if _decor_hq_id != String(game.get("hq_site_id")):
-		_update_hq_details()
+	if _update_hq_details():
+		_distance_valid = false
 		_static.queue_redraw()
 	_track_restock_feedback()
 	_refresh_prestige()
@@ -891,26 +945,29 @@ func clear_popups() -> void:
 	_request_fx_redraw()
 
 
-# Fermate del giro consegne (Array di dict {id, name, units} da
-# game.last_delivery_report["stops"]): il furgone decorativo appare alla
-# prima fermata valida per STOP_VAN_TTL secondi. Nessuna influenza sulla
+# Fermate del giro consegne (Array di dict {id, site_id, name, units} da
+# game.last_delivery_report["stops"]): un furgone decorativo per cliente
+# valido, con l'accento della prima sosta in caso di più sedi. Nessuna influenza sulla
 # simulazione (il percorso vero resta set_delivery_path/update_delivery).
 func show_delivery_stops(stops: Array) -> void:
 	_stop_van_ids.clear()
+	_stop_van_accents.clear()
 	for s in stops:
 		if typeof(s) == TYPE_DICTIONARY:
 			# str() invece di String(): accetta qualunque Variant (id sempre
 			# String da GameState, ma la conversione diretta abortirebbe su
 			# tipi diversi) e mantiene la funzione davvero difensiva.
 			var sid := str((s as Dictionary).get("id", ""))
-			if not sid.is_empty():
+			if not sid.is_empty() and not _stop_van_accents.has(sid):
 				_stop_van_ids.append(sid)
+				_stop_van_accents[sid] = _delivery_accent(str(s.get("site_id", "")))
 	_stop_van_timer = STOP_VAN_TTL if not _stop_van_ids.is_empty() else 0.0
 	_request_fx_redraw()
 
 
 func clear_delivery_stops() -> void:
 	_stop_van_ids.clear()
+	_stop_van_accents.clear()
 	_stop_van_timer = 0.0
 	_request_fx_redraw()
 
@@ -1975,8 +2032,9 @@ func _draw_fx_content(c: CanvasItem) -> void:
 			var id := String(d["id"])
 			if _overlay_values.has(id):
 				_draw_data_lot(c, _tile_rect(d["rect"]), float(_overlay_values[id]), view)
-		for site in _layout.get("hq_sites", []):
-			_draw_data_lot(c, _tile_rect(site["rect"]), -1.0, view)
+		if _data_overlay != "distance":
+			for site in _layout.get("hq_sites", []):
+				_draw_data_lot(c, _tile_rect(site["rect"]), -1.0, view)
 	# Pad + distributori (con LED di stato)
 	for d in _layout["districts"]:
 		if view.intersects(_tile_rect(d["rect"])):
@@ -2218,7 +2276,7 @@ func _draw_popups(c: CanvasItem) -> void:
 		c.draw_string(font, left + Vector2(19, 4), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(POPUP_COL, alpha))
 
 
-# Furgone decorativo alla prima fermata valida delle consegne (issue #18):
+# Furgoni decorativi alle fermate valide delle consegne (issue #18/#56):
 # stesso sprite del furgone reale, ombra inclusa. Puramente cosmetico: non
 # tocca percorso, avanzamento né scomputi del giro automatico.
 func _draw_stop_van(c: CanvasItem) -> void:
@@ -2239,8 +2297,7 @@ func _draw_stop_van(c: CanvasItem) -> void:
 		var pos := pad.position + Vector2(-14.0, pad.size.y * 0.5)
 		var sh_v: Color = MapData.COL["shadow"]
 		c.draw_rect(Rect2(pos + Vector2(2.0, 3.0), Vector2(16.0, 8.0)), Color(sh_v.r, sh_v.g, sh_v.b, 0.38))
-		_draw_van(c, pos, _delivery_accent(), 1.0)
-		return
+		_draw_van(c, pos, _stop_van_accents[sid], 1.0)
 
 
 func _draw_pad_and_machine(c: CanvasItem, d: Dictionary) -> void:
@@ -2633,27 +2690,35 @@ func _draw_district_marker(c: CanvasItem, p: Vector2, locked: bool) -> void:
 
 # --- Lotti sede (v2): disponibilità + capannoni -----------------------------
 
-# I lotti sede si disegnano nel layer fx: game.hq_site_id può cambiare a
-# qualsiasi momento e non ricostruisce il layer statico (stesso seme e
-# world_version → _rebuild_layout esce subito). Lettura dello stato null-safe:
-# la mappa può vivere prima del game (test) o con uno stato senza la chiave.
-func _update_hq_details() -> void:
-	_decor_hq_id = String(game.get("hq_site_id"))
-	_decor_hq_lot = Rect2()
-	_decor_hq_parking.clear()
+# Geometria statica per lotto; ridisegna il suolo solo per acquisti, vendite,
+# trasferimenti e potenziamenti. I furgoni sono sul layer animato.
+func _update_hq_details() -> bool:
+	var geometry_changed := false
 	for site: Dictionary in _layout.get("hq_sites", []):
-		if site["id"] != _decor_hq_id:
+		var id := String(site["id"])
+		var offer: Dictionary = game.hq_offer(id)
+		var level := int(offer.get("level", 0))
+		if level == 0:
+			geometry_changed = _decor_hq_sites.erase(id) or geometry_changed
 			continue
-		_decor_hq_lot = _tile_rect(site["rect"])
-		_decor_hq_face = _road_face(_decor_hq_lot, _tile_rect(MapData.pad_for_in(_layout, site)))
-		_decor_hq_accent = HQ_COLS.get(_decor_hq_id, MapData.COL["highlight"])
-		var parking_x := _decor_hq_lot.position.x + 23.0
-		if _decor_hq_face == Vector2.LEFT:
-			parking_x = _decor_hq_lot.end.x - 23.0
-		var offer: Dictionary = GameData.HQ_SITES.get(_decor_hq_id, {})
-		for i in range(clampi(int(offer.get("vehicles", 0)), 0, 3)):
-			_decor_hq_parking.append(Vector2(parking_x, _decor_hq_lot.position.y + 43.0 + i * 18.0))
-		break
+		var vans := int(offer["resources"]["vehicles"])
+		if _decor_hq_sites.has(id) and _decor_hq_sites[id]["level"] == level:
+			_decor_hq_sites[id]["vans"] = vans
+			continue
+		geometry_changed = true
+		var lot := _tile_rect(site["rect"])
+		var pad := _tile_rect(MapData.pad_for_in(_layout, site))
+		var face := _road_face(lot, pad)
+		var parking := PackedVector2Array()
+		var side := -1.0 if face == Vector2.LEFT else 1.0
+		for i in int(offer["capacity"]["vehicles"]):
+			@warning_ignore("integer_division")
+			parking.append(Vector2(lot.get_center().x - side * (60.0 - 20.0 * (i / 3)),
+				lot.position.y + 45.0 + 14.0 * (i % 3)))
+		_decor_hq_sites[id] = {"lot": lot, "face": face, "accent": HQ_COLS[id],
+			"access": lot.get_center() + lot.size * face * 0.5,
+			"parking": parking, "level": level, "vans": vans}
+	return geometry_changed
 
 
 func _draw_hq_ground(c: CanvasItem) -> void:
@@ -2661,20 +2726,22 @@ func _draw_hq_ground(c: CanvasItem) -> void:
 		var lot := _tile_rect(site["rect"])
 		var id := String(site["id"])
 		var accent: Color = HQ_COLS.get(id, MapData.COL["highlight"])
-		if id == _decor_hq_id:
-			_draw_hq_building(c, lot, id, accent)
-			for p in _decor_hq_parking:
-				var stall := Rect2(p - Vector2(14, 8), Vector2(28, 16))
+		if _decor_hq_sites.has(id):
+			var decor: Dictionary = _decor_hq_sites[id]
+			var face: Vector2 = decor["face"]
+			_draw_hq_building(c, decor)
+			for p: Vector2 in decor["parking"]:
+				var stall := Rect2(p - Vector2(9, 6), Vector2(18, 12))
 				c.draw_style_box(_rounded_box(MapData.COL["road_light"], 3, STREET_PAINT.darkened(0.26), 1), stall)
-			_draw_hq_fence(c, lot.grow(-5.0), _decor_hq_face)
-			var sign := _hq_company_sign(lot)
+			_draw_hq_fence(c, lot.grow(-5.0), face, accent)
+			var sign := _hq_company_sign(lot, face)
 			c.draw_style_box(_rounded_box(STREET_METAL, 4), Rect2(sign - Vector2(12, 6), Vector2(24, 12)))
 			c.draw_line(sign - Vector2(8, 0), sign + Vector2(8, 0), accent, 4, true)
 		else:
 			_draw_hq_available(c, lot, accent)
 
 
-func _draw_hq_fence(c: CanvasItem, r: Rect2, face: Vector2) -> void:
+func _draw_hq_fence(c: CanvasItem, r: Rect2, face: Vector2, accent: Color) -> void:
 	var center := r.get_center()
 	for i in range(4):
 		var normal := Vector2.UP.rotated(float(i) * PI * 0.5).round()
@@ -2688,38 +2755,38 @@ func _draw_hq_fence(c: CanvasItem, r: Rect2, face: Vector2) -> void:
 			var gate_b := edge + along * 15.0
 			c.draw_line(a, gate_a, STREET_METAL, 2.5, true)
 			c.draw_line(gate_b, b, STREET_METAL, 2.5, true)
-			c.draw_circle(gate_a, 3.5, _decor_hq_accent, true, -1, true)
-			c.draw_circle(gate_b, 3.5, _decor_hq_accent, true, -1, true)
-			c.draw_line(gate_a, gate_a - normal * 9.0, _decor_hq_accent, 2.0, true)
-			c.draw_line(gate_b, gate_b - normal * 9.0, _decor_hq_accent, 2.0, true)
+			c.draw_circle(gate_a, 3.5, accent, true, -1, true)
+			c.draw_circle(gate_b, 3.5, accent, true, -1, true)
+			c.draw_line(gate_a, gate_a - normal * 9.0, accent, 2.0, true)
+			c.draw_line(gate_b, gate_b - normal * 9.0, accent, 2.0, true)
 		else:
 			c.draw_line(a, b, STREET_METAL, 2.5, true)
 		c.draw_circle(a, 2.75, STREET_METAL, true, -1, true)
 
 
-func _hq_company_sign(lot: Rect2) -> Vector2:
-	return Vector2(lot.get_center().x, lot.end.y - 14.0) if _decor_hq_face != Vector2.DOWN \
+func _hq_company_sign(lot: Rect2, face: Vector2) -> Vector2:
+	return Vector2(lot.get_center().x, lot.end.y - 14.0) if face != Vector2.DOWN \
 			else Vector2(lot.end.x - 27.0, lot.end.y - 14.0)
 
 
 func _draw_hq_fx(c: CanvasItem) -> void:
-	if _decor_hq_lot.has_area():
-		var count := hq_van_count(int(game.hq_vehicles), _decor_hq_parking.size())
+	var night := time_tint_alpha(_day_minute) / 0.42
+	for id in _decor_hq_sites:
+		var decor: Dictionary = _decor_hq_sites[id]
+		var parking: PackedVector2Array = decor["parking"]
+		var accent: Color = decor["accent"]
+		var count := hq_van_count(int(decor["vans"]), parking.size())
 		for i in range(count):
-			var p := _decor_hq_parking[i]
-			c.draw_line(p + Vector2(-8, 2), p + Vector2(9, 2), SOFT_SHADOW, 9.0, true)
-			c.draw_line(p + Vector2(-7, 0), p + Vector2(7, 0), Color8(237, 239, 242), 9.0, true)
-			c.draw_line(p + Vector2(5, 0), p + Vector2(8, 0), _decor_hq_accent, 7.0, true)
-			c.draw_line(p + Vector2(8, -2.5), p + Vector2(8, 2.5), Color8(78, 111, 134), 2.0, true)
-		var night := time_tint_alpha(_day_minute) / 0.42
+			_draw_van(c, parking[i], accent, 0.85)
 		if _sign_lights_enabled and night >= 0.08:
-			var sign := _hq_company_sign(_decor_hq_lot)
+			var sign := _hq_company_sign(decor["lot"], decor["face"])
 			_draw_warm_light(c, sign - Vector2(20, 0), night)
 			_draw_warm_light(c, sign + Vector2(20, 0), night)
-			c.draw_line(sign - Vector2(8, 0), sign + Vector2(8, 0), Color(_decor_hq_accent.lightened(0.50), night), 4, true)
+			c.draw_line(sign - Vector2(8, 0), sign + Vector2(8, 0), Color(accent.lightened(0.50), night), 4, true)
 	for site: Dictionary in _layout.get("hq_sites", []):
 		var id := String(site["id"])
-		_draw_hq_label(c, _tile_rect(site["rect"]), id, id == _decor_hq_id)
+		var level := int(_decor_hq_sites[id]["level"]) if _decor_hq_sites.has(id) else 0
+		_draw_hq_label(c, _tile_rect(site["rect"]), id, level)
 
 
 # Lotto libero: terreno compatto scuro + bordo tratteggiato giallo (stesso
@@ -2745,47 +2812,23 @@ func _draw_hq_available(c: CanvasItem, lot: Rect2, accent: Color) -> void:
 	_draw_van(c, sign_pos + Vector2(12, 12), accent)
 
 
-# Capannone posseduto: ombra 4px, corpo grigio con nervature verticali ogni
-# 12px e porta garage 24×4 sul lato rivolto alla strada di servizio.
-func _draw_hq_building(c: CanvasItem, lot: Rect2, id: String, accent: Color) -> void:
-	var sh: Color = MapData.COL["shadow"]
+static func hq_level_frame(level: int) -> Rect2:
+	return Rect2(Vector2(float(clampi(level, 1, GameData.HQ_MAX_LEVEL) - 1) * BUILDING_CELL.x, 0), BUILDING_CELL)
+
+
+func _draw_hq_building(c: CanvasItem, decor: Dictionary) -> void:
+	var lot: Rect2 = decor["lot"]
+	var accent: Color = decor["accent"]
 	c.draw_style_box(_rounded_box(Color8(167, 173, 182).darkened(0.22), 3.0, accent.darkened(0.40), 1), lot.grow(-2.0))
-	var body := compact_footprint(lot, id)
-	var frame := int(BUILDING_FRAMES.get(id, -1))
-	if frame >= 0:
-		var tiles := Rect2(lot.position / float(MapData.TILE), lot.size / float(MapData.TILE))
-		_draw_site_yard(c, body, _tile_rect(MapData.pad_for_in(_layout, {"rect": tiles})).get_center())
-		_draw_building_frame(c, _fit_building(body), frame)
-		return
-	c.draw_rect(Rect2(body.position + Vector2(4, 4), body.size), Color(sh.r, sh.g, sh.b, 0.24))
-	c.draw_rect(body, Color8(122, 128, 136))
-	c.draw_rect(body, accent.darkened(0.55), false, 1.0)
-	var rx := body.position.x + 8.0
-	while rx < body.end.x - 4.0:
-		c.draw_line(Vector2(rx, body.position.y + 3.0), Vector2(rx, body.end.y - 3.0), Color8(108, 114, 122), 1.0)
-		rx += 12.0
-	# Porta garage sul lato strada (come i dettagli dei quartieri v2).
-	var lot_tiles := Rect2(lot.position / float(MapData.TILE), lot.size / float(MapData.TILE))
-	var pad := _tile_rect(MapData.pad_for_in(_layout, {"rect": lot_tiles}))
-	var face := _road_face(lot, pad)
-	var center := body.get_center()
-	var door := Rect2(center - Vector2(12, 2), Vector2(24, 4))
-	match face:
-		Vector2.LEFT:
-			door = Rect2(body.position.x + 2.0, center.y - 12.0, 4, 24)
-		Vector2.RIGHT:
-			door = Rect2(body.end.x - 6.0, center.y - 12.0, 4, 24)
-		Vector2.UP:
-			door.position.y = body.position.y + 2.0
-		Vector2.DOWN:
-			door.position.y = body.end.y - 6.0
-	c.draw_rect(door, accent.darkened(0.25))
-	c.draw_rect(door, Color8(48, 52, 60), false, 1.0)
+	var center := lot.get_center() + Vector2(-13.0 if decor["face"] == Vector2.LEFT else 13.0, 6.0)
+	var body := Rect2(center - Vector2(36, 36), Vector2(72, 72))
+	_draw_site_yard(c, body, decor["access"])
+	c.draw_texture_rect_region(HQ_ATLAS, _fit_building(body), hq_level_frame(int(decor["level"])))
 
 
 # Etichetta del lotto: nome sopra il lotto (font adattivo allo zoom come le
 # insegne dei quartieri) + tag "Disponibile" se il lotto non è posseduto.
-func _draw_hq_label(c: CanvasItem, lot: Rect2, sid: String, owned: bool) -> void:
+func _draw_hq_label(c: CanvasItem, lot: Rect2, sid: String, level: int) -> void:
 	var font: Font = ThemeDB.fallback_font
 	var font_size := clampi(ceili(12.0 / camera.zoom.x), 12, 42)
 	var label := str(_hq_site_name(sid))
@@ -2799,12 +2842,12 @@ func _draw_hq_label(c: CanvasItem, lot: Rect2, sid: String, owned: bool) -> void
 	var pos := Vector2(lot.get_center().x - label_width / 2.0, label_baseline)
 	c.draw_string(font, pos + Vector2(1.0, 1.0), label, HORIZONTAL_ALIGNMENT_CENTER, -1, font_size, Color(0.039, 0.055, 0.086, 0.6))
 	c.draw_string(font, pos, label, HORIZONTAL_ALIGNMENT_CENTER, -1, font_size, MapData.COL["text"])
-	if not owned:
-		var tag := "Disponibile"
-		var tsize: Vector2 = font.get_string_size(tag, HORIZONTAL_ALIGNMENT_CENTER, -1, 10)
-		var tpos := Vector2(lot.get_center().x, label_baseline + 15.0)
-		c.draw_string(font, tpos + Vector2(1.0, 1.0), tag, HORIZONTAL_ALIGNMENT_CENTER, -1, 10, Color(0.039, 0.055, 0.086, 0.6))
-		c.draw_string(font, tpos, tag, HORIZONTAL_ALIGNMENT_CENTER, -1, 10, MapData.COL["highlight"])
+	var tag := "Liv. %d" % level if level > 0 else "Disponibile"
+	var tag_size := clampi(font_size - 2, 10, 28) if level > 0 else 10
+	var tag_width := font.get_string_size(tag, HORIZONTAL_ALIGNMENT_CENTER, -1, tag_size).x
+	var tpos := Vector2(lot.get_center().x - tag_width / 2.0, label_baseline + tag_size + 5.0)
+	c.draw_string(font, tpos + Vector2.ONE, tag, HORIZONTAL_ALIGNMENT_LEFT, -1, tag_size, Color(0.039, 0.055, 0.086, 0.8))
+	c.draw_string(font, tpos, tag, HORIZONTAL_ALIGNMENT_LEFT, -1, tag_size, MapData.COL["highlight"])
 
 
 # Nome del lotto sede dal catalogo MapData (nessuna dipendenza dall'economia).
@@ -2886,11 +2929,8 @@ func _draw_delivery(c: CanvasItem) -> void:
 
 # Accento del furgone: colore del lotto sede posseduto (palette HQ), con
 # fallback sull'oro del lotto centrale, coerente con la tratteggiatura gialla.
-func _delivery_accent() -> Color:
-	var sid := ""
-	if game != null and game.get("hq_site_id") != null:
-		sid = String(game.get("hq_site_id"))
-	return HQ_COLS.get(sid, HQ_COLS["hq_centro"])
+func _delivery_accent(site_id := "") -> Color:
+	return HQ_COLS.get(site_id, HQ_COLS["hq_centro"])
 
 
 # Tratteggio 8-bit lungo la polilinea, limitato alle distanze cumulative

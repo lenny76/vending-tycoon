@@ -162,24 +162,28 @@ const ROADS_V2 := [
 # Dalla v0.8.5 ogni blocco ha una zona posizionale (block_zone_v2, chiavi di
 # BLOCK_ZONES_V2): residenziale ovest/nord-ovest, commerciale centrale,
 # industriale sud-est/Fabbrica, verde cuscinetto tra i gruppi.
-# Le colonne dei tre lotti sede (HQ_SITES_V2) restano libere dal tessuto: i
-# lotti si leggono come vuoti "pronti a costruire" nel mezzo della città.
+# I rettangoli attorno ai lotti sede conservano la zona del blocco originario.
 # Issue #26: le due fasce di bordo (nord y 0..30, sud y 74..104) sono alte 30
 # tile; le fasce attorno al fiume restano di 8 tile (y 40..48 e 56..64).
 const BLOCKS_V2 := [
-	Rect2(0, 0, 14, 30), Rect2(16, 0, 14, 30), Rect2(32, 0, 26, 30),
+	Rect2(0, 0, 14, 30), Rect2(16, 0, 14, 30),
+	Rect2(32, 0, 26, 12), Rect2(42, 12, 16, 6), Rect2(32, 18, 26, 12),
 	Rect2(60, 0, 26, 30), Rect2(88, 0, 18, 30), Rect2(108, 0, 20, 30),
 	Rect2(0, 40, 14, 8), Rect2(16, 40, 14, 8), Rect2(32, 40, 26, 8),
 	Rect2(70, 40, 16, 8), Rect2(88, 40, 18, 8), Rect2(118, 40, 10, 8),
 	Rect2(0, 56, 14, 8), Rect2(16, 56, 14, 8), Rect2(32, 56, 16, 8),
 	Rect2(60, 56, 26, 8), Rect2(88, 56, 18, 8), Rect2(108, 56, 20, 8),
 	Rect2(0, 74, 14, 30), Rect2(16, 74, 14, 30), Rect2(32, 74, 26, 30),
-	Rect2(60, 74, 26, 30), Rect2(88, 74, 18, 30), Rect2(108, 74, 20, 30),
+	Rect2(60, 74, 26, 30), Rect2(88, 74, 18, 30),
+	Rect2(108, 74, 20, 10), Rect2(118, 84, 10, 6), Rect2(108, 90, 20, 14),
 	# Due vicoli spezzano i segmenti centrali più larghi nelle nuove fasce.
-	Rect2(0, 114, 14, 8), Rect2(16, 114, 21, 8), Rect2(38, 114, 20, 8),
-	Rect2(60, 114, 23, 8), Rect2(84, 114, 22, 8), Rect2(108, 114, 20, 8),
+	Rect2(0, 114, 14, 8), Rect2(16, 114, 21, 8),
+	Rect2(38, 114, 20, 2), Rect2(38, 116, 10, 6),
+	Rect2(60, 114, 23, 8), Rect2(84, 114, 22, 2),
+	Rect2(84, 116, 4, 6), Rect2(98, 116, 8, 6), Rect2(108, 114, 20, 8),
 	Rect2(0, 132, 14, 20), Rect2(16, 132, 21, 20), Rect2(38, 132, 20, 20),
-	Rect2(60, 132, 23, 20), Rect2(84, 132, 22, 20), Rect2(108, 132, 20, 20),
+	Rect2(60, 132, 23, 4), Rect2(70, 136, 13, 6), Rect2(60, 142, 23, 10),
+	Rect2(84, 132, 22, 20), Rect2(108, 132, 20, 20),
 ]
 
 # Zone dei blocchi urbani della città espansa (v0.8.5): ogni blocco di
@@ -281,6 +285,11 @@ const HQ_SITES_V2 := [
 	{"id": "hq_centro",    "name": "Garage centrale",       "rect": Rect2(60, 41, 10, 6)},
 	{"id": "hq_quartiere", "name": "Deposito di quartiere", "rect": Rect2(48, 57, 10, 6)},
 	{"id": "hq_periferia", "name": "Capannone periferico",  "rect": Rect2(108, 41, 10, 6)},
+	{"id": "hq_sud_a", "name": "Lotto sud A", "rect": Rect2(48, 116, 10, 6)},
+	{"id": "hq_sud_b", "name": "Lotto sud B", "rect": Rect2(88, 116, 10, 6)},
+	{"id": "hq_sud_c", "name": "Lotto sud C", "rect": Rect2(60, 136, 10, 6)},
+	{"id": "hq_ovest", "name": "Lotto ovest", "rect": Rect2(32, 12, 10, 6)},
+	{"id": "hq_est", "name": "Lotto est", "rect": Rect2(108, 84, 10, 6)},
 ]
 
 # --- Parametri della generazione deterministica (v0.5.0) ---------------------
@@ -898,7 +907,8 @@ static func _hq_site_ref(id: String) -> Dictionary:
 #   - fascia sud (y 74..104):   cx < 30 residenziale, cx < 58 verde
 #                               (cuscinetto), altrimenti industriale;
 #   - estensione (y 114..122 e 132..152): come la fascia sud, ma con un
-#     corridoio commerciale centrale (cx 60..83), prima dell'industriale.
+#     corridoio commerciale centrale (cx 60..83), anche sui ritagli delle
+#     sedi. Nessun ritaglio attraversa un confine di zona.
 static func block_zone_v2(block: Rect2) -> String:
 	var c := block.get_center()
 	if c.y < 30.0:
@@ -1117,7 +1127,7 @@ static func _layout_errors_v2(layout: Dictionary) -> Array:
 						and _rects_overlap(blk, d["rect"]):
 					errors.append("blocco %d: sovrapposto al quartiere '%s'" % [i, String(d["id"])])
 
-	# --- Lotti sede (hq_sites): tre lotti edificabili, id/nomi fissi ---
+	# --- Lotti sede (hq_sites): lotti edificabili uniformi, id/nomi fissi ---
 	if typeof(layout.get("hq_sites", null)) != TYPE_ARRAY:
 		errors.append("layout: manca la chiave 'hq_sites' (Array)")
 	else:
@@ -1153,9 +1163,8 @@ static func _layout_errors_v2(layout: Dictionary) -> Array:
 			if srect.position.x < 0 or srect.position.y < 0 or srect.end.x > GRID_W2 or srect.end.y > GRID_H2:
 				errors.append("hq_sites '%s': fuori dalla griglia %dx%d" % [sid, GRID_W2, GRID_H2])
 				continue
-			if srect.size.x < 4 or srect.size.y < 4:
-				errors.append("hq_sites '%s': lotto troppo piccolo (%s)" % [sid, str(srect.size)])
-				continue
+			if srect.size != Vector2(10, 6):
+				errors.append("hq_sites '%s': atteso lotto 10×6 (%s)" % [sid, str(srect.size)])
 			if srect != sref["rect"]:
 				errors.append("hq_sites '%s': geometria diversa dal catalogo" % sid)
 			# Nessuna sovrapposizione con quartieri, strade, fiume e blocchi.

@@ -21,17 +21,8 @@ extends RefCounted
 # gli snapshot senza "seed" restano validi e si caricano con seed 0 (layout
 # predefinito/legacy); se presente deve essere un intero in [0, 2147483647].
 #
-# Da v0.8.3 lo snapshot include inoltre i campi OPZIONALI "priorita" (map di
-# id locazione -> "high"/"normal"/"low", priorità di consegna: assente =>
-# tutto "normal") e "hq_machines" (distributori pronti in magazzino: assente
-# => 0). Stessa regola di compatibilità: gli snapshot v1 senza questi campi
-# restano validi; se presenti, la loro forma è validata prima di applicare
-# lo snapshot. SCHEMA_VERSION resta 1.
-#
-# Da issue #25 lo snapshot include inoltre il campo OPZIONALE "hq_technicians"
-# (tecnici assunti per la riparazione automatica: assente => 0, come i campi
-# "hq_vehicles"/"hq_staff"): se presente deve essere un intero in
-# [0, posti del lotto sede]. SCHEMA_VERSION resta 1.
+# Schema 2: "hq_sites" contiene tutte le sedi possedute. Lettura schema 1:
+# valida i limiti storici, poi converte la sede singola in una voce dell'array.
 #
 # Scrittura atomica: file temporaneo -> il salvataggio precedente diventa
 # backup -> sostituzione del file principale. Se la sostituzione fallisce il
@@ -54,7 +45,8 @@ extends RefCounted
 # globale dei percorsi.
 # ---------------------------------------------------------------------------
 
-const SCHEMA_VERSION := 1
+const SCHEMA_VERSION := 2
+const LEGACY_HQ_LEVELS := {"hq_centro": 1, "hq_quartiere": 2, "hq_periferia": 3}
 
 # Percorso del salvataggio principale (autosave, sovrascrivibile dai test).
 static var save_path := "user://vending_save.json"
@@ -168,7 +160,7 @@ static func validate_snapshot(data: Variant) -> Error:
 	if typeof(data) != TYPE_DICTIONARY:
 		return ERR_FILE_CORRUPT
 	var dict: Dictionary = data
-	if not _is_int(dict.get("schema_version", null)) or int(dict["schema_version"]) != SCHEMA_VERSION:
+	if not _is_int(dict.get("schema_version", null)) or int(dict["schema_version"]) not in [1, SCHEMA_VERSION]:
 		return ERR_FILE_CORRUPT
 	if not _is_int(dict.get("day", null)) or int(dict["day"]) < 1:
 		return ERR_FILE_CORRUPT
@@ -219,17 +211,11 @@ static func validate_snapshot(data: Variant) -> Error:
 		return ERR_FILE_CORRUPT
 	if dict.has("market_intel") and not _validate_market_intel(dict["market_intel"], int(world)):
 		return ERR_FILE_CORRUPT
-	var hq: Variant = dict.get("hq_site_id", "")
-	if not hq is String or (not hq.is_empty() and (int(world) != GameData.CURRENT_WORLD or not GameData.HQ_SITES.has(hq))):
-		return ERR_FILE_CORRUPT
-	var site: Dictionary = GameData.HQ_SITES.get(hq, {})
-	var machines: Variant = dict.get("hq_machines", 0)
-	if not _is_int(machines) or int(machines) < 0 or int(machines) > int(site.get("storage", 0)):
-		return ERR_FILE_CORRUPT
-	for key in ["vehicles", "staff", "technicians"]:
-		var count: Variant = dict.get("hq_" + key, 0)
-		if not _is_int(count) or int(count) < 0 or int(count) > int(site.get(key, 0)):
+	if int(dict["schema_version"]) == 1:
+		if not _validate_legacy_hq(dict, int(world)):
 			return ERR_FILE_CORRUPT
+	elif not _validate_hq_sites(dict.get("hq_sites", null), int(world)):
+		return ERR_FILE_CORRUPT
 	# Campi legacy della modalità carriera ("career_result", "goal_days"):
 	# la modalità è stata rimossa. Gli snapshot nuovi non li scrivono; quelli
 	# precedenti che li contengono restano validi e vengono ignorati al load.
@@ -237,6 +223,73 @@ static func validate_snapshot(data: Variant) -> Error:
 
 
 # --- Validazione interna -----------------------------------------------------
+
+static func _validate_legacy_hq(snapshot: Dictionary, world: int) -> bool:
+	var id: Variant = snapshot.get("hq_site_id", "")
+	if not id is String or (id != "" and (world != GameData.CURRENT_WORLD or not LEGACY_HQ_LEVELS.has(id))):
+		return false
+	var capacity := GameData.hq_capacity(int(LEGACY_HQ_LEVELS.get(id, 0)))
+	for key in GameData.HQ_RESOURCE_KEYS:
+		var count: Variant = snapshot.get("hq_" + key, 0)
+		if not _valid_hq_count(count, int(capacity["storage" if key == "machines" else key])):
+			return false
+	return true
+
+
+static func _validate_hq_sites(sites: Variant, world: int) -> bool:
+	if not sites is Array or (world != GameData.CURRENT_WORLD and not sites.is_empty()):
+		return false
+	var seen := {}
+	for site in sites:
+		if not site is Dictionary:
+			return false
+		var id: Variant = site.get("site_id")
+		var level: Variant = site.get("level")
+		if not id is String or not GameData.HQ_SITES.has(id) or seen.has(id):
+			return false
+		if not _is_int(level) or int(level) < 1 or int(level) > GameData.HQ_MAX_LEVEL:
+			return false
+		seen[id] = true
+		var capacity := GameData.hq_capacity(int(level))
+		for key in GameData.HQ_RESOURCE_KEYS:
+			if not _valid_hq_count(site.get(key), int(capacity["storage" if key == "machines" else key])):
+				return false
+	return true
+
+
+static func _valid_hq_count(count: Variant, limit: int) -> bool:
+	return _is_int(count) and int(count) >= 0 and int(count) <= limit
+
+
+# Solo dopo validate_snapshot. Elimina i campi dismessi e ricostruisce le
+# voci con interi e ordine di catalogo, anche quando il JSON arriva riordinato.
+static func _normalize_snapshot(snapshot: Dictionary) -> Dictionary:
+	var sites := {}
+	if int(snapshot["schema_version"]) == 1:
+		var id := String(snapshot.get("hq_site_id", ""))
+		if LEGACY_HQ_LEVELS.has(id):
+			var entry := {"site_id": id, "level": LEGACY_HQ_LEVELS[id]}
+			for key in GameData.HQ_RESOURCE_KEYS:
+				entry[key] = int(snapshot.get("hq_" + key, 0))
+			sites[id] = entry
+	else:
+		for raw in snapshot["hq_sites"]:
+			var entry := {"site_id": raw["site_id"], "level": int(raw["level"])}
+			for key in GameData.HQ_RESOURCE_KEYS:
+				entry[key] = int(raw[key])
+			sites[entry["site_id"]] = entry
+	var normalized := snapshot.duplicate()
+	normalized["schema_version"] = SCHEMA_VERSION
+	var ordered := []
+	for id in GameData.HQ_SITES:
+		if sites.has(id):
+			ordered.append(sites[id])
+	normalized["hq_sites"] = ordered
+	normalized.erase("hq_site_id")
+	for key in GameData.HQ_RESOURCE_KEYS:
+		normalized.erase("hq_" + key)
+	return normalized
+
 
 static func _validate_accounting(data: Variant) -> bool:
 	if not data is Dictionary:
@@ -354,6 +407,8 @@ static func _validate_finance_record(r: Variant) -> bool:
 		var v: Variant = rec.get(key, null)
 		if not _is_finite(v) or float(v) < 0.0:
 			return false
+	if rec.has("logistics") and (not _is_finite(rec["logistics"]) or float(rec["logistics"]) < 0.0):
+		return false
 	return true
 
 
@@ -422,7 +477,7 @@ static func _read_snapshot(path: String) -> Dictionary:
 	var err := validate_snapshot(data)
 	if err != OK:
 		return {"error": err, "snapshot": {}, "recovered": false}
-	return {"error": OK, "snapshot": data, "recovered": false}
+	return {"error": OK, "snapshot": _normalize_snapshot(data), "recovered": false}
 
 
 # Riparazione best effort del principale di uno slot con i contenuti già
