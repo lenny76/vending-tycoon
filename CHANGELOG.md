@@ -2,7 +2,7 @@
 
 Le novità e le correzioni rilevanti per chi gioca vengono raccolte sotto **In sviluppo** fino al prossimo rilascio. Al rilascio, le voci passano in una sezione con numero di versione e data.
 
-## In sviluppo
+## 0.19 - 2026-12-25
 
 - **Sedi multiple con lotti uguali, livelli 1–6, raggio d'azione e costi di trasporto (issue #56):** tutti i lotti sede sono 10×6 (3 storici + 5 nuovi, 3 a sud e 2 esterni), si acquistano senza limiti; ogni sede sale di livello (1–6) con upgrade a pagamento, più furgoni/operatori/tecnici/magazzino, utenza e raggio maggiori (fino a 50 tile). La distanza stradale conta: efficienza a fasce (100/85/70/55%), costo di trasporto per fermata (voce «Trasporti» in Contabilità/bilancio/previsione) e capacità consumata in proporzione; con più sedi le consegne si ripartiscono per efficienza. Risorse per sede, spostamento gratuito tra sedi, vendita/trasferimento per singola sede, salvataggi schema 2 con migrazione automatica; nuove grafiche della sede per ogni livello.
 - **Interruttori Musica ed Effetti sonori (issue #57):** nelle Impostazioni si possono disattivare separatamente la musica di sottofondo e tutti gli effetti sonori, senza perdere i volumi regolati (riattivandoli tornano ai valori memorizzati); le scelte sono salvate nel file impostazioni e retrocompatibili.
