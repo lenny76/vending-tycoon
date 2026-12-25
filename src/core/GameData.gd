@@ -152,16 +152,32 @@ static func economic_cycle_id(seed_value: int, on_day: int) -> String:
 	return current
 
 
+# Imprevisti: molto rari e mai ravvicinati. Ogni blocco di
+# SURPRISE_BLOCK_DAYS giorni può ospitare al massimo un imprevisto, scelto
+# dentro i primi SURPRISE_WINDOW_DAYS giorni del blocco con probabilità
+# SURPRISE_CHANCE_PCT: frequenza attesa ~1,6% dei giorni (≈1 ogni 64) e
+# distanza minima garantita di (SURPRISE_BLOCK_DAYS - SURPRISE_WINDOW_DAYS + 1)
+# = 31 giorni tra due imprevisti consecutivi.
+const SURPRISE_BLOCK_DAYS := 45
+const SURPRISE_WINDOW_DAYS := 15
+const SURPRISE_CHANCE_PCT := 70
+
 # Il giorno 1 è di apertura: il primo giorno simulato da advance_day è il 2.
 static func surprise_id(seed_value: int, on_day: int) -> String:
 	if on_day < 2:
 		return ""
-	var roll := _calendar_roll(seed_value, on_day, "imprevisti")
-	if roll % 100 >= 4:
-		return ""
-	# Il resto decide se capita; il quoziente separa polarità e tipo.
+	var offset := on_day - 2
 	@warning_ignore("integer_division")
-	var kind := roll / 100
+	var block := offset / SURPRISE_BLOCK_DAYS
+	var start := 2 + block * SURPRISE_BLOCK_DAYS
+	var exists_roll := _calendar_roll(seed_value, block, "imprevisti-blocco")
+	if exists_roll % 100 >= SURPRISE_CHANCE_PCT:
+		return ""
+	var pos := _calendar_roll(seed_value, block, "imprevisti-posizione") % SURPRISE_WINDOW_DAYS
+	if on_day != start + pos:
+		return ""
+	# Polarità e tipo dal blocco (un solo imprevisto per blocco).
+	var kind := _calendar_roll(seed_value, block, "imprevisti-tipo")
 	var pool := _LUCKY_SURPRISES if kind % 2 == 0 else _UNLUCKY_SURPRISES
 	@warning_ignore("integer_division")
 	return pool[(kind / 2) % pool.size()]

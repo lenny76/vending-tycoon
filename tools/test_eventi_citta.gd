@@ -295,6 +295,10 @@ func _test_surprise_calendar() -> void:
 	var stable := true
 	var secret := true
 	var together := false
+	var last_hit := -1000
+	var min_gap := 1000000
+	var per_block := {}
+	var max_per_block := 0
 	for date in range(2, 2 + SURPRISE_HORIZON):
 		a.day = date - 1
 		twin.day = date + 1  # stessa data consultata anche dal futuro
@@ -310,6 +314,13 @@ func _test_surprise_calendar() -> void:
 		secret = secret and _surprise_rows(a.upcoming_events(date)).is_empty()
 		if rows != _surprise_rows(other.active_events()):
 			differences += 1
+		if not rows.is_empty():
+			min_gap = mini(min_gap, date - last_hit)
+			last_hit = date
+			@warning_ignore("integer_division")
+			var block := (date - 2) / GameData.SURPRISE_BLOCK_DAYS
+			per_block[block] = int(per_block.get(block, 0)) + 1
+			max_per_block = maxi(max_per_block, int(per_block[block]))
 		for row in rows:
 			seen[row["id"]] = true
 			hits += 1
@@ -318,10 +329,15 @@ func _test_surprise_calendar() -> void:
 			stable = stable and row["lucky"] is bool and row["days_left"] == 1 \
 					and not row["name"].is_empty() and not row["description"].is_empty() \
 					and not row["effects"].is_empty()
-	_check(stable and differences > 300, "imprevisti: al massimo uno, determinismo e calendari diversi per seme")
-	# Il 4% su 10.000 turni dà 400 occorrenze attese.
-	_check(hits >= 340 and hits <= 460 and lucky >= hits * 0.43 and lucky <= hits * 0.57,
-			"imprevisti: ~4%% dei giorni (%d/%d), circa metà fortunati (%d/%d)" % [hits, SURPRISE_HORIZON, lucky, hits])
+	_check(stable and differences > 200, "imprevisti: al massimo uno, determinismo e calendari diversi per seme")
+	# Molto rari: ~1,6% dei giorni (≈1 ogni 64) e mai ravvicinati.
+	var rate := float(hits) / float(SURPRISE_HORIZON)
+	_check(hits >= 100 and hits <= 210 and lucky >= hits * 0.40 and lucky <= hits * 0.60,
+			"imprevisti: molto rari ~1,6%% dei giorni (%d/%d, %.2f%%), circa metà fortunati (%d/%d)" \
+			% [hits, SURPRISE_HORIZON, rate * 100.0, lucky, hits])
+	_check(min_gap >= GameData.SURPRISE_BLOCK_DAYS - GameData.SURPRISE_WINDOW_DAYS + 1 and max_per_block <= 1,
+			"imprevisti: distanza minima %d giorni (≥ %d) e al massimo uno per blocco" \
+			% [min_gap, GameData.SURPRISE_BLOCK_DAYS - GameData.SURPRISE_WINDOW_DAYS + 1])
 	_check(seen.size() == GameData.SURPRISES.size() and seen.size() == 9 and together,
 			"imprevisti: tutti e nove raggiungibili, anche insieme a evento e ciclo")
 	_check(secret, "nessuno spoiler nelle date future o in upcoming_events (anche con data esplicita)")

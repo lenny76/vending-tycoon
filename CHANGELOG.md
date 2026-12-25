@@ -2,6 +2,10 @@
 
 Le novità e le correzioni rilevanti per chi gioca vengono raccolte sotto **In sviluppo** fino al prossimo rilascio. Al rilascio, le voci passano in una sezione con numero di versione e data.
 
+## In sviluppo
+
+- **Imprevisti molto più rari e mai ravvicinati (issue #53):** gli eventi imprevisti fortunati/sfortunati passano da ~1 ogni 25 giorni a circa **1,6% dei giorni (≈1 ogni 64)**, con **distanza minima garantita di 31 giorni** tra due imprevisti e al massimo uno per blocco di 45 giorni: niente più imprevisti “uno dietro l'altro”.
+
 ## 0.17 - 2026-12-25
 
 - **Restyling grafico classe AAA (issue #51):** design system condiviso con font **Manrope** (OFL), HUD e menu ridisegnati (card per cassa/previsione, giorno e reputazione, HUD a due righe in verticale, minimappa incorniciata, chip Dati), mappa con ombre a sud-est, cordoli e ponti rifiniti, riflessi sull'acqua, alba e crepuscolo, luci sensibili al blackout, pioggia con schizzi e meno dettagli a zoom ampio; pannelli e modali coerenti, grafico settimanale con asse zero e barre sfumate, Gazzetta a sezioni, fine partita più leggibile; marchio e fondale aggiornati, vignettatura e transizioni brevi, contrasto e target touch da 44 px; guida di stile aggiornata.
