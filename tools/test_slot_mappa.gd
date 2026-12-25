@@ -97,6 +97,7 @@ func _test_v2_slots() -> void:
 	var layout := MapData.layout_for_seed(0, 2)
 	var max_by_id := _gamedata_max_machines()
 	var districts: Array = layout["districts"]
+	check(districts.size() == 48, "v2: slot verificati per tutte le 48 locazioni")
 	var problemi := 0
 	var controlli := 0
 	for d in districts:
@@ -106,7 +107,7 @@ func _test_v2_slots() -> void:
 		var max_slots := MapData.max_slots_for_in(layout, d)
 		var pads: Array = MapData.pads_for_in(layout, d, count)
 		controlli += 1
-		if pads.size() != mini(count, max_slots):
+		if pads.size() != count or count > max_slots:
 			problemi += 1
 			if problemi <= 8:
 				print("  FAIL  v2 '%s': %d pad per count %d (max %d)" \

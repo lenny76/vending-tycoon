@@ -23,7 +23,9 @@ func _run() -> void:
 	var camera = map.camera
 	var sites: Array = map._layout.get("hq_sites", [])
 	_check(sites.size() == GameData.HQ_SITES.size(), "tre lotti sede visibili nella mappa attiva")
-	for candidate in sites + map._layout["districts"]:
+	var districts: Array = map._layout["districts"]
+	_check(districts.size() == 48, "impronta compatta verificata su tutti i 48 quartieri")
+	for candidate in sites + districts:
 		var tiles: Rect2 = candidate["rect"]
 		var bounds := Rect2(tiles.position * MapData.TILE, tiles.size * MapData.TILE)
 		var roof := MapView.compact_footprint(bounds, String(candidate["id"]))

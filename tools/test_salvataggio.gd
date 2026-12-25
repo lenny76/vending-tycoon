@@ -42,6 +42,7 @@ func _init() -> void:
 
 	_test_nessun_salvataggio()
 	_test_ripresa_con_prezzo()
+	_test_ripresa_mondo_v2_24_locazioni()
 	_test_autosave_su_changed()
 	_test_corrotto_con_backup()
 	_test_corrotto_ovunque()
@@ -139,6 +140,35 @@ func _test_ripresa_con_prezzo() -> void:
 	_check(text.find("\"schema_version\"") != -1, "file: schema versionato presente")
 	_check(text.find("\"traffic\"") == -1 and text.find("\"preferiti\"") == -1, \
 			"file: definizioni GameData assenti dal salvataggio")
+
+
+func _test_ripresa_mondo_v2_24_locazioni() -> void:
+	print("-- Ripresa mondo v2 prima dell'espansione (#55) --")
+	_cleanup_files()
+	var g = _new_game()
+	_check(g.start_new_game(55) == OK, "nuova partita v2: OK")
+	g.sign_agreement("coworking")
+	g.hq_machines += 1
+	g.buy_machine("coworking")
+	var snap: Dictionary = g._build_snapshot()
+	snap["locations"] = snap["locations"].slice(0, 24)
+	_check(snap["locations"].size() == 24 and snap["locations"].back()["id"] == "coworking",
+			"fixture v2: presenti solo i 24 lotti pre-espansione")
+	_check(snap["locations"].back()["unlocked"] and snap["locations"].back()["machines"].size() == 1,
+			"fixture v2: Coworking con una concessione e un distributore")
+	_check(SaveSystem.validate_snapshot(snap) == OK, "snapshot v2 a 24 lotti: valido")
+	_write_raw(SaveSystem.save_path, JSON.stringify(snap))
+
+	var resumed = _new_game()
+	_check(resumed.load_saved_game() == OK, "snapshot v2 a 24 lotti: caricato")
+	_check(resumed.world_version == 2 and resumed.locations.size() == 48, "ripresa: mondo v2 con 48 lotti")
+	var restored: Array = resumed._build_snapshot()["locations"]
+	_check(restored.slice(0, 24) == snap["locations"], "ripresa: stato dei 24 lotti originali invariato")
+	var locked := 0
+	for loc in restored.slice(24):
+		if not loc["unlocked"] and not loc["concessione"]["attiva"] and loc["machines"].is_empty():
+			locked += 1
+	_check(locked == 24, "ripresa: tutti i 24 nuovi lotti bloccati, senza concessione o macchine")
 
 
 func _test_autosave_su_changed() -> void:

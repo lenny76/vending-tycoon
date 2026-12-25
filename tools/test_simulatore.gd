@@ -35,11 +35,11 @@ func _run() -> void:
 	_check(app.city_map._district_by_id("stadium").is_empty(), "la città storica non mostra le strutture nuove")
 	app.seed_input.text = "12345"
 	app._start_new_game()
-	_check(app.playing and game.world_version == 2 and game.locations.size() == 24, "nuova partita: ventiquattro strutture")
+	_check(app.playing and game.world_version == 2 and game.locations.size() == 48, "nuova partita: 48 strutture")
 	var map = app.city_map
 	_check(map._layout["grid_w"] == MapData.GRID_W2 and map._layout["grid_h"] == MapData.GRID_H2 \
 			and map.camera.position == Vector2(MapData.WORLD_W2 / 2.0, MapData.WORLD_H2 / 2.0),
-			"la camera si centra sulla nuova griglia (128×104, issue #26)")
+			"la camera si centra sulla nuova griglia (128×152, issue #55)")
 	var viewport_center := root.get_visible_rect().size / 2.0
 	map._zoom_at(viewport_center, 1.8)
 	for location in game.locations:
@@ -79,7 +79,7 @@ func _run() -> void:
 	_check(SaveSystem.write_snapshot(old_expanded) == OK and game.load_saved_game() == OK,
 			"caricamento di un salvataggio v2 con dodici lotti")
 	var new_location: Dictionary = game._location("market")
-	_check(game.locations.size() == 24 and not new_location.is_empty() and not bool(new_location["unlocked"]),
+	_check(game.locations.size() == 48 and not new_location.is_empty() and not bool(new_location["unlocked"]),
 			"il vecchio salvataggio riceve i nuovi lotti senza contratti attivi")
 	legacy["world_version"] = 999
 	_check(SaveSystem.validate_snapshot(legacy) == ERR_FILE_CORRUPT, "versione ignota rifiutata")
@@ -134,15 +134,16 @@ func _run() -> void:
 	app._tick_auto_day(interval)
 	_check(game.day == 6 and not app._auto_running, "perdita del focus: niente avanzamento")
 
-	game.cash = 10000.0
+	game.cash = 30000.0
 	game.reputation = 80.0
-	for definition in GameData.EXPANDED_LOCATIONS:
+	for definition in GameData.LOCATIONS + GameData.EXPANDED_LOCATIONS:
 		var id := String(definition["id"])
 		if not game._location(id)["unlocked"]:
 			if definition["tipo"] == "pubblico":
 				game.submit_bid(id, game.rival_bid(id))
 			else:
 				game.sign_agreement(id)
+		if game._location(id)["machine"] == null:
 			game.hq_machines += 1  # fixture: distributore pronto in magazzino (issue #21)
 			game.buy_machine(id)
 		game.restock(id)
@@ -162,6 +163,8 @@ func _run() -> void:
 	_check(map.camera.zoom.x > fit and zoom_view.size.y < fit_view.size.y, "pulsante + restringe il riquadro di vista")
 	var mini: Rect2 = app.minimap_view._map_rect()
 	_check(app.minimap_panel.visible and mini.has_area(), "minimappa visibile durante la partita")
+	_check(is_equal_approx(mini.size.x / mini.size.y, 2048.0 / 2432.0),
+			"minimappa mantiene le proporzioni della mappa 128×152")
 	app.minimap_view._navigate(mini.position + mini.size * 0.95)
 	var camera_center: Vector2 = map.camera.position
 	_check(camera_center.x > MapData.WORLD_W2 / 2.0 and camera_center.y > MapData.WORLD_H2 / 2.0,

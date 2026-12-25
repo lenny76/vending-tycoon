@@ -39,6 +39,8 @@ func _test_layout(nome: String, layout: Dictionary) -> void:
 	print("-- %s: badge ancorato al proprio lotto --" % nome)
 	var font := ThemeDB.fallback_font
 	var districts: Array = layout["districts"]
+	var expected_count := 48 if int(layout["world_version"]) == 2 else 6
+	check(districts.size() == expected_count, "%s: avvisi verificati per tutti i %d lotti" % [nome, expected_count])
 	var problemi_totali := 0
 	var controlli := 0
 	for d in districts:
@@ -118,17 +120,17 @@ func _test_larghezza_minima() -> void:
 	var w := ts.x + PADDING_TEST0
 	check(ts.x > 0.0, "fallback font misura 'Scorte basse' (%.1f x %.1f)" % [ts.x, ts.y])
 	check(w <= 92.0, "w = %.1f + 17 = %.1f ≤ 92 px (96 - 2*2)" % [ts.x, w])
-	# Lotto stretto v2: 'park' (0,20,6,8) in tile.
+	# Lotti stretti v2: un esempio storico e uno di ciascuna fascia nuova.
 	var layout := MapData.layout_for_seed(0, 2)
 	for d in layout["districts"]:
-		if String(d["id"]) != "park":
+		if String(d["id"]) not in ["park", "theater", "fish_market"]:
 			continue
 		var lot := Rect2(d["rect"].position * float(MapData.TILE), d["rect"].size * float(MapData.TILE))
 		var pad := MapData.pad_for_in(layout, d)
 		pad = Rect2(pad.position * float(MapData.TILE), pad.size * float(MapData.TILE))
 		var badge := CityMapScript.machine_alert_rect(pad, lot, ts)
 		check(badge.size.x <= lot.size.x - MARGINE * 2.0 + 0.01,
-				"park 6 tile: badge %.1f px ≤ %.1f px utili" % [badge.size.x, lot.size.x - MARGINE * 2.0])
+				"%s 6 tile: badge %.1f px ≤ %.1f px utili" % [d["id"], badge.size.x, lot.size.x - MARGINE * 2.0])
 
 
 # Difensivo: pad su bordo sinistro/destro (non presenti nei layout attuali) e

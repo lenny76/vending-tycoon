@@ -113,6 +113,19 @@ func _run() -> void:
 		_check(reason != "Nessun collegamento stradale", "%s raggiungibile (nessun 'Nessun collegamento stradale')" % id)
 	_check(int(report.get("travel_minutes", 0)) > 0, "il furgone viaggia (travel_minutes > 0)")
 
+	# I clienti più a sud restano raggiungibili senza prolungare i ponti.
+	var south := _new_game("hq_centro", [
+		_loc("theater", "Teatro", 88, ["soda"], {}),
+		_loc("spa", "Terme", 80, ["water"], {}),
+	])
+	var south_config := RoutePlanner.build_config(layout, south)
+	var south_clients: Array = south_config.get("clients", [])
+	_check(south_clients.size() == 2, "pianificazione: un cliente per ognuna delle fasce C e D")
+	for client in south_clients:
+		var id := String(client["node"])
+		var path := Trial._path(String(south_config["depot"]), id, south_config["roads"])
+		_check(int(path.get("minutes", 1000000)) < 1000000, "percorso dal deposito al nuovo lotto %s" % id)
+
 	# -- determinismo --
 	var config2 := RoutePlanner.build_config(layout, game)
 	var trial2 := Trial.new(config2)

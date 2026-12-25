@@ -1,7 +1,6 @@
 extends SceneTree
 
 const State = preload("res://src/core/GameState.gd")
-const MapData := preload("res://src/map/MapData.gd")
 const TEST_SEED := 347
 const SURPRISE_HORIZON := 10000
 const SURPRISE_SEARCH := 30000
@@ -387,7 +386,6 @@ func _surprise_free_seed(date: int) -> int:
 
 func _test_surprise_traffic() -> void:
 	# Testa il ramo mono-macchina e quello multi-macchina.
-	var layout := MapData.generate_layout(TEST_SEED, GameData.CURRENT_WORLD)
 	for spec in [["viral_post", 1.50, false], ["roadworks", 0.75, true]]:
 		var game := _surprise_game(spec[0])
 		var date := game.day + 1
@@ -401,6 +399,14 @@ func _test_surprise_traffic() -> void:
 		if ids.is_empty():
 			continue
 		var lid: String = ids[0]
+		# Il bersaglio varia con la dimensione del catalogo. Il test core
+		# esercita il planner su una strada con sede e bersaglio reali,
+		# indipendentemente da dove il lotto sia collocato nella mappa.
+		var layout := {
+			"roads": [Rect2(0, 0, 24, 2)],
+			"hq_sites": [{"id": "hq_centro", "rect": Rect2(0, 2, 6, 8)}],
+			"districts": [{"id": lid, "rect": Rect2(12, 2, 12, 8)}],
+		}
 		for fixture in [game, control]:
 			_machine(fixture, lid, "water", GameData.MACHINE_CAPACITY)
 			if spec[2]:
@@ -408,7 +414,9 @@ func _test_surprise_traffic() -> void:
 			fixture.set_price(lid, 3.0)
 			fixture.hq_site_id = "hq_centro"
 		var plan := RoutePlanner.build_config(layout, game)
+		var clients: Array = plan.get("clients", [])
 		_check(not plan.has("error") and plan == RoutePlanner.build_config(layout, control)
+				and clients.size() == 1 and clients[0]["id"] == lid
 				and game.price_advice(lid)["too_high"] and game.price_advice(lid) == control.price_advice(lid),
 				"%s: RoutePlanner e consiglio prezzo senza spoiler" % spec[0])
 		for fixture in [game, control]:

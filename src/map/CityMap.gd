@@ -167,6 +167,18 @@ const NEIGHBORHOOD_FRAMES := {
 	"bakery": 5, "cinema": 6, "workshop": 7, "swimming_pool": 8, "post_office": 9,
 	"hotel": 10, "coworking": 11,
 }
+# Fotogrammi riusati a rotazione nelle due fasce sud: i tipi affini
+# condividono la sagoma, mentre tinta dell'insegna e nome distinguono i lotti.
+const SOUTH_NEIGHBORHOOD_FRAMES := {
+	"theater": 6, "pharmacy": 1, "pizzeria": 5, "metro": 7,
+	"council": 9, "gallery": 3, "planetarium": 4, "academy": 2,
+	"research": 11, "nightclub": 10, "courthouse": 0, "florist": 8,
+}
+const SOUTH_BUILDING_FRAMES := {
+	"fish_market": 6, "lido": 5, "harbor": 11, "bike_shop": 3,
+	"botanical": 2, "convention": 10, "brewery": 9, "observatory": 8,
+	"ice_rink": 7, "tech_hub": 1, "tram_depot": 0, "spa": 4,
+}
 const DISTRICT_SIGN_SIZE := Vector2(24, 24)
 const DISTRICT_SIGN_CELL_SIZE := Vector2(128, 128)
 const DISTRICT_SIGN_FRAMES := {
@@ -223,7 +235,10 @@ var _window_rows := PackedVector2Array()
 var _name_plates: Dictionary = {}
 var _traffic_peak := 0.0
 const NIGHT_SIGN_IDS := [&"gym", &"supermarket", &"mall", &"market", &"bakery", &"cinema",
-		&"hotel", &"stadium", &"sports_center", &"swimming_pool"]
+		&"hotel", &"stadium", &"sports_center", &"swimming_pool", &"theater", &"pizzeria",
+		&"metro", &"nightclub", &"convention", &"spa"]
+var _front_pads: Dictionary = {}
+var _slot_pads: Dictionary = {}
 enum StreetProp { LAMP, SHELTER, PLANTER, SIGN }
 
 # Palette dei lotti sede (solo v2): colore d'accento per lotto (cartelli,
@@ -564,7 +579,13 @@ static func street_detail_plan(layout: Dictionary, seed_value: int) -> Dictionar
 		if h.size.x <= h.size.y:
 			continue
 		for v in roads:
-			if v.size.y <= v.size.x or not h.intersects(v):
+			if v.size.y <= v.size.x:
+				continue
+			if not h.intersects(v):
+				# Gli assi dei ponti terminano sul bordo nord del viale C.
+				# Apri il cordolo fino alla mezzeria per l'innesto a T.
+				if v.end.y == h.position.y and v.position.x < h.end.x and h.position.x < v.end.x:
+					crossings.append(Rect2(v.position.x, h.position.y, v.size.x, h.size.y * 0.5))
 				continue
 			var cross := h.intersection(v)
 			var mid := cross.get_center()
@@ -621,7 +642,7 @@ static func street_detail_plan(layout: Dictionary, seed_value: int) -> Dictionar
 				traffic.append(Vector4(i, dir, rng.randf(), rng.randi_range(0, CAR_COLS.size() - 1)))
 		# Gruppo piccolo sulle arterie: stessa velocità nella medesima corsia,
 		# fase distinta per non sorpassare/sovrapporsi.
-		if along == Vector2.RIGHT and traffic.size() < 26:
+		if along == Vector2.RIGHT and traffic.size() + 2 * (roads.size() - i) <= 28:
 			var first := traffic[traffic.size() - 1]
 			traffic.append(Vector4(i, 1, fposmod(first.z + 0.47, 1.0), rng.randi_range(0, CAR_COLS.size() - 1)))
 			traffic.append(Vector4(i, -1, rng.randf(), -1)) # bici sul margine opposto
@@ -663,10 +684,22 @@ func _rebuild_city_details(seed_value: int) -> void:
 	_park_flights.clear()
 	_window_rows.clear()
 	_name_plates.clear()
+	_front_pads.clear()
+	_slot_pads.clear()
 	_night_signs.clear()
 	_night_sign_colors.clear()
 	for d: Dictionary in _layout["districts"]:
-		var id := StringName(d["id"])
+		var id := String(d["id"])
+		var col: Color = d["color"]
+		_front_pads[id] = _tile_rect(MapData.pad_for_in(_layout, d))
+		var definition := GameData.location_def(id)
+		var pads := MapData.pads_for_in(_layout, d, int(definition.get("max_machines", 1)))
+		for i in range(pads.size()):
+			pads[i] = _tile_rect(pads[i])
+		_slot_pads[id] = pads
+		if _layout_wv == 2 and not _name_plates.has(col):
+			_name_plates[col] = _rounded_box(Color("#152131ed"), 6, Color(col.lightened(0.22), 0.84),
+				1, 3, SOFT_SHADOW)
 		var lot := _tile_rect(d["rect"])
 		var body := compact_footprint(lot, id) if _layout_wv == 2 else lot.grow(-10.0)
 		if id not in [&"park", &"stadium", &"swimming_pool", &"sports_center"]:
@@ -1728,11 +1761,12 @@ func _draw_district(c: CanvasItem, d: Dictionary) -> void:
 	var bld := lot.grow(-10.0)
 	if _layout_wv == 2:
 		bld = compact_footprint(lot, id)
-		var neighborhood := NEIGHBORHOOD_FRAMES.has(id)
-		var frames := NEIGHBORHOOD_FRAMES if neighborhood else BUILDING_FRAMES
-		var frame := int(frames.get(id, -1))
+		var neighborhood := NEIGHBORHOOD_FRAMES.has(id) or SOUTH_NEIGHBORHOOD_FRAMES.has(id)
+		var frame := int(NEIGHBORHOOD_FRAMES.get(id, SOUTH_NEIGHBORHOOD_FRAMES.get(id, -1))) if neighborhood \
+				else int(BUILDING_FRAMES.get(id, SOUTH_BUILDING_FRAMES.get(id, -1)))
 		if frame >= 0:
-			_draw_site_yard(c, bld, _tile_rect(MapData.pad_for_in(_layout, d)).get_center())
+			var front: Rect2 = _front_pads[id]
+			_draw_site_yard(c, bld, front.get_center())
 			var shade := building_shadow(bld)
 			c.draw_style_box(_rounded_box(Color(SOFT_SHADOW, 0.19), 9, Color.TRANSPARENT,
 				0, 7, Color(SOFT_SHADOW, 0.25)), shade)
@@ -1944,8 +1978,9 @@ func _draw_fx_content(c: CanvasItem) -> void:
 		for site in _layout.get("hq_sites", []):
 			_draw_data_lot(c, _tile_rect(site["rect"]), -1.0, view)
 	# Pad + distributori (con LED di stato)
-	for d in _layout.get("districts", []):
-		_draw_pad_and_machine(c, d)
+	for d in _layout["districts"]:
+		if view.intersects(_tile_rect(d["rect"])):
+			_draw_pad_and_machine(c, d)
 	# Pop-up «+€» delle vendite
 	_draw_popups(c)
 	# Cittadini (densità legata al ritmo città)
@@ -1953,11 +1988,13 @@ func _draw_fx_content(c: CanvasItem) -> void:
 	# Pioggia deterministica nei giorni piovosi
 	_draw_rain(c, view)
 	# Nomi dei quartieri + overlay blocco (insegne illuminate di notte)
-	for d in _layout.get("districts", []):
-		_draw_district_label(c, d)
+	for d in _layout["districts"]:
+		if view.intersects(_tile_rect(d["rect"])):
+			_draw_district_label(c, d)
 	# Avvisi sopra gli overlay dei quartieri, vicino al distributore.
-	for d in _layout.get("districts", []):
-		_draw_machine_alert(c, d)
+	for d in _layout["districts"]:
+		if view.intersects(_tile_rect(d["rect"])):
+			_draw_machine_alert(c, d)
 	_draw_hq_fx(c)
 	# Hover
 	if not _hover.is_empty():
@@ -2214,12 +2251,11 @@ func _draw_pad_and_machine(c: CanvasItem, d: Dictionary) -> void:
 	if not bool(loc["unlocked"]):
 		return  # locazione bloccata: nessun pad
 	var machines: Array = _machines_of(loc)
-	var max_machines: int = _max_machines_of(loc, machines)
-	var pads: Array = MapData.pads_for_in(_layout, d, max_machines)
-	var slots := mini(max_machines, pads.size())
+	var pads: Array = _slot_pads[id]
+	var slots := mini(_max_machines_of(loc, machines), pads.size())
 	var glints: Variant = _restock_glints.get(id)
 	for i in range(slots):
-		var pad := _tile_rect(pads[i])
+		var pad: Rect2 = pads[i]
 		if i < machines.size():
 			_draw_machine(c, pad, machines[i])
 			if glints != null and i < glints.size():
@@ -2377,7 +2413,8 @@ static func machine_alert_text(machines: Array) -> String:
 
 
 func _draw_machine_alert(c: CanvasItem, d: Dictionary) -> void:
-	var loc: Dictionary = _location_of(String(d["id"]))
+	var id := String(d["id"])
+	var loc: Dictionary = _location_of(id)
 	if loc.is_empty() or not bool(loc["unlocked"]) \
 			or bool(loc["concessione"]["scaduta"]):
 		return
@@ -2392,10 +2429,8 @@ func _draw_machine_alert(c: CanvasItem, d: Dictionary) -> void:
 	var lot := _tile_rect(d["rect"])
 	# Badge ancorato al primo slot (pad del primo slot == pad_for_in per un
 	# solo slot: geometria identica al comportamento storico).
-	var max_machines: int = _max_machines_of(loc, machines)
-	var pads: Array = MapData.pads_for_in(_layout, d, max_machines)
-	var pad_tiles: Rect2 = pads[0] if not pads.is_empty() else MapData.pad_for_in(_layout, d)
-	var pad := _tile_rect(pad_tiles)
+	var pads: Array = _slot_pads[id]
+	var pad: Rect2 = pads[0] if not pads.is_empty() else _front_pads[id]
 	var text_size := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 12)
 	var badge := machine_alert_rect(pad, lot, text_size)
 	c.draw_rect(Rect2(badge.position + Vector2(1, 2), badge.size), Color(0.039, 0.055, 0.086, 0.45))
@@ -2431,7 +2466,8 @@ func _draw_citizens(c: CanvasItem, view: Rect2) -> void:
 
 func _draw_district_label(c: CanvasItem, d: Dictionary) -> void:
 	var lot := _tile_rect(d["rect"])
-	var loc: Dictionary = _location_of(String(d["id"]))
+	var id := String(d["id"])
+	var loc: Dictionary = _location_of(id)
 	var col: Color = d["color"]
 	var font: Font = ThemeDB.fallback_font
 	var label := str(d["name"])
@@ -2466,7 +2502,8 @@ func _draw_district_label(c: CanvasItem, d: Dictionary) -> void:
 	# Nei lotti sotto il viale il pad occupa il bordo superiore: separa
 	# insegna e distributore/slot, senza spostare l'area cliccabile.
 	var label_y := lot.position.y
-	if not locked and _tile_rect(MapData.pad_for_in(_layout, d)).position.y == lot.position.y:
+	var front: Rect2 = _front_pads[id]
+	if not locked and front.position.y == lot.position.y:
 		label_y += 40.0
 	var label_baseline := label_y + 22.0 + maxf(float(label_font - 13), 0.0) * 0.45
 	var pos := Vector2(lot.get_center().x - (size.x + marker_width) / 2.0, label_baseline)
@@ -2476,12 +2513,9 @@ func _draw_district_label(c: CanvasItem, d: Dictionary) -> void:
 		var badge := Rect2(lot.get_center().x - badge_w / 2.0,
 				minf(label_y + 2.0, label_baseline - font.get_ascent(label_font) - 2.0),
 				badge_w, badge_h)
-		if not _name_plates.has(col):
-			_name_plates[col] = _rounded_box(Color("#152131ed"), 6, Color(col.lightened(0.22), 0.84),
-				1, 3, SOFT_SHADOW)
 		c.draw_style_box(_name_plates[col], badge)
 	# Insegna del quartiere: sheet per i sei legacy, disegnata in codice per
-	# i sei nuovi della città espansa (stesso stile: tabellone scuro, bordo
+	# la città espansa (stesso stile: tabellone scuro, bordo
 	# colorato, icona a pixel).
 	var sign_pos := Vector2.ZERO
 	if show_sign:
@@ -2560,6 +2594,28 @@ func _draw_procedural_sign(c: CanvasItem, id: String, p: Vector2, col: Color) ->
 			c.draw_rect(Rect2(q + Vector2(-5, -3), Vector2(10, 3)), col.darkened(0.1))
 			c.draw_rect(Rect2(q + Vector2(-4, 3), Vector2(2, 2)), Color8(40, 42, 48))
 			c.draw_rect(Rect2(q + Vector2(2, 3), Vector2(2, 2)), Color8(40, 42, 48))
+		"metro", "harbor", "bike_shop", "tram_depot":
+			# Mobilità: due chevron sul corridoio.
+			for y in [-4, 2]:
+				c.draw_line(q + Vector2(-4, y + 3), q + Vector2(0, y), white, 2)
+				c.draw_line(q + Vector2(0, y), q + Vector2(4, y + 3), white, 2)
+		"theater", "gallery", "planetarium", "nightclub", "observatory":
+			# Spettacoli e cultura: una stella a pixel.
+			c.draw_rect(Rect2(q - Vector2(1, 6), Vector2(2, 12)), white)
+			c.draw_rect(Rect2(q - Vector2(6, 1), Vector2(12, 2)), white)
+			c.draw_rect(Rect2(q - Vector2(3, 3), Vector2(6, 6)), col.lightened(0.35))
+		"council", "academy", "research", "courthouse", "convention", "tech_hub":
+			# Istituzioni e uffici: facciata con due finestre.
+			c.draw_rect(Rect2(q - Vector2(6, 4), Vector2(12, 9)), col.lightened(0.3))
+			c.draw_rect(Rect2(q - Vector2(4, 2), Vector2(3, 3)), white)
+			c.draw_rect(Rect2(q + Vector2(1, -2), Vector2(3, 3)), white)
+		"pharmacy", "florist", "botanical", "spa":
+			c.draw_rect(Rect2(q - Vector2(1, 5), Vector2(2, 10)), white)
+			c.draw_rect(Rect2(q - Vector2(5, 1), Vector2(10, 2)), col.lightened(0.4))
+		"pizzeria", "fish_market", "brewery", "lido", "ice_rink":
+			# Locali e svago: insegna a tendone.
+			c.draw_rect(Rect2(q - Vector2(6, 4), Vector2(12, 8)), white, false, 1)
+			c.draw_rect(Rect2(q - Vector2(6, 4), Vector2(12, 3)), col.lightened(0.35))
 
 
 func _draw_district_marker(c: CanvasItem, p: Vector2, locked: bool) -> void:

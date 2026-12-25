@@ -36,7 +36,7 @@ const LOCATIONS := [
 	{"id": "gym",      "name": "Palestra", "traffic": 55,  "max_machines": 2, "tipo": "privato",  "patto": 210.0, "durata": 45, "rep_min": 0,  "preferiti": ["water", "energy"]},
 ]
 
-# La città v2 aggiunge sei contratti. "ritmo" contiene i moltiplicatori
+# Contratti aggiuntivi della città v2. "ritmo" contiene i moltiplicatori
 # del transito nei feriali, il sabato e la domenica, nell'ordine.
 const EXPANDED_LOCATIONS := [
 	{"id": "supermarket", "name": "Supermercato", "traffic": 92, "max_machines": 2, "tipo": "privato", "patto": 330.0, "durata": 45, "rep_min": 0, "preferiti": ["water", "snack"], "ritmo": [1.0, 1.35, 1.15]},
@@ -57,6 +57,32 @@ const EXPANDED_LOCATIONS := [
 	{"id": "post_office", "name": "Posta", "traffic": 74, "max_machines": 2, "tipo": "pubblico", "canone": 8.0, "durata": 30, "rep_min": 52, "preferiti": ["water", "coffee"], "ritmo": [1.15, 0.8, 0.45]},
 	{"id": "hotel", "name": "Albergo", "traffic": 98, "max_machines": 3, "tipo": "privato", "patto": 415.0, "durata": 45, "rep_min": 0, "preferiti": ["water", "sandwich"], "ritmo": [0.90, 1.30, 1.20]},
 	{"id": "coworking", "name": "Coworking", "traffic": 70, "max_machines": 2, "tipo": "privato", "patto": 280.0, "durata": 45, "rep_min": 0, "preferiti": ["coffee", "sandwich"], "ritmo": [1.25, 0.55, 0.40]},
+	# Fascia C.
+	{"id": "theater", "name": "Teatro", "traffic": 88, "max_machines": 2, "tipo": "pubblico", "canone": 10.0, "durata": 30, "rep_min": 55, "preferiti": ["soda", "snack"], "ritmo": [0.85, 1.55, 1.25]},
+	{"id": "pizzeria", "name": "Pizzeria", "traffic": 82, "max_machines": 3, "tipo": "privato", "patto": 310.0, "durata": 45, "rep_min": 0, "preferiti": ["soda", "sandwich"], "ritmo": [1.00, 1.45, 1.10]},
+	{"id": "metro", "name": "Metro", "traffic": 118, "max_machines": 3, "tipo": "pubblico", "canone": 15.0, "durata": 30, "rep_min": 62, "preferiti": ["coffee", "water"], "ritmo": [1.15, 0.95, 0.85]},
+	{"id": "pharmacy", "name": "Farmacia", "traffic": 66, "max_machines": 2, "tipo": "privato", "patto": 260.0, "durata": 45, "rep_min": 0, "preferiti": ["water", "coffee"], "ritmo": [1.10, 0.85, 0.50]},
+	{"id": "council", "name": "Municipio", "traffic": 108, "max_machines": 3, "tipo": "pubblico", "canone": 14.0, "durata": 30, "rep_min": 64, "preferiti": ["coffee", "water"], "ritmo": [1.20, 0.70, 0.45]},
+	{"id": "gallery", "name": "Galleria d'arte", "traffic": 76, "max_machines": 3, "tipo": "pubblico", "canone": 8.0, "durata": 30, "rep_min": 56, "preferiti": ["water", "coffee"], "ritmo": [0.85, 1.45, 1.40]},
+	{"id": "research", "name": "Centro ricerche", "traffic": 86, "max_machines": 4, "tipo": "privato", "patto": 380.0, "durata": 45, "rep_min": 0, "preferiti": ["coffee", "energy"], "ritmo": [1.20, 0.55, 0.35]},
+	{"id": "planetarium", "name": "Planetario", "traffic": 70, "max_machines": 2, "tipo": "pubblico", "canone": 7.0, "durata": 30, "rep_min": 54, "preferiti": ["water", "snack"], "ritmo": [0.75, 1.50, 1.55]},
+	{"id": "academy", "name": "Accademia", "traffic": 84, "max_machines": 2, "tipo": "privato", "patto": 320.0, "durata": 45, "rep_min": 0, "preferiti": ["coffee", "sandwich"], "ritmo": [1.15, 0.80, 0.45]},
+	{"id": "nightclub", "name": "Discoteca", "traffic": 96, "max_machines": 2, "tipo": "privato", "patto": 360.0, "durata": 45, "rep_min": 0, "preferiti": ["energy", "soda"], "ritmo": [0.60, 1.90, 1.20]},
+	{"id": "courthouse", "name": "Tribunale", "traffic": 100, "max_machines": 3, "tipo": "pubblico", "canone": 12.0, "durata": 30, "rep_min": 60, "preferiti": ["coffee", "water"], "ritmo": [1.25, 0.60, 0.35]},
+	{"id": "florist", "name": "Fioraio", "traffic": 62, "max_machines": 2, "tipo": "privato", "patto": 220.0, "durata": 45, "rep_min": 0, "preferiti": ["water", "snack"], "ritmo": [1.00, 1.25, 1.05]},
+	# Fascia D.
+	{"id": "harbor", "name": "Porto", "traffic": 110, "max_machines": 3, "tipo": "pubblico", "canone": 13.0, "durata": 30, "rep_min": 60, "preferiti": ["water", "sandwich"], "ritmo": [1.15, 0.95, 0.80]},
+	{"id": "fish_market", "name": "Pescheria", "traffic": 74, "max_machines": 2, "tipo": "privato", "patto": 280.0, "durata": 45, "rep_min": 0, "preferiti": ["water", "coffee"], "ritmo": [1.10, 1.35, 0.70]},
+	{"id": "lido", "name": "Lido", "traffic": 78, "max_machines": 2, "tipo": "pubblico", "canone": 7.0, "durata": 30, "rep_min": 53, "preferiti": ["water", "soda"], "ritmo": [0.70, 1.80, 1.70]},
+	{"id": "bike_shop", "name": "Negozio bici", "traffic": 58, "max_machines": 2, "tipo": "privato", "patto": 210.0, "durata": 45, "rep_min": 0, "preferiti": ["water", "energy"], "ritmo": [1.05, 1.25, 0.85]},
+	{"id": "convention", "name": "Centro congressi", "traffic": 104, "max_machines": 4, "tipo": "privato", "patto": 470.0, "durata": 45, "rep_min": 0, "preferiti": ["coffee", "sandwich"], "ritmo": [1.20, 0.75, 0.40]},
+	{"id": "botanical", "name": "Orto botanico", "traffic": 68, "max_machines": 2, "tipo": "pubblico", "canone": 6.0, "durata": 30, "rep_min": 55, "preferiti": ["water", "snack"], "ritmo": [0.80, 1.50, 1.55]},
+	{"id": "brewery", "name": "Birrificio", "traffic": 90, "max_machines": 3, "tipo": "privato", "patto": 390.0, "durata": 45, "rep_min": 0, "preferiti": ["soda", "sandwich"], "ritmo": [0.90, 1.65, 1.00]},
+	{"id": "observatory", "name": "Osservatorio", "traffic": 64, "max_machines": 2, "tipo": "pubblico", "canone": 6.0, "durata": 30, "rep_min": 56, "preferiti": ["coffee", "snack"], "ritmo": [0.75, 1.55, 1.60]},
+	{"id": "ice_rink", "name": "Pattinaggio", "traffic": 72, "max_machines": 2, "tipo": "pubblico", "canone": 8.0, "durata": 30, "rep_min": 54, "preferiti": ["energy", "water"], "ritmo": [0.80, 1.50, 1.45]},
+	{"id": "tech_hub", "name": "Polo tecnologico", "traffic": 102, "max_machines": 3, "tipo": "privato", "patto": 430.0, "durata": 45, "rep_min": 0, "preferiti": ["coffee", "energy"], "ritmo": [1.25, 0.55, 0.35]},
+	{"id": "tram_depot", "name": "Deposito tram", "traffic": 86, "max_machines": 3, "tipo": "pubblico", "canone": 9.0, "durata": 30, "rep_min": 54, "preferiti": ["coffee", "water"], "ritmo": [1.15, 0.90, 0.70]},
+	{"id": "spa", "name": "Terme", "traffic": 80, "max_machines": 3, "tipo": "privato", "patto": 350.0, "durata": 45, "rep_min": 0, "preferiti": ["water", "sandwich"], "ritmo": [0.90, 1.35, 1.30]},
 ]
 
 const LEGACY_WORLD := 1

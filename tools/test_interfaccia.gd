@@ -953,17 +953,21 @@ func _run() -> void:
 	var cam0: Vector2 = map.camera.position
 	var n0 := int(click_log["n"])
 	var p0 := vp_size / 2.0
-	var p1 := p0 + Vector2(-50.0, 0.0)
+	# Il fit della città più alta lascia l'asse x interamente a schermo:
+	# trascina lungo un asse effettivamente scorrevole.
+	var pan_dir := Vector2.LEFT if vp_size.x / zp < world_w else Vector2.UP
+	var p1 := p0 + pan_dir * 50.0
 	_push_touch(true, p0, 0)
-	_push_drag(p0 + Vector2(-20.0, 0.0), 0)
+	_push_drag(p0 + pan_dir * 20.0, 0)
 	_push_drag(p1, 0)
 	_push_touch(false, p1, 0)
 	var hxp: float = vp_size.x / (2.0 * zp)
 	var hyp: float = vp_size.y / (2.0 * zp)
+	var target_pan := cam0 - pan_dir * 50.0 / zp
 	var atteso_pan := Vector2(
-		world_w / 2.0 if hxp * 2.0 >= world_w else clampf(cam0.x + 50.0 / zp, hxp, world_w - hxp),
-		world_h / 2.0 if hyp * 2.0 >= world_h else clampf(cam0.y, hyp, world_h - hyp))
-	if map.camera.position.distance_to(atteso_pan) > 0.5:
+		world_w / 2.0 if hxp * 2.0 >= world_w else clampf(target_pan.x, hxp, world_w - hxp),
+		world_h / 2.0 if hyp * 2.0 >= world_h else clampf(target_pan.y, hyp, world_h - hyp))
+	if atteso_pan.is_equal_approx(cam0) or map.camera.position.distance_to(atteso_pan) > 0.5:
 		_finish("Il pan a un dito deve spostare la camera di −drag/zoom (atteso %s, trovato %s)." % [str(atteso_pan), str(map.camera.position)])
 		return
 	if int(click_log["n"]) != n0:
@@ -993,9 +997,10 @@ func _run() -> void:
 		return
 	# Da pinch a un dito: il dito residuo continua il pan, senza click.
 	var cam_g: Vector2 = map.camera.position
+	var residual_drag := fa + Vector2(-50.0, 0.0) + pan_dir * 40.0
 	_push_touch(false, fb + Vector2(50.0, 0.0), 1)
-	_push_drag(fa + Vector2(-90.0, 0.0), 0)
-	_push_touch(false, fa + Vector2(-90.0, 0.0), 0)
+	_push_drag(residual_drag, 0)
+	_push_touch(false, residual_drag, 0)
 	if int(click_log["n"]) != ng:
 		_finish("Il rilascio dopo pinch→pan non deve produrre click.")
 		return
@@ -1004,10 +1009,12 @@ func _run() -> void:
 		return
 
 	# Puntamento (ancoraggio) dello zoom: il punto del mondo sotto la ancora
-	# resta fisso. Verificato su _zoom_at (il pinch lo usa per il punto medio).
+	# resta fisso finché non interviene il clamp. Parti da uno zoom che lasci
+	# spazio su entrambi gli assi, anche con una mappa più alta della finestra.
 	map.reset_camera_view()
-	map.zoom_step(1)
-	var anchor := Vector2(300.0, 200.0)
+	var anchor_zoom := maxf(vp_size.x / world_w, vp_size.y / world_h) * 1.12
+	map._zoom_at(vp_size / 2.0, anchor_zoom / map.camera.zoom.x)
+	var anchor := vp_size / 2.0 + Vector2(-110.0, -80.0)
 	var world_before: Vector2 = map._screen_to_world(anchor)
 	map._zoom_at(anchor, 1.5)
 	var world_after: Vector2 = map._screen_to_world(anchor)
@@ -1029,12 +1036,12 @@ func _run() -> void:
 	ev_em.device = InputEvent.DEVICE_ID_EMULATION
 	root.push_input(ev_em, true)
 	var ev_emm := InputEventMouseMotion.new()
-	ev_emm.position = emu_point + Vector2(-40.0, 0.0)
+	ev_emm.position = emu_point + pan_dir * 40.0
 	ev_emm.device = InputEvent.DEVICE_ID_EMULATION
 	root.push_input(ev_emm, true)
 	var ev_em2 := InputEventMouseButton.new()
 	ev_em2.button_index = MOUSE_BUTTON_LEFT
-	ev_em2.position = emu_point + Vector2(-80.0, 0.0)
+	ev_em2.position = emu_point + pan_dir * 80.0
 	ev_em2.pressed = false
 	ev_em2.device = InputEvent.DEVICE_ID_EMULATION
 	root.push_input(ev_em2, true)
@@ -1061,14 +1068,16 @@ func _run() -> void:
 	var cam_m: Vector2 = map.camera.position
 	var pm := vp_size / 2.0
 	_push_mouse(true, pm)
-	_push_mouse_motion(pm + Vector2(-30.0, 0.0))
-	_push_mouse_motion(pm + Vector2(-70.0, 0.0))
-	_push_mouse(false, pm + Vector2(-70.0, 0.0))
+	_push_mouse_motion(pm + pan_dir * 30.0)
+	_push_mouse_motion(pm + pan_dir * 70.0)
+	_push_mouse(false, pm + pan_dir * 70.0)
 	var hzm: float = vp_size.x / (2.0 * zm)
+	var hym: float = vp_size.y / (2.0 * zm)
+	var target_mouse_pan := cam_m - pan_dir * 70.0 / zm
 	var atteso_m := Vector2(
-		world_w / 2.0 if hzm * 2.0 >= world_w else clampf(cam_m.x + 70.0 / zm, hzm, world_w - hzm),
-		cam_m.y)
-	if map.camera.position.distance_to(atteso_m) > 0.5:
+		world_w / 2.0 if hzm * 2.0 >= world_w else clampf(target_mouse_pan.x, hzm, world_w - hzm),
+		world_h / 2.0 if hym * 2.0 >= world_h else clampf(target_mouse_pan.y, hym, world_h - hym))
+	if atteso_m.is_equal_approx(cam_m) or map.camera.position.distance_to(atteso_m) > 0.5:
 		_finish("Il drag del mouse deve pansare la camera (atteso %s, trovato %s)." % [str(atteso_m), str(map.camera.position)])
 		return
 	if int(click_log["n"]) != nm + 1:
