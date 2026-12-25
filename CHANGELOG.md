@@ -2,7 +2,7 @@
 
 Le novità e le correzioni rilevanti per chi gioca vengono raccolte sotto **In sviluppo** fino al prossimo rilascio. Al rilascio, le voci passano in una sezione con numero di versione e data.
 
-## In sviluppo
+## 0.15 - 2026-12-25
 
 - **Gazzetta del giorno, advisor e pendenti (issue #30):** nuovo pulsante «Gazzetta» con badge delle decisioni pendenti; il riepilogo dell'ultimo giorno mostra incassi, spese, margine, cliente migliore e da migliorare, note e un consiglio contestuale (es. prezzo troppo alto), con l'elenco cliccabile delle cose da fare prima del turno (scadenze, guasti, scorte, magazzino) e le ultime notizie. Badge delle decisioni pendenti anche su «Avanza giorno».
 - **Bacheca «Domanda della città» e indagine di mercato (issue #34):** nuova scheda Domanda nella vista Rete (barre per prodotto coperto/scoperto e dettaglio per luogo), chip «Dati» sulla mappa (Domanda / Scorte / Canoni / Usura) e indagine di mercato a pagamento (€40, valida 7 giorni) per svelare le stime dei lotti non ancora concessi (visibili gratis con reputazione alta).
