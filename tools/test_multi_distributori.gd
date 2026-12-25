@@ -192,7 +192,7 @@ func _test_domanda_stesso_prodotto() -> void:
 	g.restock("gym", 0)
 	g.restock("gym", 1)
 	var fw: Dictionary = g.forecast_for_product("gym", "water")
-	var expected: int = clampi(roundi(float(fw["interested"])), 0, 2 * GameData.MACHINE_CAPACITY)
+	var expected: int = clampi(roundi(float(fw["interested"])), 0, 2 * GameData.MACHINE_DAILY_CAP)
 	g.advance_day()
 	var loc: Dictionary = g._location("gym")
 	var m0: Dictionary = loc["machines"][0]
@@ -217,9 +217,9 @@ func _test_domanda_stesso_prodotto() -> void:
 	var sold0: int = 5 - n0
 	var sold1: int = GameData.MACHINE_CAPACITY - n1
 	_check(sold0 <= 5, "macchina 0 non supera lo stock 5")
-	_check(sold0 + sold1 == mini(expected, 5 + GameData.MACHINE_CAPACITY),
-		"stock limitato: totale = min(bacino, scorte totali)")
-	_check(sold1 <= GameData.MACHINE_CAPACITY, "macchina 1 rispetto la capienza")
+	_check(sold0 + sold1 == mini(expected, 5 + GameData.MACHINE_DAILY_CAP),
+		"stock limitato: totale = min(bacino, tetti per macchina)")
+	_check(sold1 <= GameData.MACHINE_DAILY_CAP, "macchina 1 rispetta il tetto giornaliero")
 	# prezzo migliore su una => quota maggiore
 	var g3 = _new_game()
 	_unlock(g3, "gym")
@@ -428,24 +428,28 @@ func _test_consegne_multi_macchina() -> void:
 	var stops: Array = plan["stops"]
 	_check(int(stops.size()) == 1, "una sola sosta per la locazione con 2 macchine")
 	var stop: Dictionary = stops[0]
-	_check(int(stop["units"]) == 40, "units = somma unità mancanti (40)")
+	_check(int(stop["units"]) == 2 * (GameData.MACHINE_CAPACITY - 20),
+		"units = somma unità mancanti (%d)" % (2 * (GameData.MACHINE_CAPACITY - 20)))
 	_check(int(stop["lines"].size()) == 2, "due linee (uno per macchina)")
 	if int(stop["lines"].size()) == 2:
 		var l0: Dictionary = stop["lines"][0]
 		var l1: Dictionary = stop["lines"][1]
-		_check(int(l0["slot"]) == 0 and int(l0["units"]) == 20 and String(l0["product_id"]) == "water",
-			"linea slot 0: 20 unità di water")
-		_check(int(l1["slot"]) == 1 and int(l1["units"]) == 20 and String(l1["product_id"]) == "water",
-			"linea slot 1: 20 unità di water")
+		_check(int(l0["slot"]) == 0 and int(l0["units"]) == GameData.MACHINE_CAPACITY - 20 and String(l0["product_id"]) == "water",
+			"linea slot 0: %d unità di water" % int(GameData.MACHINE_CAPACITY - 20))
+		_check(int(l1["slot"]) == 1 and int(l1["units"]) == GameData.MACHINE_CAPACITY - 20 and String(l1["product_id"]) == "water",
+			"linea slot 1: %d unità di water" % int(GameData.MACHINE_CAPACITY - 20))
 	_check(is_equal_approx(float(plan["cost"]),
-		20 * float(GameData.product_by_id("water")["cost"]) * 2.0), "costo totale = somma linee")
+		2.0 * (GameData.MACHINE_CAPACITY - 20) * float(GameData.product_by_id("water")["cost"])),
+		"costo totale = somma linee")
 	# _auto_deliver applica le linee agli slot giusti
 	g._auto_deliver()
 	loc = g._location("gym")
-	_check(int(loc["machines"][0]["stock"]) == GameData.MACHINE_CAPACITY, "macchina 0 rifornita a 40")
-	_check(int(loc["machines"][1]["stock"]) == GameData.MACHINE_CAPACITY, "macchina 1 rifornita a 40")
+	_check(int(loc["machines"][0]["stock"]) == GameData.MACHINE_CAPACITY,
+		"macchina 0 rifornita a capacità piena (%d)" % GameData.MACHINE_CAPACITY)
+	_check(int(loc["machines"][1]["stock"]) == GameData.MACHINE_CAPACITY,
+		"macchina 1 rifornita a capacità piena (%d)" % GameData.MACHINE_CAPACITY)
 	var fin: Dictionary = g.location_finances("gym")
-	var expected_cost: float = 40 * float(GameData.product_by_id("water")["cost"])
+	var expected_cost: float = 2.0 * (GameData.MACHINE_CAPACITY - 20) * float(GameData.product_by_id("water")["cost"])
 	_check(is_equal_approx(float(fin["stock_cost"]), expected_cost), "stock_cost = somma linee")
 	# macchina rotta esclusa
 	var g2 = _new_game()
@@ -463,7 +467,8 @@ func _test_consegne_multi_macchina() -> void:
 	g2.hq_site_id = "hq_centro"
 	var plan2: Dictionary = g2.delivery_capacity(g2.day)
 	var stops2: Array = plan2["stops"]
-	_check(int(stops2.size()) == 1 and int(stops2[0]["units"]) == 20, "solo la macchina non rotta è candidata")
+	_check(int(stops2.size()) == 1 and int(stops2[0]["units"]) == GameData.MACHINE_CAPACITY - 20,
+		"solo la macchina non rotta è candidata")
 	if int(stops2.size()) == 1:
 		_check(int(stops2[0]["lines"][0]["slot"]) == 0, "la linea riguarda solo lo slot 0")
 	# tutte le macchine rotte => nessuna sosta

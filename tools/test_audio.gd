@@ -192,7 +192,7 @@ func _test_trigger(app) -> void:
 	game.restock("station")
 	var mac: Dictionary = game._location("station")["machine"]
 
-	# MONETE: giorno con vendite reali (stock 40 => incassi > 0).
+	# MONETE: giorno con vendite reali (scorte piene => incassi > 0).
 	_check(int(app._suoni_contatore["monete"]) == 0, "fixture: contatore monete a zero")
 	app.next_day.pressed.emit()
 	_check(int(mac["stock"]) < GameData.MACHINE_CAPACITY, \

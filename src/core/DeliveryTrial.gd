@@ -5,6 +5,9 @@ extends RefCounted
 const START := 8 * 60
 const END := 10 * 60
 const UNLOAD := 8
+# Default dello scenario demo autonomo. Chi costruisce il config dalla partita
+# (RoutePlanner, issue #38) passa "max_stock" = GameData.MACHINE_CAPACITY e
+# "load" = capienza veicoli, così la prova strada usa gli stessi limiti del gioco.
 const MAX_STOCK := 40
 const LOAD := 60
 const UNIT_COST := 0.50
@@ -49,6 +52,7 @@ var roads: Array = ROADS
 var depot := DEPOT
 var limit := END
 var capacity := LOAD
+var max_stock := MAX_STOCK
 var start := START
 
 var current := DEPOT
@@ -67,6 +71,7 @@ func _init(config: Dictionary = {}) -> void:
 	return_at = start
 	capacity = int(config.get("load", LOAD))
 	cargo = capacity
+	max_stock = int(config.get("max_stock", MAX_STOCK))
 	depot = String(config.get("depot", DEPOT))
 	current = depot
 	roads = config.get("roads", ROADS.duplicate(true))
@@ -194,7 +199,7 @@ func _start_trip(id: String, path: Dictionary, mode: String) -> void:
 
 func _deliver() -> void:
 	var id := destination
-	var missing := MAX_STOCK - int(stock[id])
+	var missing := maxi(0, max_stock - int(stock[id]))
 	var units := mini(cargo, missing)
 	cargo -= units
 	stock[id] += units
@@ -239,7 +244,7 @@ func _sales_saved(id: String, completion: int) -> int:
 			available = maxi(0, available - _demand(id, at))
 		else:
 			demand_after += _demand(id, at)
-	return mini(mini(cargo, MAX_STOCK - available), maxi(0, demand_after - available))
+	return mini(mini(cargo, maxi(0, max_stock - available)), maxi(0, demand_after - available))
 
 
 func report() -> Dictionary:

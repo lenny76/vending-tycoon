@@ -1522,7 +1522,9 @@ func _simulate_machine(loc: Dictionary) -> float:
 	var pref_mult := GameData.PREFERRED_BONUS if pref.has(String(m["product_id"])) else 1.0
 	var interested := float(_traffic_for(loc, day)) * float(prod["appeal"]) * price_factor \
 			* rep_factor * cond_factor * GameData.CONVERSION * pref_mult
-	var sales := clampi(roundi(interested), 0, int(m["stock"]))
+	# Issue #38: le vendite giornaliere sono limitate sia dalle scorte sia dal
+	# tetto MACHINE_DAILY_CAP (una macchina con 80 unità non vende più di 40/giorno).
+	var sales := clampi(roundi(interested), 0, mini(int(m["stock"]), GameData.MACHINE_DAILY_CAP))
 
 	if sales <= 0:
 		var reason := "scorte esaurite" if int(m["stock"]) == 0 else "domanda insufficiente"
@@ -1609,24 +1611,30 @@ func _simulate_location_multi(loc: Dictionary) -> float:
 	for pid in order:
 		var g: Array = groups[pid]
 		if g.size() == 1:
-			# Gruppo di una macchina: identico a oggi.
+			# Gruppo di una macchina: identico a oggi, con il tetto giornaliero
+			# MACHINE_DAILY_CAP (issue #38) oltre alle scorte.
 			var s: int = slots[g[0]]
 			var m: Dictionary = machines[s]
-			var solo_sales: int = clampi(roundi(float(interested[g[0]])), 0, int(m["stock"]))
+			var solo_sales: int = clampi(roundi(float(interested[g[0]])), 0, \
+					mini(int(m["stock"]), GameData.MACHINE_DAILY_CAP))
 			sales_of[s] = solo_sales
 		else:
 			# Gruppo con più macchine dello stesso prodotto: bacino
 			# condiviso (max interested); totale = clampi(roundi(bacino),
-			# 0, somma stock); ripartito proporzionalmente a interested,
-			# con tetto a stock e ridistribuzione dei resti (metodo dei
-			# resti più grandi, slot come spareggio).
+			# 0, somma dei tetti); il tetto per macchina è
+			# min(stock, MACHINE_DAILY_CAP) (issue #38); ripartito
+			# proporzionalmente a interested, con tetto e ridistribuzione
+			# dei resti (metodo dei resti più grandi, slot come spareggio).
 			var bacino := 0.0
 			for k in g:
 				bacino = maxf(bacino, float(interested[k]))
-			var sum_stock: int = 0
+			var caps: Dictionary = {}
+			var sum_cap: int = 0
 			for k in g:
-				sum_stock += int(machines[slots[k]]["stock"])
-			var total: int = clampi(roundi(bacino), 0, sum_stock)
+				var cap_k: int = mini(int(machines[slots[k]]["stock"]), GameData.MACHINE_DAILY_CAP)
+				caps[slots[k]] = cap_k
+				sum_cap += cap_k
+			var total: int = clampi(roundi(bacino), 0, sum_cap)
 			if total <= 0:
 				for k in g:
 					sales_of[slots[k]] = 0
@@ -1651,7 +1659,7 @@ func _simulate_location_multi(loc: Dictionary) -> float:
 			var assigned: int = 0
 			var alloc: Dictionary = {}
 			for k in sorted_slots:
-				var cap: int = int(machines[k]["stock"])
+				var cap: int = int(caps[k])
 				var base: int = mini(int(raw[k]), cap)
 				alloc[k] = base
 				assigned += base
@@ -1661,7 +1669,7 @@ func _simulate_location_multi(loc: Dictionary) -> float:
 				for k in sorted_slots:
 					if left <= 0:
 						break
-					if int(alloc[k]) < int(machines[k]["stock"]):
+					if int(alloc[k]) < int(caps[k]):
 						alloc[k] += 1
 						left -= 1
 				guard += 1
@@ -1725,7 +1733,8 @@ func _breakdown_roll(loc_id: String, condition: float) -> bool:
 # È il potenziale di apertura: niente usura, niente aggiustamenti di prezzo,
 # nessuna mutazione di stato e nessun RNG (deterministica: dipende solo dal
 # stato corrente — calendario, reputazione, preferiti). La vendita è limitata
-# dalla capacità della macchina. Locazione o prodotto sconosciuti => zeri.
+# dal tetto giornaliero MACHINE_DAILY_CAP (issue #38). Locazione o prodotto
+# sconosciuti => zeri.
 
 func forecast_for_product(loc_id: String, product_id: String) -> Dictionary:
 	var zero := {"interested": 0.0, "sales": 0, "revenue": 0.0}
@@ -1744,7 +1753,7 @@ func forecast_for_product(loc_id: String, product_id: String) -> Dictionary:
 	var pref_mult := GameData.PREFERRED_BONUS if pref.has(product_id) else 1.0
 	var interested := float(_traffic_for(loc, day + 1)) * float(prod["appeal"]) * price_factor \
 			* rep_factor * cond_factor * GameData.CONVERSION * pref_mult
-	var sales := clampi(roundi(interested), 0, GameData.MACHINE_CAPACITY)
+	var sales := clampi(roundi(interested), 0, GameData.MACHINE_DAILY_CAP)
 	return {
 		"interested": interested,
 		"sales": sales,
@@ -1778,7 +1787,7 @@ func location_product_demands(location_id: String, on_day := -1) -> Dictionary:
 		var pref_mult := GameData.PREFERRED_BONUS if pref.has(pid) else 1.0
 		var interested: float = float(traffic) * float(p["appeal"]) * rep_factor \
 				* GameData.CONVERSION * pref_mult
-		var sales: int = clampi(roundi(interested), 0, GameData.MACHINE_CAPACITY)
+		var sales: int = clampi(roundi(interested), 0, GameData.MACHINE_DAILY_CAP)
 		out[pid] = {
 			"name": String(p["name"]),
 			"interested": interested,

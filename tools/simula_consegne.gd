@@ -105,6 +105,11 @@ static func _validate(c: Dictionary) -> String:
 		return "'start' e 'end' devono essere minuti della giornata, in ordine."
 	if not _integer(c.get("load", Trial.LOAD), 0, 10000) or not _id(depot):
 		return "Carico o nodo sede non validi."
+	var stock_cap := Trial.MAX_STOCK
+	if c.has("max_stock"):
+		if not _integer(c["max_stock"], 1, 10000):
+			return "'max_stock' non valido."
+		stock_cap = int(c["max_stock"])
 	if c.has("roads"):
 		if not c["roads"] is Array or c["roads"].size() > 256:
 			return "'roads' deve essere una lista di massimo 256 tratti."
@@ -125,7 +130,7 @@ static func _validate(c: Dictionary) -> String:
 			if ids.has(id):
 				return "ID cliente duplicato: " + id
 			ids[id] = true
-			if not _id(client.get("name", id)) or not _integer(client.get("stock"), 0, Trial.MAX_STOCK) \
+			if not _id(client.get("name", id)) or not _integer(client.get("stock"), 0, stock_cap) \
 					or not _number(client.get("price"), 0.0, 1000.0) or not _integer(client.get("demand"), 0, 1000):
 				return "Scorte, prezzo, domanda (ogni 15 min) o nome non validi per " + id
 			var peak = client.get("peak", {})

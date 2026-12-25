@@ -78,8 +78,8 @@ func _init() -> void:
 
 func _report_parametri() -> void:
 	print("-- Parametri (GameData: dati statici di bilanciamento) --")
-	print("  Distributore: costo €%.2f · capacità %d · riparazione €%.2f" \
-			% [GameData.MACHINE_COST, GameData.MACHINE_CAPACITY, GameData.REPAIR_COST])
+	print("  Distributore: costo €%.2f · capacità %d · tetto vendite/giorno %d · riparazione €%.2f" \
+			% [GameData.MACHINE_COST, GameData.MACHINE_CAPACITY, GameData.MACHINE_DAILY_CAP, GameData.REPAIR_COST])
 	for loc in GameData.LOCATIONS:
 		var lid := String(loc["id"])
 		if lid != "station" and lid != "gym":
@@ -350,16 +350,17 @@ func _test_finestre_mobili() -> void:
 			"riparazione: maintenance = €%.2f il giorno della transazione" % GameData.REPAIR_COST)
 	_check(is_equal_approx(float(fg["net"]), -GameData.REPAIR_COST), "riparazione: net = -€%.2f" % GameData.REPAIR_COST)
 
-	# Finestra mobile: dopo 9 giorni i record del giorno 1 escono dalla finestra.
+	# Finestra mobile: dopo 11 giorni i record del giorno 1 escono dalla
+	# finestra e le scorte del giorno 1 (MACHINE_CAPACITY unità) si esauriscono.
 	var g2 = _new_game()
 	g2.cash = 1000.0
 	var rival: float = g2.rival_bid("station")
 	g2.submit_bid("station", rival)
 	g2.hq_machines += 1  # fixture: distributore pronto in magazzino (issue #21)
 	g2.buy_machine("station")
-	g2.restock("station")  # giorno 1: unico costo (acqua, €10.00)
+	g2.restock("station")  # giorno 1: unico costo (acqua: 80 × 0.25 = €20.00)
 	g2.advance_day()       # giorno 2: prime vendite
-	while g2.day < 10:
+	while g2.day < 12:
 		g2.advance_day()   # senza rifornimenti: le scorte finiscono, nessun incasso
 	var f2: Dictionary = g2.location_finances("station")
 	_check(is_equal_approx(float(f2["stock_cost"]), 0.0), "finestra: rifornimento del giorno 1 non più conteggiato")
@@ -420,7 +421,7 @@ func _test_indicatore_stallo() -> void:
 	g2.submit_bid("station", g2.rival_bid("station"))
 	g2.hq_machines += 1  # fixture: distributore pronto in magazzino (issue #21)
 	g2.buy_machine("station")
-	g2.cash = 5.0  # non basta per rifornire (acqua: €10.00)
+	g2.cash = 5.0  # non basta per rifornire (acqua: 80 × 0.25 = €20.00)
 	ind = g2.stall_indicator()
 	_check(bool(ind["stuck"]) == true, "scorte vuote + cassa < rifornimento: in stallo")
 
@@ -520,8 +521,8 @@ func _test_previsione_domanda() -> void:
 	var fc: Dictionary = g.forecast_for_product("station", "coffee")
 	_check(is_equal_approx(float(fc["interested"]), expected), \
 			"Stazione + caffè (preferito): interested %.2f secondo la formula" % expected)
-	_check(int(fc["sales"]) == clampi(roundi(expected), 0, GameData.MACHINE_CAPACITY), \
-			"sales = round(interested) limitato alla capacità (%d)" % int(fc["sales"]))
+	_check(int(fc["sales"]) == clampi(roundi(expected), 0, GameData.MACHINE_DAILY_CAP), \
+			"sales = round(interested) limitato al tetto giornaliero (%d)" % int(fc["sales"]))
 	_check(is_equal_approx(float(fc["revenue"]), float(int(fc["sales"])) * float(coffee["price"])), \
 			"revenue = sales × prezzo di listino (€%.2f)" % float(coffee["price"]))
 	# Determinismo e purezza: nessun effetto collaterale, re-call identico.
@@ -553,7 +554,7 @@ func _test_previsione_domanda() -> void:
 
 func _test_delta_reputazione() -> void:
 	print("-- Delta di reputazione della simulazione (costanti GameData.REP_*) --")
-	# Sold-out: domanda oltre la capacità => reputazione + REP_SOLD_OUT_BONUS.
+	# Sold-out: domanda oltre le scorte => reputazione + REP_SOLD_OUT_BONUS.
 	var g = _new_game()
 	g.cash = 1000.0
 	g.submit_bid("station", g.rival_bid("station"))
@@ -561,7 +562,12 @@ func _test_delta_reputazione() -> void:
 	g.buy_machine("station")
 	g.set_product("station", "coffee")  # preferito della Stazione
 	g.restock("station")
-	g.reputation = 90.0  # fixture: a rep 90 la domanda prevista supera la capacità (40)
+	# Issue #38: a rep 90 la domanda prevista (~51) supera sia le scorte sia
+	# il tetto giornaliero (40), ma con le 80 unità di stock la macchina non
+	# sarebbe andata a sold-out (vendite limitate al tetto). Abbassiamo lo
+	# stock per forzare un vero sold-out.
+	g._location("station")["machine"]["stock"] = 20
+	g.reputation = 90.0  # fixture: domanda prevista (~51) ben oltre lo stock (20)
 	var rep_before: float = g.reputation
 	g.advance_day()
 	_check(int(g._location("station")["machine"]["stock"]) == 0, \

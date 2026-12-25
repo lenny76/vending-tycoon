@@ -6,8 +6,8 @@ extends SceneTree
 #  2. un furgone senza operatore non forma squadre e non consegna;
 #  3. acquisti in sede: preview, limiti del lotto, rivendita furgone,
 #     congedo gratuito e costo giornaliero (mantenimento + furgone + stipendio);
-#  4. capacità massima di una squadra (80 pezzi, 4 stop) e saturazione:
-#     due distributori da 40 coperti, uno scoperto;
+#  4. capacità massima di una squadra (160 pezzi, 4 stop) e saturazione:
+#     due distributori da 80 coperti, uno scoperto;
 #  5. costo scorte esatto con prodotto costoso, nessun costo percorso e
 #     blocco del giro se la cassa non basta (con boundary esatta);
 #  6. salvataggio dei contatori sede (hq_vehicles/hq_staff) e vendita della
@@ -87,9 +87,11 @@ func _sede_senza_squadre(game) -> void:
 	var cap: Dictionary = game.delivery_capacity(game.day)
 	_check(int(cap["teams"]) == 0 and int(cap["max_units"]) == 0 and int(cap["max_stops"]) == 0,
 			"sede senza squadre: capacità zero")
-	_check(int(cap["requested"]) == 1 and int(cap["needed"]) == 40, "Palestra richiesta: 40 unità")
+	_check(int(cap["requested"]) == 1 and int(cap["needed"]) == GameData.MACHINE_CAPACITY,
+			"Palestra richiesta: %d unità" % GameData.MACHINE_CAPACITY)
 	_check((cap["stops"] as Array).is_empty(), "senza squadre nessuna fermata")
-	_check(int((cap["missed"] as Array)[0]["units"]) == 40, "Palestra resta scoperta (40 unità)")
+	_check(int((cap["missed"] as Array)[0]["units"]) == GameData.MACHINE_CAPACITY,
+			"Palestra resta scoperta (%d unità)" % GameData.MACHINE_CAPACITY)
 	_check(int(cap["units"]) == 0 and is_zero_approx(float(cap["cost"])), "nessuna unità e nessun costo")
 	var deliveries_before := _count_log(game, "Consegna automatica")
 	var stock_cost_before := float(game.location_finances("gym")["stock_cost"])
@@ -168,20 +170,23 @@ func _saturazione(game) -> void:
 			and game._location("supermarket")["machine"] != null, "tre distributori aperti")
 	var cap: Dictionary = game.delivery_capacity(game.day)
 	_check(int(cap["teams"]) == 1, "una squadra (un furgone, un operatore)")
-	_check(int(cap["max_units"]) == GameData.VEHICLE_CAPACITY, "capacità massima: 80 pezzi per squadra")
+	_check(int(cap["max_units"]) == GameData.VEHICLE_CAPACITY,
+			"capacità massima: %d pezzi per squadra" % GameData.VEHICLE_CAPACITY)
 	_check(int(cap["max_stops"]) == GameData.VEHICLE_STOPS, "capacità massima: 4 stop per squadra")
 	_check(int(cap["requested"]) == 3 and int(cap["needed"]) == 3 * GameData.MACHINE_CAPACITY,
-			"tre distributori chiedono 120 unità")
+			"tre distributori chiedono %d unità" % (3 * GameData.MACHINE_CAPACITY))
 	var stops: Array = cap["stops"]
 	var missed: Array = cap["missed"]
-	_check(stops.size() == 2, "80 pezzi saturano esattamente due distributori da 40")
-	_check(int(stops[0]["units"]) == 40 and int(stops[1]["units"]) == 40, "due fermate piene da 40")
+	_check(stops.size() == 2, "%d pezzi saturano esattamente due distributori da %d" \
+			% [GameData.VEHICLE_CAPACITY, GameData.MACHINE_CAPACITY])
+	_check(int(stops[0]["units"]) == GameData.MACHINE_CAPACITY and int(stops[1]["units"]) == GameData.MACHINE_CAPACITY,
+			"due fermate piene da %d" % GameData.MACHINE_CAPACITY)
 	_check(String(stops[0]["id"]) == "gym" and String(stops[1]["id"]) == "station",
 			"priorità: più povere prima, a parità di scorte per id")
-	_check(missed.size() == 1 and int(missed[0]["units"]) == 40 \
+	_check(missed.size() == 1 and int(missed[0]["units"]) == GameData.MACHINE_CAPACITY \
 			and String(missed[0]["name"]) == "Supermercato", "il terzo distributore resta scoperto")
-	_check(int(cap["units"]) == 80, "unità consegnabili: 80")
-	_check(is_equal_approx(float(cap["cost"]), 80.0 * float(GameData.product_by_id("water")["cost"])),
+	_check(int(cap["units"]) == GameData.VEHICLE_CAPACITY, "unità consegnabili: %d" % GameData.VEHICLE_CAPACITY)
+	_check(is_equal_approx(float(cap["cost"]), 2.0 * GameData.MACHINE_CAPACITY * float(GameData.product_by_id("water")["cost"])),
 			"costo del piano: solo scorte (acqua 0.25/unità)")
 	_check(not cap.has("travel_cost"), "nessun costo percorso nel piano di carriera")
 
@@ -193,8 +198,9 @@ func _costo_scorte(game) -> void:
 		game.set_product(loc_id, "sandwich")
 	var sandwich := GameData.product_by_id("sandwich")
 	var cap: Dictionary = game.delivery_capacity(game.day)
-	_check(is_equal_approx(float(cap["cost"]), 80.0 * float(sandwich["cost"])),
-			"costo scorte esatto con prodotto costoso: 80 × 1.20 = 96.00")
+	_check(is_equal_approx(float(cap["cost"]), 2.0 * GameData.MACHINE_CAPACITY * float(sandwich["cost"])),
+			"costo scorte esatto con prodotto costoso: %d × 1.20 = %.2f" \
+					% [2 * GameData.MACHINE_CAPACITY, 2.0 * GameData.MACHINE_CAPACITY * float(sandwich["cost"])])
 	game.cash = 500.0
 	var gym_cost := float(game.location_finances("gym")["stock_cost"])
 	var station_cost := float(game.location_finances("station")["stock_cost"])
@@ -204,9 +210,11 @@ func _costo_scorte(game) -> void:
 	var deliveries_before := _count_log(game, "Consegna automatica")
 	game.advance_day()
 	_check(is_equal_approx(float(game.location_finances("gym")["stock_cost"]) - gym_cost,
-			40.0 * float(sandwich["cost"])), "Palestra: scorte addebitate 48.00")
+			GameData.MACHINE_CAPACITY * float(sandwich["cost"])),
+			"Palestra: scorte addebitate %.2f" % (GameData.MACHINE_CAPACITY * float(sandwich["cost"])))
 	_check(is_equal_approx(float(game.location_finances("station")["stock_cost"]) - station_cost,
-			40.0 * float(sandwich["cost"])), "Stazione: scorte addebitate 48.00")
+			GameData.MACHINE_CAPACITY * float(sandwich["cost"])),
+			"Stazione: scorte addebitate %.2f" % (GameData.MACHINE_CAPACITY * float(sandwich["cost"])))
 	_check(is_zero_approx(float(game.location_finances("supermarket")["stock_cost"]) - market_cost),
 			"Supermercato scoperto: nessuna scorta addebitata")
 	_check(is_equal_approx(game.hq_cost_7d() - hq_cost, game.hq_daily_cost()),
@@ -231,10 +239,12 @@ func _blocco_cassa(game) -> void:
 	game.buy_machine("gym")
 	game.set_product("gym", "sandwich")
 	var cap: Dictionary = game.delivery_capacity(game.day)
-	_check(int(cap["units"]) == 40 and is_equal_approx(float(cap["cost"]), 48.0),
-			"piano del giorno: 40 panini da 1.20 = 48.00")
+	_check(int(cap["units"]) == GameData.MACHINE_CAPACITY \
+			and is_equal_approx(float(cap["cost"]), GameData.MACHINE_CAPACITY * 1.2),
+			"piano del giorno: %d panini da 1.20 = %.2f" \
+					% [GameData.MACHINE_CAPACITY, GameData.MACHINE_CAPACITY * 1.2])
 	var cash_before: float = game.cash
-	game.cash = 47.99
+	game.cash = GameData.MACHINE_CAPACITY * 1.2 - 0.01
 	var deliveries_before := _count_log(game, "Consegna automatica")
 	game.advance_day()
 	_check(int(game._location("gym")["machine"]["stock"]) == 0, "cassa insufficiente: nessuna unità consegnata")
@@ -243,14 +253,16 @@ func _blocco_cassa(game) -> void:
 	_check(_count_log(game, "Consegna automatica") == deliveries_before,
 			"cassa insufficiente: nessun giro nel registro")
 	_check(_count_log(game, "Consegne sospese") == 1, "il registro spiega il blocco per cassa")
-	_check(is_equal_approx(game.cash, 47.99 - game.hq_daily_cost()),
-			"giornata bloccata: la cassa cala solo dei costi sede (18.99)")
-	# Boundary esatta: con 48.00 il giro parte.
-	game.cash = 48.0
+	_check(is_equal_approx(game.cash, GameData.MACHINE_CAPACITY * 1.2 - 0.01 - game.hq_daily_cost()),
+			"giornata bloccata: la cassa cala solo dei costi sede")
+	# Boundary esatta: con il costo esatto il giro parte.
+	game.cash = GameData.MACHINE_CAPACITY * 1.2
 	game.advance_day()
-	_check(is_equal_approx(float(game.location_finances("gym")["stock_cost"]), 48.0),
-			"con 48.00 esatti le scorte partono (addebito 48.00)")
-	_check(_count_log(game, "Consegna automatica a Palestra: +40 unità (-€48.00)") == 1,
+	_check(is_equal_approx(float(game.location_finances("gym")["stock_cost"]), GameData.MACHINE_CAPACITY * 1.2),
+			"con %.2f esatti le scorte partono (addebito %.2f)" \
+					% [GameData.MACHINE_CAPACITY * 1.2, GameData.MACHINE_CAPACITY * 1.2])
+	_check(_count_log(game, "Consegna automatica a Palestra: +%d unità (-€%.2f)" \
+			% [GameData.MACHINE_CAPACITY, GameData.MACHINE_CAPACITY * 1.2]) == 1,
 			"consegna esatta nel registro")
 
 
@@ -353,12 +365,13 @@ func _priorita_ordine_e_consuntivo(game) -> void:
 	_check((report.get("stops", []) as Array).size() == 2, "consuntivo: due soste reali")
 	_check(String((report.get("stops", []) as Array)[0]["id"]) == "gym", "consuntivo: ordine segue la priorità")
 	_check((report.get("missed", []) as Array).is_empty(), "consuntivo: nessun cliente scoperto")
-	_check(is_equal_approx(float(report.get("cost", -1.0)), 80.0 * water),
-			"consuntivo: costo reale 80 × 0.25 = 20.00")
-	_check(is_equal_approx(float(game.location_finances("gym")["stock_cost"]), 40.0 * water),
-			"Palestra: scorte addebitate 10.00")
-	_check(is_equal_approx(float(game.location_finances("factory")["stock_cost"]), 40.0 * water),
-			"Fabbrica: scorte addebitate 10.00")
+	_check(is_equal_approx(float(report.get("cost", -1.0)), 2.0 * GameData.MACHINE_CAPACITY * water),
+			"consuntivo: costo reale %d × %.2f = %.2f" \
+					% [2 * GameData.MACHINE_CAPACITY, water, 2.0 * GameData.MACHINE_CAPACITY * water])
+	_check(is_equal_approx(float(game.location_finances("gym")["stock_cost"]), GameData.MACHINE_CAPACITY * water),
+			"Palestra: scorte addebitate %.2f" % (GameData.MACHINE_CAPACITY * water))
+	_check(is_equal_approx(float(game.location_finances("factory")["stock_cost"]), GameData.MACHINE_CAPACITY * water),
+			"Fabbrica: scorte addebitate %.2f" % (GameData.MACHINE_CAPACITY * water))
 	var revenue := float(game.location_finances("gym")["revenue"]) \
 			+ float(game.location_finances("factory")["revenue"])
 	_check(is_equal_approx(cash_before - game.cash, float(report.get("cost", 0.0)) + hq_cost - revenue),
@@ -443,30 +456,34 @@ func _consuntivo_casi_limite(game) -> void:
 			"consuntivo esposto anche senza squadre (sede presente)")
 	var missed: Array = report.get("missed", [])
 	_check((report.get("stops", []) as Array).is_empty() and missed.size() == 1 \
-			and String(missed[0]["id"]) == "gym" and int(missed[0]["units"]) == 40 \
+			and String(missed[0]["id"]) == "gym" and int(missed[0]["units"]) == GameData.MACHINE_CAPACITY \
 			and String(missed[0]["reason"]) == game.MISS_REASON_NO_TEAM,
 			"senza squadre: cliente scoperto con ragione 'nessuna squadra operativa'")
 	_check(is_zero_approx(float(report.get("cost", -1.0))), "senza squadre: costo zero")
 	# Squadra pronta ma cassa insufficiente: 0 consegne reali, tutte le unità
 	# richieste scoperte con la ragione "cassa".
 	_check(game.manage_hq("buy_van") and game.manage_hq("hire"), "squadra pronta")
-	game.cash = 9.99
+	var water_cost := float(GameData.product_by_id("water")["cost"])
+	game.cash = GameData.MACHINE_CAPACITY * water_cost - 0.01
 	game.advance_day()
 	report = game.last_delivery_report
 	missed = report.get("missed", [])
 	_check((report.get("stops", []) as Array).is_empty() and missed.size() == 1 \
-			and int(missed[0]["units"]) == 40 and String(missed[0]["reason"]) == game.MISS_REASON_CASH,
+			and int(missed[0]["units"]) == GameData.MACHINE_CAPACITY \
+			and String(missed[0]["reason"]) == game.MISS_REASON_CASH,
 			"cassa insufficiente: unità richieste scoperte, ragione 'cassa'")
 	_check(is_zero_approx(float(report.get("cost", -1.0))), "cassa insufficiente: costo zero")
 	_check(int(game._location("gym")["machine"]["stock"]) == 0, "cassa insufficiente: nessuna scorta consegnata")
-	# Cassa esatta (10.00 = 40 × 0.25): il giro parte e il consuntivo è reale.
-	game.cash = 10.0
+	# Cassa esatta (MACHINE_CAPACITY × costo acqua): il giro parte e il
+	# consuntivo è reale.
+	game.cash = GameData.MACHINE_CAPACITY * water_cost
 	game.advance_day()
 	report = game.last_delivery_report
 	_check((report.get("stops", []) as Array).size() == 1 \
 			and (report.get("missed", []) as Array).is_empty() \
-			and is_equal_approx(float(report.get("cost", 0.0)), 10.0),
-			"con 10.00 esatti il giro parte: consuntivo 1 sosta, €10.00")
+			and is_equal_approx(float(report.get("cost", 0.0)), GameData.MACHINE_CAPACITY * water_cost),
+			"con %.2f esatti il giro parte: consuntivo 1 sosta, €%.2f" \
+					% [GameData.MACHINE_CAPACITY * water_cost, GameData.MACHINE_CAPACITY * water_cost])
 	# Sede venduta: consuntivo svuotato subito e nei giorni senza sede.
 	_check(game.sell_hq("hq_centro"), "sede venduta")
 	_check((game.last_delivery_report as Dictionary).is_empty(), "vendita sede: consuntivo svuotato")

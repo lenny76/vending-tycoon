@@ -150,7 +150,8 @@ func _run() -> void:
 	var report_button := _button(app, "Squadra e capacità consegne")
 	if report_button != null:
 		report_button.pressed.emit()
-	_check(_has_label(app, "ULTIME CONSEGNE") and _has_label(app, "Palestra · Consegnate 40"),
+	_check(_has_label(app, "ULTIME CONSEGNE") \
+			and _has_label(app, "Palestra · Consegnate %d" % GameData.MACHINE_CAPACITY),
 			"la sede mostra quanto il furgone ha consegnato davvero")
 
 	app._hide_modal()
@@ -224,10 +225,10 @@ func _check_starter_budget(game: Node) -> void:
 	_check(game._location("gym")["machine"] != null and is_equal_approx(game.cash, 355.0),
 			"distributore installato e €355 disponibili prima del giro")
 	game.advance_day()
-	# 355 − scorte 10 − (sede 9 + furgone 4 + stipendio 14) = 318, più le
-	# vendite del giorno (€17): la cassa resta sopra il minimo 318.
-	_check(is_equal_approx(float(game.location_finances("gym")["stock_cost"]), 10.0)
-			and is_equal_approx(game.hq_cost_7d(), 27.0) and game.cash >= 318.0,
+	# 355 − scorte (capienza × €0.25 = 20) − (sede 9 + furgone 4 + stipendio 14)
+	# = 308, più le vendite del giorno: la cassa resta sopra il minimo 308.
+	_check(is_equal_approx(float(game.location_finances("gym")["stock_cost"]), GameData.MACHINE_CAPACITY * 0.25)
+			and is_equal_approx(game.hq_cost_7d(), 27.0) and game.cash >= 308.0,
 			"il budget copre rifornimento automatico d'acqua e costi del primo giorno")
 
 

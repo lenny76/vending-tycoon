@@ -75,7 +75,8 @@ const HQ_SITES := {
 	"hq_periferia": {"name": "Capannone periferico", "price": 480.0, "upkeep": 6.0, "vehicles": 3, "staff": 4, "storage": 6, "technicians": 3},
 }
 # Unità consegnabili per veicolo in un giro giornaliero (capienza furgone).
-const VEHICLE_CAPACITY := 80
+# Issue #38: 160 = due distributori pieni da 80 (MACHINE_CAPACITY).
+const VEHICLE_CAPACITY := 160
 const VEHICLE_STOPS := 4
 const VEHICLE_PRICE := 180.0
 const VEHICLE_RESALE := 126.0
@@ -93,7 +94,12 @@ static func weekday(on_day: int) -> String:
 
 const MACHINE_COST := 250.0
 const MACHINE_WAREHOUSE_RESALE := MACHINE_COST * HQ_RESALE_FRACTION
-const MACHINE_CAPACITY := 40
+# Issue #38: capienza del distributore 40 -> 80 (svuotamento ~2 -> ~4 giorni).
+const MACHINE_CAPACITY := 80
+# Issue #38: tetto delle vendite GIORNALiere per distributore, pari al vecchio
+# valore effettivo di capacità: con 80 unità in scorta e domanda alta, una
+# macchina vende al massimo 40 unità/giorno (vendite e ricavi invariati).
+const MACHINE_DAILY_CAP := 40
 const REPAIR_COST := 40.0
 
 # Concessioni

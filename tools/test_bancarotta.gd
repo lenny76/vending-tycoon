@@ -87,7 +87,7 @@ func _test_fondi_insufficienti() -> void:
 	_check(is_equal_approx(g.cash, cash_before_install), "cassa invariata all'installazione")
 	var loc: Dictionary = g._location("park")
 	var slot: int = 0
-	# Rifornimento: costo = (capacita - scorte) * 0.25 = 40 * 0.25 = 10
+	# Rifornimento: costo = (capacita - scorte) * 0.25 = 80 * 0.25 = 20
 	g.cash = 5.0
 	g.restock("park", slot)
 	_check(g.cash == 5.0, "restock rifiutato, cassa invariata (5)")

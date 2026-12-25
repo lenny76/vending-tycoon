@@ -2,6 +2,13 @@
 
 Le novità e le correzioni rilevanti per chi gioca vengono raccolte sotto **In sviluppo** fino al prossimo rilascio. Al rilascio, le voci passano in una sezione con numero di versione e data.
 
+## In sviluppo
+
+- **Vista Rete a schede (issue #43):** il riepilogo della rete si divide in schede (Panoramica con i numeri chiave colorati, Concessioni con il dettaglio per luogo e «Rinnova…», Sede con i costi fissi), con etichette più chiare e voci a zero omesse.
+- **Tasto Indietro Android (issue #42):** il tasto Indietro/gesture non esce più dall'app a ogni pressione: annulla i popup di conferma, chiude il pannello o il modale aperto, dalle impostazioni torna al menu e in partita senza sovrapposizioni apre il menu di gioco; esce dall'app solo dal menu principale.
+- **Passanti senza lampeggio (issue #41):** ogni passante mantiene la sua variante del foglio 4×2 (8 look distinti) invece di alternare due celle ogni frame (prima sembrava lampeggiare tra due colori d'abito).
+- **Distributori più capienti (issue #38):** la scorta di ogni distributore passa da 40 a **80 unità** (una macchina piena dura ~4 giorni invece di ~2), con un tetto separato di **40 vendite al giorno** per macchina: vendite e incassi dei singoli giorni restano gli stessi. Il furgone delle consegne porta 160 unità (due macchine piene) e la prova strada usa gli stessi limiti. I salvataggi esistenti restano validi.
+
 ## 0.12 - 2026-12-25
 
 - **Grafica flat moderno completata:** la città usa gli atlas moderni per edifici dei quartieri, lotti sede e tessuto urbano (`edifici_citta_moderno.png`, `edifici_quartiere_moderno.png`, `tessuto_quartieri_moderno.png`), i tasselli di superficie (`tiles_moderno.png`: erba, asfalto, marciapiede, acqua), la palette evoluta (terreno, strade, fiume, 24 quartieri, sedi), strade con marciapiedi e corsia, ombre morbide blu-notte e facciate sud più scure; il layer animato (LED, pop-up, acqua, folla, meteo) resta sopra. Gli SVG 8-bit precedenti restano nel repo come legacy.

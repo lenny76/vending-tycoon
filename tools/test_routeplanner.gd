@@ -158,6 +158,19 @@ func _run() -> void:
 	_check(int(config_load.get("start", 0)) == 480 and int(config_load.get("end", 0)) == 600, "start/end passati")
 	var config_default_load := RoutePlanner.build_config(layout, game)
 	_check(int(config_default_load.get("load", 0)) == GameData.VEHICLE_CAPACITY, "load default = capacita' veicoli sede")
+	# Issue #38: la prova strada usa la capienza reale del distributore (80), non
+	# il default demo 40: con stock 0 il furgone consegna fino a MACHINE_CAPACITY.
+	_check(int(config_default_load.get("max_stock", 0)) == GameData.MACHINE_CAPACITY,
+			"max_stock del config = MACHINE_CAPACITY (issue #38)")
+	var cap_trial := Trial.new({
+		"start": 480, "end": 600, "depot": "A", "load": GameData.VEHICLE_CAPACITY,
+		"max_stock": int(config_default_load.get("max_stock", 0)),
+		"roads": [["A", "B", 5, 2.0]],
+		"clients": [{"id": "B", "node": "B", "stock": 0, "price": 1.0, "demand": 5}],
+	})
+	cap_trial.advance_to(cap_trial.limit)
+	_check(int(cap_trial.delivered.get("B", -1)) == GameData.MACHINE_CAPACITY,
+			"prova strada: da stock 0 consegna MACHINE_CAPACITY unita' (issue #38)")
 
 	# -- mappa v1 legacy funziona anche --
 	var layout_v1: Dictionary = MapData.generate_layout(0, 1)

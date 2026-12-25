@@ -16,6 +16,7 @@ extends RefCounted
 # Formato config prodotto (compatibile con DeliveryTrial):
 #   depot: id sede (String)
 #   start/end/load/priority: opzionali (DeliveryTrial applica i default)
+#   max_stock: capienza distributore usata dalla prova (issue #38: MACHINE_CAPACITY)
 #   roads: Array di [a, b, minuti, km] - grafo derivato dalle celle strada reali
 #   clients: Array di {id, node, name, stock, price, demand, peak?}
 #   points: Dictionary node_id(String) -> Vector2 in coordinate TILE (x,y) sulla mappa,
@@ -95,6 +96,9 @@ static func build_config(layout: Dictionary, game: Node, options: Dictionary = {
 		"roads": road_graph["roads"],
 		"clients": clients,
 		"points": points,
+		# Issue #38: la prova strada usa la capienza reale dei distributori
+		# (le stock dei client sono clampate a MACHINE_CAPACITY).
+		"max_stock": GameData.MACHINE_CAPACITY,
 	}
 	# Carico: opzione esplicita, altrimenti capacita' totale veicoli della sede.
 	var load := int(options.get("load", vehicle_capacity(hq_site_id)))
@@ -166,7 +170,7 @@ static func _client_from_location(loc: Dictionary, layout: Dictionary, road_grap
 # pura e riproducibile) e comprime la domanda giornaliera nel turno di 2 ore:
 #   daily = traffic * ritmo_settimanale * appeal_prodotto * elasticita_prezzo
 #           * CONVERSION * (PREFERRED_BONUS se prodotto preferito)
-#   demand = clamp(round(daily / TRIAL_SALES_TICKS), 1, MACHINE_CAPACITY)
+#   demand = clamp(round(daily / TRIAL_SALES_TICKS), 1, MACHINE_DAILY_CAP)
 # Valori tipici (stazione/caffe', 120 passaggi): ~4 unita' per tick, in linea
 # con i default di DeliveryTrial, cosi' le consegne risultano utili e sensate.
 static func _estimate_demand(loc: Dictionary, product_id: String, price: float) -> int:
@@ -180,7 +184,9 @@ static func _estimate_demand(loc: Dictionary, product_id: String, price: float) 
 	var preferred: Array = loc.get("preferiti", [])
 	if not product_id.is_empty() and preferred.has(product_id):
 		daily *= GameData.PREFERRED_BONUS
-	return clampi(int(round(daily / float(TRIAL_SALES_TICKS))), 1, GameData.MACHINE_CAPACITY)
+	# Issue #38: la domanda per tick è limitata dal tetto GIORNALIERO di
+	# vendite (MACHINE_DAILY_CAP), non dalla capienza delle scorte.
+	return clampi(int(round(daily / float(TRIAL_SALES_TICKS))), 1, GameData.MACHINE_DAILY_CAP)
 
 
 static func _avg_rhythm(loc: Dictionary) -> float:
