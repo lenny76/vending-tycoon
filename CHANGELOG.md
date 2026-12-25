@@ -2,6 +2,13 @@
 
 Le novità e le correzioni rilevanti per chi gioca vengono raccolte sotto **In sviluppo** fino al prossimo rilascio. Al rilascio, le voci passano in una sezione con numero di versione e data.
 
+## In sviluppo
+
+- **Fine partita per bancarotta (issue #39):** quando la cassa resta a zero a fine giornata compare la schermata non chiudibile «Bancarotta — fine dell'impresa» con i dati dell'impresa (giorni, cassa, reputazione, concessioni, distributori, sede; incassi e spese totali con dettaglio per categoria, risultato, picco di cassa e valore residuo). Da lì si riparte con «Nuova partita» o si torna al menu; la partita fallita non prosegue. La bancarotta viene salvata e ricaricata correttamente.
+- **Scheda «Contabilità» (issue #40):** nella vista Rete una nuova scheda riassume entrate e uscite dall'inizio della partita, con dettaglio per categoria (scorte, canoni, riparazioni, sede e stipendi, investimenti), risultato, cassa, picco e media giornaliera.
+- **Lista «Distributori» (issue #36):** nella vista Rete una scheda elenca tutti i distributori con prodotto, scorte, stato a colpo d'occhio (attivo, scorte basse, guasto, vuoto, scadenza, in magazzino), margine e domanda; ordinamento per urgenza o per cliente e click diretto per aprire il distributore o il rinnovo.
+- **Previsione del giorno e tooltip formule (issue #37):** accanto alla cassa compare il delta previsto per il giorno successivo (incassi stimati meno sede, canoni, consegne e riparazioni) con il dettaglio nel tooltip; domanda, potenziale e prezzo spiegano la formula nel tooltip.
+
 ## 0.13 - 2026-12-25
 
 - **Trasferimento sede (issue #44):** da un lotto libero si può trasferire la sede in un'unica operazione pagando il conguaglio (prezzo della nuova sede − 70% di quella attuale; se il 70% supera il prezzo la differenza entra in cassa) e conservando furgoni, operatori, tecnici, magazzino e priorità di consegna; il vecchio lotto torna libero. Verso una sede più piccola il trasferimento è bloccato finché non si riduce l'eccedenza (il modal dice cosa vendere/congedare).

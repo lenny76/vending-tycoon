@@ -667,22 +667,16 @@ func _run() -> void:
 	if app.next_day.disabled or app.auto_day.disabled:
 		_finish("Avanza giorno e Auto devono restare abilitati senza carriera.")
 		return
-	# Stato irrecuperabile: nessuna macchina vende e cassa a zero. Senza la
-	# vecchia sconfitta di carriera il giorno avanza comunque e la UI resta attiva.
-	machine["broken"] = true
-	machine["stock"] = 0
+	# Cassa momentaneamente a zero: il finale scatta solo a fine giornata.
+	# Il caso di bancarotta reale è verificato in _test_bancarotta.
+	var old_cash: float = game.cash
 	game.cash = 0.0
-	var day_before: int = int(game.day)
-	game.advance_day()
-	if int(game.day) != day_before + 1:
-		_finish("Senza carriera il giorno deve avanzare anche in stato irrecuperabile.")
+	game.changed.emit()
+	if game.is_bankrupt() or app.next_day.disabled or app.auto_day.disabled or app.modal_panel.visible:
+		_finish("Saldo zero prima della chiusura del giorno: UI ancora operativa (#39).")
 		return
-	if app.next_day.disabled or app.auto_day.disabled:
-		_finish("Senza finale di carriera Avanza giorno e Auto devono restare abilitati.")
-		return
-	if app.modal_panel.visible:
-		_finish("Non deve comparire alcun finale di carriera dopo il giorno.")
-		return
+	game.cash = old_cash
+	game.changed.emit()
 
 	# --- Layout responsivo applicato (v0.6.0): clamp con size fittizie --------
 	# _layout_responsive è deterministica (stessa size ⇒ stesso risultato): la
@@ -767,13 +761,13 @@ func _run() -> void:
 				return
 		# Issue #43: anche le altre schede della Rete mantengono gerarchia e
 		# area touch in portrait.
-		for tab_name in ["Concessioni", "Sede"]:
+		for tab_name in ["Concessioni", "Sede", "Distributori", "Contabilità"]:
 			if not _press_network_tab(app, tab_name):
 				_finish("In portrait la vista Rete non espone la scheda «%s» (issue #43)." % tab_name)
 				return
 			await process_frame
 			await process_frame
-			var tab_title := _modal_label_with(app, "La tua rete · ultimi 7 giorni")
+			var tab_title := _modal_label_with(app, "La tua rete ·")
 			if tab_title == null or tab_title.get_theme_font_size("font_size") != MainApp.MODAL_TITLE_SIZE:
 				_finish("In portrait il titolo della scheda %s deve restare a %d px (issue #43)." \
 						% [tab_name, MainApp.MODAL_TITLE_SIZE])
@@ -1087,8 +1081,8 @@ func _run() -> void:
 	await process_frame
 	app._layout_responsive(Vector2(1280, 720))
 
-	# Rete con 1 concessione attiva (issue #7/#43): tre schede (Panoramica,
-	# Concessioni, Sede), tab attivo evidenziato, KPI coerenti con
+	# Rete con 1 concessione attiva (issue #7/#43): schede nell'ordine
+	# previsto, tab attivo evidenziato, KPI coerenti con
 	# game.location_finances, voci a zero omesse e fit in 1280×720 su tutte
 	# le schede.
 	app._hide_modal()
@@ -1103,15 +1097,14 @@ func _run() -> void:
 		var tab_btn := node as Button
 		if tab_btn.visible and tab_btn.has_meta("network_tab"):
 			net_tabs.append(tab_btn)
-	if net_tabs.size() != 3:
-		_finish("La vista Rete deve mostrare 3 schede (trovate %d, issue #43)." % net_tabs.size())
+	if net_tabs.size() != 5:
+		_finish("La vista Rete deve mostrare 5 schede (trovate %d)." % net_tabs.size())
 		return
 	var tab_texts: Array[String] = []
 	for tab_btn in net_tabs:
 		tab_texts.append(tab_btn.text)
-	if not ("Panoramica" in tab_texts) or not ("Concessioni" in tab_texts) \
-			or not ("Sede" in tab_texts):
-		_finish("Le schede della Rete devono essere Panoramica, Concessioni e Sede (trovate %s, issue #43)." % str(tab_texts))
+	if tab_texts != ["Panoramica", "Concessioni", "Sede", "Distributori", "Contabilità"]:
+		_finish("Schede della Rete mancanti o fuori ordine: %s." % str(tab_texts))
 		return
 	var active_tab_btn := _network_tab_button(app, "Panoramica")
 	if active_tab_btn == null \
@@ -1733,10 +1726,326 @@ func _run() -> void:
 		_finish("Dopo il test di Indietro la partita deve restare riprendibile (issue #42).")
 		return
 
-	_finish("")
+	var ui_error: String = await _test_distributori_contabilita_previsione(app, game)
+	if not ui_error.is_empty():
+		_finish(ui_error)
+		return
+	_finish(await _test_bancarotta(app, game))
 
 
 # --- Helper -------------------------------------------------------------------
+
+func _test_distributori_contabilita_previsione(app, game) -> String:
+	app.seed_input.text = "12345"
+	app._start_new_game()
+	if app.forecast_label.text != "Prev. —" or not game.forecast_next_day()["neutral"]:
+		return "#37: senza concessioni la previsione deve essere neutra."
+	game.cash = 6000.0
+	game.reputation = 80.0
+	if not game.buy_hq("hq_centro") or not game.manage_hq("buy_van") or not game.manage_hq("hire"):
+		return "Fixture UI: sede e squadra non disponibili."
+	game.sign_agreement("gym")
+	game.sign_agreement("office")
+	game.submit_bid("station", game.rival_bid("station"))
+	for lid in ["gym", "gym", "station"]:
+		if not game.manage_warehouse("buy"):
+			return "Fixture UI: acquisto del distributore non riuscito."
+		game.buy_machine(lid)
+	if game.machine_count("gym") != 2 or game.machine_count("station") != 1 \
+			or not game.manage_warehouse("buy"):
+		return "Fixture UI: servono tre distributori e una riserva in magazzino."
+	game.restock("gym", 0)
+	game.restock("gym", 1)
+	game.restock("station")
+	game.advance_day()
+	game.machine_at("gym", 0)["stock"] = 27
+	game.machine_at("gym", 0)["broken"] = false
+	game.machine_at("gym", 1)["stock"] = int(GameData.MACHINE_CAPACITY / 4.0)
+	game.machine_at("gym", 1)["broken"] = false
+	game.machine_at("station", 0)["broken"] = true
+	game._location("office")["concessione"]["scaduta"] = true
+	game._location("office")["concessione"]["scade_al"] = game.day - 1
+	game._location("gym")["concessione"]["scade_al"] = game.day + 3
+	game.changed.emit()
+
+	var forecast: Dictionary = game.forecast_next_day()
+	var tip: String = app.forecast_label.tooltip_text
+	if forecast["neutral"] or app.forecast_label.text != "Prev. %+.2f €" % forecast["delta"] \
+			or app.cash_label.tooltip_text != tip or app.cash_label.text != "€%.2f" % game.cash:
+		return "#37: delta o etichetta della cassa incoerente con la previsione."
+	for part in [["incassi ~", "income"], ["sede ", "hq_cost"], ["canoni ", "rent"],
+			["consegne ", "deliveries"], ["riparazioni ", "repairs"]]:
+		if not ("%s€%.2f" % [part[0], forecast[part[1]]]) in tip:
+			return "#37: dettaglio della previsione mancante: " + String(part[1])
+
+	app._show_network()
+	await process_frame
+	await process_frame
+	if not _press_network_tab(app, "Distributori"):
+		return "#36: scheda Distributori assente."
+	await process_frame
+	await process_frame
+	var fit := _modal_fit_error(app)
+	if not fit.is_empty():
+		return "#36 desktop: " + fit
+	var rows := _machine_rows(app)
+	if rows.size() != 5 or rows[0].get_meta("machine_loc") != "station" \
+			or rows[1].get_meta("machine_loc") != "office" or rows[0].tooltip_text.find("Guasto") < 0:
+		return "#36: l'ordine per urgenza deve iniziare con guasto e concessione scaduta."
+	var low_row := _machine_row(rows, "gym", 1)
+	var full_row := _machine_row(rows, "gym", 0)
+	var stock := int(game.machine_at("gym", 1)["stock"])
+	var margin: float = game.location_finances("gym")["net"]
+	var demand: int = game.location_product_demands("gym")["water"]["sales"]
+	if low_row == null or full_row == null or not "Scorte basse" in low_row.tooltip_text \
+			or not "Scade tra 3 gg" in low_row.tooltip_text \
+			or not ("%d/%d" % [stock, GameData.MACHINE_CAPACITY]) in low_row.tooltip_text \
+			or not ("27/%d" % GameData.MACHINE_CAPACITY) in full_row.tooltip_text \
+			or not ("Marg. 7 gg %+.2f €" % margin) in low_row.tooltip_text \
+			or not ("Dom. ~%d/gg" % demand) in low_row.tooltip_text \
+			or not "€1.00" in low_row.tooltip_text:
+		return "#36: scorte, prezzo, domanda, margine o chip incoerenti."
+	if not _click_button(app.modal_panel, "Ordine: per urgenza"):
+		return "#36: interruttore dell'ordinamento assente."
+	await process_frame
+	await process_frame
+	rows = _machine_rows(app)
+	if rows[0].get_meta("machine_loc") != "gym" or int(rows[0].get_meta("machine_slot")) != 0:
+		return "#36: per cliente deve ordinare per nome e poi per slot."
+	# Verifica il clic reale anche sulle etichette sovrapposte al pulsante.
+	_click(rows[1].get_global_rect().get_center())
+	if app.modal_panel.visible or not app.panel.visible or app.selected_loc_id != "gym" \
+			or app._selected_slot != 1:
+		return "#36: il clic deve chiudere Rete e selezionare il secondo slot della Palestra."
+	var demand_tooltip := false
+	var price_tooltip := false
+	for node in app.panel.find_children("*", "Label", true, false):
+		var line := node as Label
+		demand_tooltip = demand_tooltip or ("vendite/giorno" in line.text and "conversione" in line.tooltip_text)
+		price_tooltip = price_tooltip or (line.text == "Prezzo:" and "(listino / prezzo)" in line.tooltip_text)
+	if not demand_tooltip or not price_tooltip:
+		return "#37: tooltip di formula mancanti nel pannello distributore."
+	app._hide_panel()
+	app._on_district_clicked("school")
+	var bid_forecast := _modal_label_with(app, "vendite/giorno")
+	if bid_forecast == null or not "listino" in bid_forecast.tooltip_text:
+		return "#37: manca il tooltip sull'anteprima del bando."
+	app._hide_modal()
+
+	app._show_network()
+	app._on_network_tab_pressed(3)
+	await process_frame
+	await process_frame
+	var expired_row := _machine_row(_machine_rows(app), "office", 0)
+	if expired_row == null or not "Concessione scaduta" in expired_row.tooltip_text:
+		return "#36: manca la riga della concessione scaduta senza macchina."
+	_click(expired_row.get_global_rect().get_center())
+	if app.modal_loc_id != "office" or not _modal_has_text(app, "Concessione scaduta — Ufficio"):
+		return "#36: la riga scaduta non apre il rinnovo."
+	app._show_network()
+	app._on_network_tab_pressed(3)
+	await process_frame
+	await process_frame
+	var warehouse := _machine_row(_machine_rows(app), "", -1)
+	if warehouse == null or not "In magazzino (1)" in warehouse.tooltip_text:
+		return "#36: manca la riga dei distributori in magazzino."
+	_click(warehouse.get_global_rect().get_center())
+	if not _modal_has_text(app, "Garage centrale"):
+		return "#36: la riga del magazzino non apre la sede."
+
+	app._show_network()
+	app._on_network_tab_pressed(4)
+	await process_frame
+	await process_frame
+	var summary: Dictionary = game.accounting_summary()
+	if not _has_accounting_values(app, summary, false) \
+			or not _modal_has_text(app, "Media giornaliera · Entrate €%.2f · Uscite €%.2f" % [
+					summary["avg_income"], summary["avg_expenses"]]) \
+			or not _modal_has_text(app, "Scorte €%.2f" % summary["stock_cost"]) \
+			or not _modal_has_text(app, "Distributori €%.2f" % summary["invest_detail"]["invest_machine"]):
+		return "#40: totali, dettaglio, risultato o media incoerenti."
+	for omitted in ["Rivendite/rimborsi €", "Riparazioni/manutenzione €", "Tecnici €"]:
+		if _modal_has_text(app, omitted):
+			return "#40: una voce a zero non è stata omessa: " + omitted
+	fit = _modal_fit_error(app)
+	if not fit.is_empty():
+		return "#40 desktop: " + fit
+
+	root.size = Vector2i(430, 930)
+	await process_frame
+	await process_frame
+	var hud: Rect2 = app.hud_top_band.get_global_rect()
+	if hud.end.x > 430.5 or not hud.encloses(app.forecast_label.get_global_rect()) \
+			or not hud.encloses(app.rep_label.get_global_rect()):
+		return "#37 portrait: cassa, previsione e reputazione devono rientrare nella barra HUD."
+	for tab in [4, 3]:
+		app._on_network_tab_pressed(tab)
+		await process_frame
+		await process_frame
+		fit = _portrait_modal_error(app)
+		if not fit.is_empty():
+			return "Rete portrait, scheda %d: %s" % [tab, fit]
+		if tab == 3:
+			for row in _machine_rows(app):
+				var details := row.get_child(0).get_child(1) as Label
+				var text_width := details.get_theme_font("font").get_string_size(details.text,
+						HORIZONTAL_ALIGNMENT_LEFT, -1, details.get_theme_font_size("font_size")).x
+				if text_width > details.size.x:
+					return "#36 portrait: il riepilogo della riga non è leggibile per intero: " + details.text
+	app._hide_modal()
+	root.size = Vector2i(1280, 720)
+	await process_frame
+	await process_frame
+	return ""
+
+
+func _test_bancarotta(app, game) -> String:
+	# Cassa pari ai costi reali (sede e canoni): il giorno li paga e chiude
+	# a zero. Il core non addebita spese maggiori della cassa disponibile.
+	if not game.manage_hq("sell_van") or not game.manage_hq("hire_tech"):
+		return "Fixture bancarotta: gestione della squadra non riuscita."
+	game.repair("station")
+	for loc in game.locations:
+		for m in loc["machines"]:
+			m["stock"] = 0
+	var projected: Dictionary = game.forecast_next_day()
+	game.cash = float(projected["hq_cost"]) + float(projected["rent"])
+	app._set_auto_day(true)
+	app._on_machine_clicked("gym")
+	app._show_network()
+	for i in range(3):
+		game.advance_day()
+		if game.is_bankrupt():
+			break
+	await process_frame
+	await process_frame
+	var title := _modal_label_with(app, "Bancarotta — fine dell'impresa")
+	if not game.is_bankrupt() or title == null or not app.modal_panel.visible \
+			or app.panel.visible or app._auto_running or not app.next_day.disabled \
+			or not app.auto_day.disabled or app.forecast_label.text != "Prev. —":
+		return "#39: la bancarotta non ha sostituito i pannelli o spento i controlli."
+	var summary: Dictionary = game.accounting_summary()
+	if not _has_accounting_values(app, summary, true) \
+			or not _modal_has_text(app, "Giorni di attività: %d" % summary["days"]) \
+			or not _modal_has_text(app, "Reputazione finale: %d/100" % int(summary["reputation"])) \
+			or not _modal_has_text(app, "Concessioni attive: %d" % summary["active_concessions"]) \
+			or not _modal_has_text(app, "Distributori installati: %d" % summary["machines"]) \
+			or not _modal_has_text(app, "Sede posseduta: %s" % summary["hq_name"]) \
+			or not _modal_has_text(app, "Valore residuo stimato: €%.2f" % summary["residual_value"]) \
+			or not _modal_has_text(app, "Rivendite/rimborsi €%.2f" % summary["resale"]) \
+			or not _modal_has_text(app, "Riparazioni/manutenzione €%.2f" % summary["maintenance"]) \
+			or not _modal_has_text(app, "Tecnici €%.2f" % summary["invest_detail"]["invest_techs"]):
+		return "#39: statistiche finali incoerenti con accounting_summary()."
+	var fit := _modal_fit_error(app)
+	if not fit.is_empty():
+		return "#39 desktop: " + fit
+	_click(Vector2(15, 160))
+	app.notification(1007)
+	var esc := InputEventKey.new()
+	esc.keycode = KEY_ESCAPE
+	esc.pressed = true
+	root.push_input(esc, true)
+	app._hide_modal()
+	app._on_district_clicked("school")
+	app._on_machine_clicked("gym")
+	app._on_next_day()
+	app._tick_auto_day(MainApp.AUTO_DAY_SECONDS * 2)
+	if not app.modal_panel.visible or not app.modal_backdrop.visible or not title.is_inside_tree() \
+			or app.menu_root.visible or app.panel.visible or int(game.day) != int(summary["days"]):
+		return "#39: backdrop, Indietro, ESC o giorno/mappa hanno aggirato la schermata finale."
+
+	root.size = Vector2i(430, 930)
+	await process_frame
+	await process_frame
+	fit = _portrait_modal_error(app)
+	if not fit.is_empty():
+		return "#39 portrait: " + fit
+	var actions: Array[Node] = app.modal_panel.find_children("*", "Button", true, false)
+	if actions.size() != 2 or _find_button(app.modal_panel, "Chiudi") != null:
+		return "#39: il finale non deve esporre azioni di chiusura generiche."
+	if not _click_button(app.modal_panel, "Torna al menu") or not app.menu_root.visible \
+			or app.modal_panel.visible or app.playing or app.menu_resume.text != "Continua":
+		return "#39: Torna al menu non ha riaperto il menu principale."
+	# Cambia lo stato RAM senza salvare, per provare che Continua rilegga il
+	# flag dal disco, non solo che riapra un popup già esistente.
+	game._reset_state()
+	app.menu_resume.pressed.emit()
+	await process_frame
+	await process_frame
+	if not game.is_bankrupt() or not app.modal_panel.visible or app.menu_root.visible \
+			or not _modal_has_text(app, "Bancarotta — fine dell'impresa"):
+		return "#39: Continua non mostra immediatamente la bancarotta salvata."
+
+	app.seed_input.text = "2147483647" # non deve essere riutilizzato
+	if not _click_button(app.modal_panel, "Nuova partita"):
+		return "#39: azione Nuova partita assente."
+	summary = game.accounting_summary()
+	if game.is_bankrupt() or int(game.day) != 1 or app.modal_panel.visible or app.menu_root.visible \
+			or not app.playing or app.next_day.disabled or app.auto_day.disabled \
+			or int(game.seed) <= 0 or int(game.seed) == 2147483647:
+		return "#39: Nuova partita non è ripartita pulita con seme casuale."
+	for key in ["income_total", "expenses_total", "result", "investments", "machines", "active_concessions"]:
+		if not is_zero_approx(float(summary[key])):
+			return "#39: contatore non azzerato in Nuova partita: " + key
+	return ""
+
+
+func _has_accounting_values(app, summary: Dictionary, final_report: bool) -> bool:
+	var income := "Incassi totali" if final_report else "Entrate totali"
+	var expenses := "Spese totali" if final_report else "Uscite totali"
+	var cash := "Cassa finale" if final_report else "Cassa attuale"
+	var result := _modal_label_with(app, "Risultato dell'impresa: %+.2f €" % summary["result"])
+	return _modal_has_text(app, "%s: €%.2f" % [income, summary["income_total"]]) \
+			and _modal_has_text(app, "%s: €%.2f" % [expenses, summary["expenses_total"]]) \
+			and _modal_has_text(app, "%s: €%.2f" % [cash, summary["cash"]]) \
+			and _modal_has_text(app, "Picco di cassa: €%.2f" % summary["peak_cash"]) \
+			and result != null \
+			and result.modulate == (MainApp.COL_ALERT if summary["result"] < 0 else MainApp.COL_OK)
+
+
+func _machine_rows(app) -> Array[Button]:
+	var rows: Array[Button] = []
+	for node in app.modal_panel.find_children("*", "Button", true, false):
+		if node.has_meta("machine_loc"):
+			rows.append(node as Button)
+	return rows
+
+
+func _machine_row(rows: Array[Button], lid: String, slot: int) -> Button:
+	for row in rows:
+		if row.get_meta("machine_loc") == lid and int(row.get_meta("machine_slot")) == slot:
+			return row
+	return null
+
+
+func _portrait_modal_error(app) -> String:
+	var modal: Rect2 = app.modal_panel.get_global_rect()
+	var vp: Rect2 = app.get_viewport_rect()
+	if not vp.encloses(modal):
+		return "modale oltre il viewport."
+	var scrolls: Array[Node] = app.modal_panel.find_children("*", "ScrollContainer", true, false)
+	if scrolls.size() != 1:
+		return "in portrait serve solo lo scroll di sicurezza esterno."
+	var scroll := scrolls[0] as ScrollContainer
+	var content := scroll.get_child(0) as Control
+	if content.get_combined_minimum_size().y > scroll.size.y + 2.0:
+		return "il contenuto tipico deve essere leggibile senza scorrere."
+	var titles := 0
+	var details := 0
+	for node in app.modal_panel.find_children("*", "Label", true, false):
+		if node.visible:
+			var font: int = node.get_theme_font_size("font_size")
+			titles += int(font == MainApp.MODAL_TITLE_SIZE)
+			details += int(font == MainApp.MODAL_SMALL_SIZE)
+			if font < MainApp.MODAL_SMALL_SIZE or font > MainApp.MODAL_TITLE_SIZE:
+				return "font fuori gerarchia."
+	if titles != 1 or details == 0:
+		return "titolo e dettagli non distinguibili."
+	for node in app.modal_panel.find_children("*", "Button", true, false):
+		if node.visible and (node.size.y < 44 or node.get_global_rect().end.x > modal.end.x):
+			return "target touch troppo piccolo o fuori pannello: " + String(node.text)
+	return ""
+
 
 # Controllo strutturale dei modali compatti (issue #7). Ritorna "" se il modal
 # visibile è a posto, altrimenti una descrizione dell'errore. Verifica:
@@ -1932,7 +2241,7 @@ func _finish(failure: String) -> void:
 		if FileAccess.file_exists(path):
 			DirAccess.remove_absolute(path)
 	if failure.is_empty():
-		print("OK: menu, asta a offerta libera (perdita minima + vittoria first-price, stima di domanda), rete, pannello distributore v0.4.1 (sezioni, scorte, acquisto a riempimento, spiegazioni, cambio prodotto con conferma), assenza del pulsante degli obiettivi e avanzamento sempre attivo, layout responsivo v0.6.0 (helper puri, clamp pannelli, resize live), navigazione mappa v0.8.1 (API camera pubblica + pinch/pan/tap touch nativi, niente ghost click, emulazioni ignorate), multi-distributore issue #12/#21/#22 (slot, domanda coperta/non coperta, installazione gratuita dal magazzino, rimozione con ritorno in magazzino senza rimborso, conteggi rete) e città viva issue #18 (orario/transito sulla mappa, pop-up «+€» vendite, furgone fermata consegne) verificati tramite eventi GUI.")
+		print("OK: menu e bando, rete e pannello multi-distributore, layout e navigazione touch, città viva, elenco e salto allo slot (#36), previsione e formule (#37), fine partita e ripresa (#39), contabilità (#40).")
 		quit()
 	else:
 		push_error(failure)

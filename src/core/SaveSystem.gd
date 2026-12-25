@@ -174,6 +174,10 @@ static func validate_snapshot(data: Variant) -> Error:
 		return ERR_FILE_CORRUPT
 	if not _is_finite(dict.get("cash", null)):
 		return ERR_FILE_CORRUPT
+	if dict.has("bankrupt") and not dict["bankrupt"] is bool:
+		return ERR_FILE_CORRUPT
+	if dict.has("contabilita") and not _validate_accounting(dict["contabilita"]):
+		return ERR_FILE_CORRUPT
 	var rep: Variant = dict.get("reputation", null)
 	if not _is_finite(rep) or float(rep) < 0.0 or float(rep) > 100.0:
 		return ERR_FILE_CORRUPT
@@ -231,6 +235,15 @@ static func validate_snapshot(data: Variant) -> Error:
 
 
 # --- Validazione interna -----------------------------------------------------
+
+static func _validate_accounting(data: Variant) -> bool:
+	if not data is Dictionary:
+		return false
+	for key in data:
+		if not key is String or not _is_finite(data[key]) or float(data[key]) < 0.0:
+			return false
+	return true
+
 
 static func _validate_location(entry: Variant) -> bool:
 	if typeof(entry) != TYPE_DICTIONARY:
