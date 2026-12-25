@@ -2163,13 +2163,20 @@ func _on_hq_site_clicked(site_id: String) -> void:
 	_show_hq_site(site_id)
 
 
-func _show_hq_site(site_id: String, confirm_sale := false) -> void:
+func _show_hq_site(site_id: String, confirm_sale := false, confirm_transfer := false) -> void:
 	var offer: Dictionary = game.hq_offer(site_id)
 	if offer.is_empty():
 		return
+	# Trasferimento sede (issue #44): si possiede già un'altra sede e il lotto
+	# scelto è libero. Riepilogo con permuta del lotto attuale (70%), conguaglio
+	# o rimborso; conserva flotta, personale, tecnici, magazzino e priorità.
+	var owns_other := not bool(offer["owned"]) and not String(game.hq_site_id).is_empty()
+	var old_offer: Dictionary = game.hq_offer(String(game.hq_site_id)) if owns_other else {}
 	var contents := _new_modal_contents()
 	contents.add_child(_label(String(offer["name"]), MODAL_TITLE_SIZE))
 	var status := "La tua sede" if bool(offer["owned"]) else "Lotto edificabile · acquisto e costruzione"
+	if owns_other:
+		status = "Conferma trasferimento sede" if confirm_transfer else "Trasferisci qui la sede"
 	var status_label := _label(status, MODAL_BODY_SIZE)
 	status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	contents.add_child(status_label)
@@ -2179,17 +2186,59 @@ func _show_hq_site(site_id: String, confirm_sale := false) -> void:
 	details.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	contents.add_child(details)
 
+	var transfer_block := ""
+	if owns_other:
+		var old_name := String(old_offer.get("name", "sede attuale"))
+		var trade_in := float(offer["trade_in"])
+		var due := float(offer["transfer_due"])
+		var money_line := "Permuta %s (70%%): €%.2f · Nuova sede: €%.2f" % [old_name, trade_in, offer["price"]]
+		if due > 0.0:
+			money_line += " · Conguaglio da pagare: €%.2f" % due
+		elif due < 0.0:
+			money_line += " · Rimborso a tuo favore: €%.2f" % -due
+		else:
+			money_line += " · Nessun conguaglio"
+		var money := _label(money_line, MODAL_BODY_SIZE)
+		money.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		contents.add_child(money)
+		# Blocco per sede più piccola: elenca cosa ridurre prima (nessuna
+		# vendita/congedo automatico, issue #44).
+		var ex: Dictionary = offer["excess"]
+		var lacks := PackedStringArray()
+		if int(ex["vehicles"]) > 0:
+			lacks.append(_it_count(int(ex["vehicles"]), "furgone", "furgoni"))
+		if int(ex["staff"]) > 0:
+			lacks.append(_it_count(int(ex["staff"]), "operatore", "operatori"))
+		if int(ex["technicians"]) > 0:
+			lacks.append(_it_count(int(ex["technicians"]), "tecnico", "tecnici"))
+		if int(ex["machines"]) > 0:
+			lacks.append(_it_count(int(ex["machines"]), "distributore in magazzino", "distributori in magazzino"))
+		if not lacks.is_empty():
+			transfer_block = "Per trasferire qui riduci prima: %s (vendi/congeda dalla sede attuale)." % ", ".join(lacks)
+		elif not bool(offer["transfer_fits"]):
+			transfer_block = "La sede attuale è troppo piena per questo lotto."
+		elif game.cash < maxf(0.0, due):
+			transfer_block = "Ti mancano €%.2f per il conguaglio." % (maxf(0.0, due) - game.cash)
+
 	var note := "Una squadra = furgone + operatore. Puoi anche rifornire a mano."
 	if confirm_sale:
 		note = "Ricavi €%.2f · operatori congedati · macchine e contratti restano tuoi, ma senza una sede non potrai rimuovere o installare distributori finché non ne acquisti un'altra." % offer["resale"]
-	elif not bool(offer["owned"]) and not String(game.hq_site_id).is_empty():
-		note = "Possiedi già una sede: vendi quella attuale per cambiare lotto."
+	elif owns_other:
+		if confirm_transfer:
+			note = "Confermi il trasferimento a %s? Conservi furgoni, operatori, tecnici, magazzino e priorità di consegna; il lotto attuale torna libero." % offer["name"]
+		else:
+			note = "Conservi furgoni, operatori, tecnici, magazzino e priorità di consegna: i distributori installati restano dove sono e il lotto attuale torna libero."
 	elif not bool(offer["owned"]) and game.cash < float(offer["price"]):
 		note = "Ti mancano €%.2f per acquistare questo lotto." % (float(offer["price"]) - game.cash)
 	var info := _label(note, MODAL_SMALL_SIZE)
 	info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	info.modulate = COL_DIM
 	contents.add_child(info)
+	if not transfer_block.is_empty():
+		var block_label := _label(transfer_block, MODAL_SMALL_SIZE)
+		block_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		block_label.modulate = COL_ALERT
+		contents.add_child(block_label)
 
 	# Ordine uniforme (issue #7): azione primaria prima delle secondarie.
 	var action := Button.new()
@@ -2201,6 +2250,19 @@ func _show_hq_site(site_id: String, confirm_sale := false) -> void:
 			elif game.sell_hq(site_id):
 				_show_hq_site(site_id)
 		)
+	elif owns_other:
+		if confirm_transfer:
+			action.text = "Conferma trasferimento"
+			action.pressed.connect(func() -> void:
+				if game.transfer_hq(site_id):
+					_show_hq_site(site_id)
+			)
+		else:
+			action.text = "Trasferisci sede qui…"
+			action.disabled = not bool(offer["can_transfer"])
+			action.pressed.connect(func() -> void:
+				_show_hq_site(site_id, false, true)
+			)
 	else:
 		action.text = "Acquista sede · €%.2f" % offer["price"]
 		action.disabled = not bool(offer["can_buy"])
@@ -2224,9 +2286,9 @@ func _show_hq_site(site_id: String, confirm_sale := false) -> void:
 		contents.add_child(warehouse)
 
 	var close := Button.new()
-	close.text = "Annulla" if confirm_sale else "Chiudi"
+	close.text = "Annulla" if (confirm_sale or confirm_transfer) else "Chiudi"
 	close.pressed.connect(func() -> void:
-		if confirm_sale:
+		if confirm_sale or confirm_transfer:
 			_show_hq_site(site_id)
 		else:
 			_hide_modal()

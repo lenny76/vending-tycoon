@@ -203,6 +203,7 @@ func _run() -> void:
 		else:
 			_check(false, "azione per acquistare un distributore dal magazzino")
 	_check_starter_budget(game)
+	_check_transfer_ui(app, game)
 	for suffix in ["", ".tmp", ".bak"]:
 		var path := SaveSystem.save_path + String(suffix)
 		if FileAccess.file_exists(path):
@@ -230,6 +231,100 @@ func _check_starter_budget(game: Node) -> void:
 	_check(is_equal_approx(float(game.location_finances("gym")["stock_cost"]), GameData.MACHINE_CAPACITY * 0.25)
 			and is_equal_approx(game.hq_cost_7d(), 27.0) and game.cash >= 308.0,
 			"il budget copre rifornimento automatico d'acqua e costi del primo giorno")
+
+
+# Issue #44: trasferimento sede dal modal del lotto (riepilogo con permuta e
+# conguaglio/rimborso, blocco verso sedi più piccole con elenco eccedenze,
+# conferma in due passaggi, conservazione di flotta/personale/tecnici/magazzino).
+func _check_transfer_ui(app: MainApp, game: Node) -> void:
+	game.start_new_game(12345)
+	game.cash = 5000.0
+	_check(game.buy_hq("hq_periferia"), "fixture trasferimento: sede periferica acquistata")
+	for i in range(3):
+		game.manage_hq("buy_van")
+	for i in range(4):
+		game.manage_hq("hire")
+	for i in range(3):
+		game.manage_hq("hire_tech")
+	for i in range(6):
+		game.manage_warehouse("buy")
+	app._on_hq_site_clicked("hq_centro")
+	_check(_has_label(app, "Trasferisci qui la sede"),
+			"il lotto libero propone il trasferimento della sede (issue #44)")
+	_check(_has_label(app, "Permuta Capannone periferico (70%): €336.00 · Nuova sede: €180.00 · Rimborso a tuo favore: €156.00"),
+			"il riepilogo mostra permuta e rimborso (issue #44)")
+	_check(_has_label(app, "Per trasferire qui riduci prima: 2 furgoni, 3 operatori, 2 tecnici, 4 distributori in magazzino"),
+			"il blocco verso una sede più piccola elenca le eccedenze (issue #44)")
+	var blocked := _button(app, "Trasferisci sede qui")
+	_check(blocked != null and blocked.disabled,
+			"verso una sede più piccola il trasferimento è disabilitato (issue #44)")
+	_check(game.hq_site_id == "hq_periferia", "il blocco non trasferisce la sede (issue #44)")
+	app._hide_modal()
+	# Riduce entro i limiti del Garage centrale (1 furgone, 1 operatore, 1 tecnico, 2 magazzino).
+	game.manage_hq("sell_van")
+	game.manage_hq("sell_van")
+	game.manage_hq("dismiss")
+	game.manage_hq("dismiss")
+	game.manage_hq("dismiss")
+	game.manage_hq("dismiss_tech")
+	game.manage_hq("dismiss_tech")
+	for i in range(4):
+		game.manage_warehouse("sell")
+	app._on_hq_site_clicked("hq_centro")
+	var go := _button(app, "Trasferisci sede qui")
+	_check(go != null and not go.disabled, "ridotte le eccedenze il trasferimento si abilita (issue #44)")
+	if go != null:
+		go.pressed.emit()
+	_check(_has_label(app, "Conferma trasferimento sede") and _button(app, "Conferma trasferimento") != null,
+			"il trasferimento richiede conferma (issue #44)")
+	var cancel := _button(app, "Annulla")
+	if cancel != null:
+		cancel.pressed.emit()
+	_check(game.hq_site_id == "hq_periferia" and _button(app, "Trasferisci sede qui") != null,
+			"annullare non trasferisce la sede (issue #44)")
+	go = _button(app, "Trasferisci sede qui")
+	if go != null:
+		go.pressed.emit()
+	var cash_before := float(game.cash)
+	var confirm := _button(app, "Conferma trasferimento")
+	if confirm != null:
+		confirm.pressed.emit()
+	_check(game.hq_site_id == "hq_centro" and is_equal_approx(game.cash, cash_before + 156.0),
+			"il trasferimento verso una sede più piccola accredita il rimborso (issue #44)")
+	_check(game.hq_vehicles == 1 and game.hq_staff == 1 and game.hq_technicians == 1 and game.hq_machines == 2,
+			"il trasferimento conserva flotta, personale, tecnici e magazzino (issue #44)")
+	_check(_has_label(app, "La tua sede"), "dopo il trasferimento il lotto è la sede attuale (issue #44)")
+	# Upgrade Garage → Quartiere: conguaglio 400 − 126 = 274.
+	app._hide_modal()
+	game.cash = 1000.0
+	app._on_hq_site_clicked("hq_quartiere")
+	_check(_has_label(app, "Permuta Garage centrale (70%): €126.00 · Nuova sede: €400.00 · Conguaglio da pagare: €274.00"),
+			"il riepilogo mostra il conguaglio (issue #44)")
+	var up := _button(app, "Trasferisci sede qui")
+	_check(up != null and not up.disabled, "si può salire a una sede più grande (issue #44)")
+	if up != null:
+		up.pressed.emit()
+	confirm = _button(app, "Conferma trasferimento")
+	var cash_up := float(game.cash)
+	if confirm != null:
+		confirm.pressed.emit()
+	_check(game.hq_site_id == "hq_quartiere" and is_equal_approx(game.cash, cash_up - 274.0),
+			"il trasferimento addebita il conguaglio (issue #44)")
+	_check(game.hq_vehicles == 1 and game.hq_staff == 1 and game.hq_technicians == 1 and game.hq_machines == 2,
+			"l'upgrade conserva flotta, personale, tecnici e magazzino (issue #44)")
+	_check(not bool(game.hq_offer("hq_centro")["owned"]) and not bool(game.hq_offer("hq_centro")["can_buy"]),
+			"il vecchio lotto torna libero ma non acquistabile finché si possiede una sede (issue #44)")
+	# Conguaglio non coperto dalla cassa: pulsante disabilitato e motivo chiaro.
+	app._hide_modal()
+	game.cash = 100.0
+	app._on_hq_site_clicked("hq_periferia")
+	var due_up := 480.0 - 400.0 * GameData.HQ_RESALE_FRACTION
+	_check(_has_label(app, "Ti mancano €%.2f per il conguaglio." % (due_up - 100.0)),
+			"con cassa insufficiente il modal dice quanto manca per il conguaglio (issue #44)")
+	var poor := _button(app, "Trasferisci sede qui")
+	_check(poor != null and poor.disabled and game.hq_site_id == "hq_quartiere",
+			"conguaglio non coperto: trasferimento disabilitato e sede invariata (issue #44)")
+	app._hide_modal()
 
 
 func _button(app: MainApp, text: String) -> Button:

@@ -67,6 +67,19 @@ extends Node
 # (day, stops, missed con ragione in italiano, cost reale): è solo in
 # memoria, NON si persiste; si svuota con nuova partita, caricamento e
 # nei giorni senza sede, per non mostrare mai un riepilogo obsoleto.
+#
+# Trasferimento sede (issue #44): hq_offer(site_id) espande i campi per il
+# trasferimento (trade_in, transfer_due, excess, transfer_fits,
+# can_transfer) quando si possiede un'ALTRA sede; transfer_hq(site_id)
+# cambia lotto in un'unica operazione conservando flotta, personale,
+# tecnici, magazzino, priorità e distributori installati. Conguaglio =
+# prezzo nuova sede − 70% del prezzo della sede attuale (HQ_RESALE_FRACTION,
+# GameData): il valore di permuta è SOLO il lotto (furgoni/magazzino non
+# si vendono); se il 70% supera il prezzo la differenza entra in cassa.
+# Verso una sede più piccola il trasferimento è BLOCCATO finché le
+# eccedenze (furgoni/operatori/tecnici/magazzino) non sono ridotte:
+# nessuna azione distruttiva automatica. buy_hq resta possibile solo
+# senza sede. Nessun campo nuovo nello snapshot: SCHEMA_VERSION resta 1.
 # ---------------------------------------------------------------------------
 
 signal changed
@@ -883,6 +896,40 @@ func hq_offer(site_id: String) -> Dictionary:
 	if offer["owned"]:
 		offer["resale"] += hq_vehicles * GameData.VEHICLE_RESALE
 		offer["resale"] += hq_machines * GameData.MACHINE_WAREHOUSE_RESALE
+	# Trasferimento sede (issue #44): campi validi solo quando si possiede
+	# un'ALTRA sede e il lotto richiesto esiste (non è posseduto). Il valore
+	# di permuta è SOLO il lotto attuale (70% del prezzo): furgoni, personale,
+	# tecnici e magazzino NON si vendono e restano al giocatore.
+	#   trade_in      permuta del lotto attuale (0 senza sede / lotto posseduto);
+	#   transfer_due  conguaglio = prezzo nuova − trade_in (negativo = rimborso
+	#                 a favore del giocatore, che entra in cassa);
+	#   excess        eccedenze verso la nuova sede: max(0, posseduti - limiti),
+	#                 tutte a zero se la nuova sede è capiente;
+	#   transfer_fits tutte le eccedenze a zero;
+	#   can_transfer  possesso di una sede && lotto non posseduto && fits &&
+	#                 cassa sufficiente (cash >= max(0, transfer_due)).
+	var trade_in := 0.0
+	var transfer_due := 0.0
+	var excess := {"vehicles": 0, "staff": 0, "technicians": 0, "machines": 0}
+	var transfer_fits := false
+	var can_transfer := false
+	if not hq_site_id.is_empty() and not bool(offer["owned"]):
+		var current: Dictionary = GameData.HQ_SITES.get(hq_site_id, {})
+		if not current.is_empty():
+			trade_in = _round2(float(current["price"]) * GameData.HQ_RESALE_FRACTION)
+			transfer_due = _round2(float(site["price"]) - trade_in)
+			excess["vehicles"] = maxi(0, hq_vehicles - int(site["vehicles"]))
+			excess["staff"] = maxi(0, hq_staff - int(site["staff"]))
+			excess["technicians"] = maxi(0, hq_technicians - int(site["technicians"]))
+			excess["machines"] = maxi(0, hq_machines - int(site["storage"]))
+			transfer_fits = int(excess["vehicles"]) == 0 and int(excess["staff"]) == 0 \
+					and int(excess["technicians"]) == 0 and int(excess["machines"]) == 0
+			can_transfer = transfer_fits and cash >= maxf(0.0, transfer_due)
+	offer["trade_in"] = trade_in
+	offer["transfer_due"] = transfer_due
+	offer["excess"] = excess
+	offer["transfer_fits"] = transfer_fits
+	offer["can_transfer"] = can_transfer
 	return offer
 
 
@@ -912,6 +959,42 @@ func sell_hq(site_id: String) -> bool:
 	last_delivery_report = {}
 	cash += float(offer["resale"])
 	_log("Sede venduta: %s (+€%.2f)." % [offer["name"], offer["resale"]])
+	changed.emit()
+	return true
+
+
+# Trasferimento sede (issue #44): cambia lotto SENZA vendere flotta, personale,
+# tecnici e magazzino. Validazione atomica: se il trasferimento non è possibile
+# (nessuna sede, lotto sconosciuto o già posseduto, eccedenze verso una sede
+# più piccola, cassa insufficiente per il conguaglio) lo stato NON viene
+# toccato (neanche il log) e la funzione ritorna false. Se valido: la cassa
+# riceve il conguaglio (prezzo nuova sede − permuta del lotto attuale, vedi
+# hq_offer; negativo = rimborso a favore del giocatore), hq_site_id diventa il
+# nuovo lotto e il vecchio torna libero; restano invariati hq_vehicles,
+# hq_staff, hq_technicians, hq_machines, delivery_priorities,
+# last_delivery_report, distributori installati e concessioni. Dal giorno
+# successivo il giro automatico e RoutePlanner usano il nuovo depot
+# (parametrizzato su hq_site_id). Ritorna true solo se il trasferimento è
+# avvenuto (con "changed" emesso una volta).
+func transfer_hq(site_id: String) -> bool:
+	var offer := hq_offer(site_id)
+	if offer.is_empty() or not bool(offer["can_transfer"]):
+		return false
+	var old_name := ""
+	var old_site: Dictionary = GameData.HQ_SITES.get(hq_site_id, {})
+	if not old_site.is_empty():
+		old_name = String(old_site["name"])
+	var trade_in := float(offer["trade_in"])
+	var price := float(offer["price"])
+	# Conguaglio: la permuta del lotto attuale entra in cassa e il prezzo del
+	# nuovo lotto ne esce (arrotondamento a 2 decimali come la valuta).
+	cash = _round2(cash + trade_in - price)
+	hq_site_id = site_id
+	var due := float(offer["transfer_due"])
+	if due >= 0.0:
+		_log("Sede trasferita: %s → %s (conguaglio €%.2f)." % [old_name, offer["name"], due])
+	else:
+		_log("Sede trasferita: %s → %s (rimborso €%.2f)." % [old_name, offer["name"], -due])
 	changed.emit()
 	return true
 
