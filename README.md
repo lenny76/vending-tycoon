@@ -24,7 +24,7 @@ La build web è automatica: a ogni push su `main`, GitHub Actions esporta il gio
 - Dal menu scegli **Nuova partita** o **Continua**: il gioco salva automaticamente i progressi. Sul web, il salvataggio resta nel browser in cui hai giocato.
 - **Menu → Salva partita** conserva una copia manuale separata. **Carica salvataggio** riprende quella copia dopo conferma; **Continua** usa l’autosalvataggio.
 - **Impostazioni** raccoglie i volumi degli effetti. È accessibile anche durante la partita da **Menu → Impostazioni**.
-- Le nuove partite si svolgono nella città **128×80**, con due ponti e 24 lotti servibili. Le locazioni hanno ritmi settimanali diversi: il Mercato ha più passaggio nel fine settimana, Università e Fabbrica nei feriali.
+- Le nuove partite si svolgono nella città **128×104** (issue #26: più alta in verticale), con due ponti e 24 lotti servibili. Le locazioni hanno ritmi settimanali diversi: il Mercato ha più passaggio nel fine settimana, Università e Fabbrica nei feriali.
 - I **lotti edificabili** hanno un contorno tratteggiato. Clicca su uno per confrontare prezzo, mantenimento e posti per furgoni e operatori. Puoi acquistare una sede alla volta e rivenderla. Solo le coppie furgone–operatore riforniscono automaticamente i distributori.
 - La prima partita ti guida dalla concessione al primo giorno di vendite.
 - Click su un quartiere bloccato → **bando** (luoghi pubblici: asta a offerta libera — stabilisci tu il canone giornaliero e lo paghi se vinci — con requisiti di reputazione) o **accordo diretto** (luoghi privati: patto una tantum)

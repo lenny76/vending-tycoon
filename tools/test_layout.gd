@@ -2,7 +2,7 @@ extends SceneTree
 
 # ---------------------------------------------------------------------------
 # Test headless della generazione deterministica dei layout di mappa (v0.5.0)
-# e della città espansa 128×80 (v0.8.0, world_version 2; dalla v0.8.5 con la
+# e della città espansa 128×104 (issue #26: da 128×80; v0.8.0, world_version 2; dalla v0.8.5 con la
 # classificazione a zone dei blocchi urbani).
 # Eseguire con:
 #   godot --headless --path . -s tools/test_layout.gd
@@ -25,7 +25,7 @@ extends SceneTree
 # Copre (world_version 2 — città espansa):
 #  7. API unificata: generate_layout(seed, wv) == layout_for_seed(seed, wv);
 #     default world_version = 1; layout_for_seed(0, 2) NON è il legacy.
-#  8. Geometria fissa 128×80 (world 2048×1280 px), indipendente dal seme:
+#  8. Geometria fissa 128×104 (world 2048×1664 px; issue #26), indipendente dal seme:
 #     24 quartieri con id/nomi/Colori di DISTRICTS_V2 (i 6 legacy + i 6 di
 #     GameData.EXPANDED_LOCATIONS + i 12 lotti "quartiere" v0.9.0), fiume,
 #     esattamente 2 ponti che lo attraversano, strade locali mai sul fiume,
@@ -253,11 +253,11 @@ func _test_v2_api() -> void:
 
 
 func _test_v2_geometria() -> void:
-	print("-- v2: geometria fissa 128×80, fiume, ponti, 24 quartieri compatti --")
+	print("-- v2: geometria fissa 128×104, fiume, ponti, 24 quartieri compatti --")
 	var layout := MapData.expanded_layout()
-	# Dimensioni griglia/mondo.
-	_check(int(layout["grid_w"]) == 128 and int(layout["grid_h"]) == 80, "griglia 128×80 tile")
-	_check(int(layout["world_w"]) == 2048 and int(layout["world_h"]) == 1280, "mondo 2048×1280 px")
+	# Dimensioni griglia/mondo (issue #26: 128×104, 2048×1664 px).
+	_check(int(layout["grid_w"]) == 128 and int(layout["grid_h"]) == 104, "griglia 128×104 tile")
+	_check(int(layout["world_w"]) == 2048 and int(layout["world_h"]) == 1664, "mondo 2048×1664 px")
 	# Ventiquattro quartieri: id completi (6 legacy + 6 espansi + 12 lotti
 	# "quartiere" v0.9.0), nomi/colori fissi.
 	var expected_ids := ["station", "office", "hospital", "park", "school", "gym",
@@ -336,16 +336,16 @@ func _test_v2_geometria() -> void:
 				or int(west.size.y) != 8:
 			alleys_ok = false
 	_check(alleys_ok, "12 divisioni v0.8.0: vicolo di 1 tile tra metà ovest ed est (stessa fila/altezza)")
-	# Fiume: a tutta larghezza, 8 tile.
+	# Fiume: a tutta larghezza, 8 tile (issue #26: righe 48..55).
 	var river: Rect2 = layout["river"]
 	_check(river == MapData.RIVER_V2 and int(river.size.x) == 128 and int(river.size.y) == 8,
-			"fiume Rect2(0,36,128,8)")
+			"fiume Rect2(0,48,128,8)")
 	# Ponti: esattamente 2, verticali, pieni altezza, attraversano il fiume.
 	var bridges: Array = layout["bridges"]
 	_check(bridges.size() == 2, "esattamente 2 ponti (trovati %d)" % bridges.size())
 	for b in bridges:
 		var bridge: Rect2 = b
-		_check(int(bridge.size.x) == 2 and int(bridge.size.y) == 80,
+		_check(int(bridge.size.x) == 2 and int(bridge.size.y) == 104,
 				"ponte largo 2 tile e pieno altezza: %s" % str(bridge))
 		_check(_strict_overlap(bridge, river), "ponte %s attraversa il fiume" % str(bridge))
 	# Strade locali (indici 2..7) mai sul fiume.
@@ -458,7 +458,7 @@ func _test_v2_validatore_negativo() -> void:
 	print("-- v2: validatore, layout manomatti segnalati --")
 	# Quartiere che attraversa un viale.
 	var l1 := MapData.expanded_layout()
-	l1["districts"][0]["rect"] = Rect2(0, 17, 10, 6)  # sopra il viale nord (y 18..20)
+	l1["districts"][0]["rect"] = Rect2(0, 29, 10, 6)  # sopra il viale nord (y 30..32)
 	_check(_has_error(l1, "sovrapposto alla strada"), "v2: quartiere sul viale: errore di sovrapposizione")
 	# Id sconosciuto per la città espansa.
 	var l2 := MapData.expanded_layout()
@@ -491,7 +491,7 @@ func _test_v2_validatore_negativo() -> void:
 	_check(_has_error(l8, "pieno altezza"), "v2: ponte alto 36 tile: errore 'pieno altezza'")
 	# Blocco urbano sovrapposto a un quartiere.
 	var l9 := MapData.expanded_layout()
-	l9["blocks"][0] = Rect2(10, 15, 10, 10)  # interseca 'station' (16,20,6,8), 'market' (7,20,7,8) e il viale nord
+	l9["blocks"][0] = Rect2(10, 30, 10, 10)  # interseca 'station' (16,32,6,8), 'market' (7,32,7,8) e il viale nord
 	_check(_has_error(l9, "blocco urbano"), "v2: blocco su quartiere: errore di sovrapposizione")
 	# Griglia sbagliata.
 	var l10 := MapData.expanded_layout()
@@ -527,11 +527,12 @@ func _test_v2_validatore_negativo() -> void:
 	_check(_has_error(l17, "sovrapposto al quartiere"), "v2: lotto sede su quartiere: errore di sovrapposizione")
 	# Sovrapposizione con una strada.
 	var l18 := MapData.expanded_layout()
-	l18["hq_sites"][0]["rect"] = Rect2(58, 28, 26, 8)  # tocca la strada locale x=58..60
+	l18["hq_sites"][0]["rect"] = Rect2(58, 41, 4, 6)  # tocca la strada locale x=58..60
 	_check(_has_error(l18, "sovrapposto alla strada"), "v2: lotto sede su strada: errore di sovrapposizione")
-	# Lotto non adiacente a nessuna strada (in mezzo alle fasce centrali).
+	# Lotto non adiacente a nessuna strada (in mezzo alla fascia nord, lontano
+	# da strade locali, ponti e viale: distanza 4 tile dal ponte ovest).
 	var l19 := MapData.expanded_layout()
-	l19["hq_sites"][0]["rect"] = Rect2(40, 28, 12, 8)
+	l19["hq_sites"][0]["rect"] = Rect2(36, 6, 12, 8)
 	_check(_has_error(l19, "non adiacente a una strada"), "v2: lotto sede isolato: errore 'non adiacente'")
 	# Due lotti sede sovrapposti fra loro.
 	var l20 := MapData.expanded_layout()
@@ -617,9 +618,10 @@ func _test_v2_zone_blocchi() -> void:
 			if _rect_dist(br, factory) <= MapData.ADJACENT_MAX:
 				ind_factory_ok = true
 		elif z == "commercial":
-			if c.y < 23.0:
+			# Quote della mappa 128×104 (issue #26): fasce a center y 15/44/60/89.
+			if c.y < 30.0:
 				com_bands["nord"] = true
-			elif c.y < 40.0:
+			elif c.y < 52.0:
 				com_bands["media"] = true
 			else:
 				com_bands["sponda"] = true
@@ -698,36 +700,38 @@ func _test_geometria_snapshot() -> void:
 			v1_lots_ok = false
 	_check(v1_roads_ok, "v1: ROADS invariato (snapshot esatto)")
 	_check(v1_lots_ok, "v1: 6 lotti legacy invariati (snapshot esatto)")
-	# v2: 24 blocchi urbani contro i letterali di BLOCKS_V2.
+	# v2: 24 blocchi urbani contro i letterali di BLOCKS_V2 (issue #26: fascia
+	# nord e sud alte 30 tile, fasce attorno al fiume 8 tile).
 	var blk_expected := [
-		Rect2(0, 0, 14, 18), Rect2(16, 0, 14, 18), Rect2(32, 0, 26, 18),
-		Rect2(60, 0, 26, 18), Rect2(88, 0, 18, 18), Rect2(108, 0, 20, 18),
-		Rect2(0, 28, 14, 8), Rect2(16, 28, 14, 8), Rect2(32, 28, 26, 8),
-		Rect2(70, 28, 16, 8), Rect2(88, 28, 18, 8), Rect2(118, 28, 10, 8),
-		Rect2(0, 44, 14, 8), Rect2(16, 44, 14, 8), Rect2(32, 44, 16, 8),
-		Rect2(60, 44, 26, 8), Rect2(88, 44, 18, 8), Rect2(108, 44, 20, 8),
-		Rect2(0, 62, 14, 18), Rect2(16, 62, 14, 18), Rect2(32, 62, 26, 18),
-		Rect2(60, 62, 26, 18), Rect2(88, 62, 18, 18), Rect2(108, 62, 20, 18),
+		Rect2(0, 0, 14, 30), Rect2(16, 0, 14, 30), Rect2(32, 0, 26, 30),
+		Rect2(60, 0, 26, 30), Rect2(88, 0, 18, 30), Rect2(108, 0, 20, 30),
+		Rect2(0, 40, 14, 8), Rect2(16, 40, 14, 8), Rect2(32, 40, 26, 8),
+		Rect2(70, 40, 16, 8), Rect2(88, 40, 18, 8), Rect2(118, 40, 10, 8),
+		Rect2(0, 56, 14, 8), Rect2(16, 56, 14, 8), Rect2(32, 56, 16, 8),
+		Rect2(60, 56, 26, 8), Rect2(88, 56, 18, 8), Rect2(108, 56, 20, 8),
+		Rect2(0, 74, 14, 30), Rect2(16, 74, 14, 30), Rect2(32, 74, 26, 30),
+		Rect2(60, 74, 26, 30), Rect2(88, 74, 18, 30), Rect2(108, 74, 20, 30),
 	]
 	var blocks_ok := MapData.BLOCKS_V2.size() == blk_expected.size()
 	for i in range(mini(MapData.BLOCKS_V2.size(), blk_expected.size())):
 		if MapData.BLOCKS_V2[i] != blk_expected[i]:
 			blocks_ok = false
 	_check(blocks_ok, "v2: 24 blocchi urbani invariati (snapshot esatto)")
-	# v2: 24 lotti quartiere contro i letterali di DISTRICTS_V2.
+	# v2: 24 lotti quartiere contro i letterali di DISTRICTS_V2 (issue #26:
+	# fascia nord y 32, fascia sud y 64).
 	var lots_expected := {
-		"station": Rect2(16, 20, 6, 8), "office": Rect2(32, 20, 12, 8),
-		"hospital": Rect2(60, 20, 12, 8), "park": Rect2(0, 20, 6, 8),
-		"school": Rect2(88, 20, 8, 8), "gym": Rect2(108, 20, 9, 8),
-		"supermarket": Rect2(0, 52, 6, 8), "stadium": Rect2(16, 52, 6, 8),
-		"university": Rect2(32, 52, 12, 8), "factory": Rect2(60, 52, 12, 8),
-		"mall": Rect2(88, 52, 8, 8), "bus_terminal": Rect2(108, 52, 9, 8),
-		"market": Rect2(7, 20, 7, 8), "clinic": Rect2(23, 20, 7, 8),
-		"library": Rect2(45, 20, 13, 8), "museum": Rect2(73, 20, 13, 8),
-		"sports_center": Rect2(97, 20, 9, 8), "bakery": Rect2(118, 20, 10, 8),
-		"cinema": Rect2(7, 52, 7, 8), "workshop": Rect2(23, 52, 7, 8),
-		"swimming_pool": Rect2(45, 52, 13, 8), "post_office": Rect2(73, 52, 13, 8),
-		"hotel": Rect2(97, 52, 9, 8), "coworking": Rect2(118, 52, 10, 8),
+		"station": Rect2(16, 32, 6, 8), "office": Rect2(32, 32, 12, 8),
+		"hospital": Rect2(60, 32, 12, 8), "park": Rect2(0, 32, 6, 8),
+		"school": Rect2(88, 32, 8, 8), "gym": Rect2(108, 32, 9, 8),
+		"supermarket": Rect2(0, 64, 6, 8), "stadium": Rect2(16, 64, 6, 8),
+		"university": Rect2(32, 64, 12, 8), "factory": Rect2(60, 64, 12, 8),
+		"mall": Rect2(88, 64, 8, 8), "bus_terminal": Rect2(108, 64, 9, 8),
+		"market": Rect2(7, 32, 7, 8), "clinic": Rect2(23, 32, 7, 8),
+		"library": Rect2(45, 32, 13, 8), "museum": Rect2(73, 32, 13, 8),
+		"sports_center": Rect2(97, 32, 9, 8), "bakery": Rect2(118, 32, 10, 8),
+		"cinema": Rect2(7, 64, 7, 8), "workshop": Rect2(23, 64, 7, 8),
+		"swimming_pool": Rect2(45, 64, 13, 8), "post_office": Rect2(73, 64, 13, 8),
+		"hotel": Rect2(97, 64, 9, 8), "coworking": Rect2(118, 64, 10, 8),
 	}
 	var lots_ok := MapData.DISTRICTS_V2.size() == lots_expected.size()
 	for d in MapData.DISTRICTS_V2:
@@ -735,32 +739,33 @@ func _test_geometria_snapshot() -> void:
 		if not lots_expected.has(lid) or d["rect"] != lots_expected[lid]:
 			lots_ok = false
 	_check(lots_ok, "v2: 24 lotti quartiere invariati (snapshot esatto)")
-	# v2: fiume, ponti, viali, strade locali e 3 lotti sede.
+	# v2: fiume, ponti, viali, strade locali e 3 lotti sede (issue #26: mappa
+	# 128×104 — fiume a y 48, viali a y 30/72, locali lunghe 48 tile).
 	var roads_expected := [
-		Rect2(0, 18, 128, 2), Rect2(0, 60, 128, 2),
-		Rect2(14, 0, 2, 36), Rect2(58, 0, 2, 36), Rect2(106, 0, 2, 36),
-		Rect2(14, 44, 2, 36), Rect2(58, 44, 2, 36), Rect2(106, 44, 2, 36),
-		Rect2(30, 0, 2, 80), Rect2(86, 0, 2, 80),
+		Rect2(0, 30, 128, 2), Rect2(0, 72, 128, 2),
+		Rect2(14, 0, 2, 48), Rect2(58, 0, 2, 48), Rect2(106, 0, 2, 48),
+		Rect2(14, 56, 2, 48), Rect2(58, 56, 2, 48), Rect2(106, 56, 2, 48),
+		Rect2(30, 0, 2, 104), Rect2(86, 0, 2, 104),
 	]
 	var roads_ok := MapData.ROADS_V2.size() == roads_expected.size()
 	for i in range(mini(MapData.ROADS_V2.size(), roads_expected.size())):
 		if MapData.ROADS_V2[i] != roads_expected[i]:
 			roads_ok = false
-	var landmarks_ok := MapData.RIVER_V2 == Rect2(0, 36, 128, 8) \
-			and MapData.BRIDGE_W_V2 == Rect2(30, 0, 2, 80) \
-			and MapData.BRIDGE_E_V2 == Rect2(86, 0, 2, 80) \
-			and MapData.ARTERY_N_V2 == Rect2(0, 18, 128, 2) \
-			and MapData.ARTERY_S_V2 == Rect2(0, 60, 128, 2) \
-			and MapData.GRID_W2 == 128 and MapData.GRID_H2 == 80
-	var hq_expected := {"hq_centro": Rect2(60, 29, 10, 6),
-			"hq_quartiere": Rect2(48, 45, 10, 6), "hq_periferia": Rect2(108, 29, 10, 6)}
+	var landmarks_ok := MapData.RIVER_V2 == Rect2(0, 48, 128, 8) \
+			and MapData.BRIDGE_W_V2 == Rect2(30, 0, 2, 104) \
+			and MapData.BRIDGE_E_V2 == Rect2(86, 0, 2, 104) \
+			and MapData.ARTERY_N_V2 == Rect2(0, 30, 128, 2) \
+			and MapData.ARTERY_S_V2 == Rect2(0, 72, 128, 2) \
+			and MapData.GRID_W2 == 128 and MapData.GRID_H2 == 104
+	var hq_expected := {"hq_centro": Rect2(60, 41, 10, 6),
+			"hq_quartiere": Rect2(48, 57, 10, 6), "hq_periferia": Rect2(108, 41, 10, 6)}
 	var hq_ok := MapData.HQ_SITES_V2.size() == hq_expected.size()
 	for s in MapData.HQ_SITES_V2:
 		var sid := String(s["id"])
 		if not hq_expected.has(sid) or s["rect"] != hq_expected[sid]:
 			hq_ok = false
 	_check(roads_ok, "v2: 10 strade invariate (snapshot esatto)")
-	_check(landmarks_ok, "v2: fiume, ponti, viali e griglia invariati")
+	_check(landmarks_ok, "v2: fiume, ponti, viali e griglia coerenti con la 128×104 (issue #26)")
 	_check(hq_ok, "v2: 3 lotti sede invariati (snapshot esatto)")
 	# Il layout espanso resta valido dopo l'introduzione delle zone.
 	_check(MapData.layout_errors(MapData.expanded_layout()).is_empty(),

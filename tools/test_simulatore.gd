@@ -37,8 +37,9 @@ func _run() -> void:
 	app._start_new_game()
 	_check(app.playing and game.world_version == 2 and game.locations.size() == 24, "nuova partita: ventiquattro strutture")
 	var map = app.city_map
-	_check(map._layout["grid_w"] == 128 and map._layout["grid_h"] == 80 \
-			and map.camera.position == Vector2(1024, 640), "la camera si centra sulla nuova griglia")
+	_check(map._layout["grid_w"] == MapData.GRID_W2 and map._layout["grid_h"] == MapData.GRID_H2 \
+			and map.camera.position == Vector2(MapData.WORLD_W2 / 2.0, MapData.WORLD_H2 / 2.0),
+			"la camera si centra sulla nuova griglia (128×104, issue #26)")
 	var viewport_center := root.get_visible_rect().size / 2.0
 	map._zoom_at(viewport_center, 1.8)
 	for location in game.locations:
@@ -150,7 +151,8 @@ func _run() -> void:
 	var fit_view: Rect2 = map.camera_world_view()
 	for step in range(8):
 		app.map_zoom_in.pressed.emit()
-		if map.camera_world_view().size.x < 2048.0 and map.camera_world_view().size.y < 1280.0:
+		if map.camera_world_view().size.x < float(MapData.WORLD_W2) \
+				and map.camera_world_view().size.y < float(MapData.WORLD_H2):
 			break
 	var zoom_view: Rect2 = map.camera_world_view()
 	_check(map.camera.zoom.x > fit and zoom_view.size.y < fit_view.size.y, "pulsante + restringe il riquadro di vista")
@@ -158,12 +160,13 @@ func _run() -> void:
 	_check(app.minimap_panel.visible and mini.has_area(), "minimappa visibile durante la partita")
 	app.minimap_view._navigate(mini.position + mini.size * 0.95)
 	var camera_center: Vector2 = map.camera.position
-	_check(camera_center.x > 1024.0 and camera_center.y > 640.0,
+	_check(camera_center.x > MapData.WORLD_W2 / 2.0 and camera_center.y > MapData.WORLD_H2 / 2.0,
 			"la minimappa permette di spostarsi su entrambi gli assi (centro %s, vista %s)" % [camera_center, zoom_view.size])
 	app.map_zoom_out.pressed.emit()
 	_check(map.camera_world_view().size.x > zoom_view.size.x, "pulsante − mostra più mappa")
 	app.map_zoom_reset.pressed.emit()
-	_check(map.camera.position.is_equal_approx(Vector2(1024, 640)), "Centra ripristina la vista iniziale")
+	_check(map.camera.position.is_equal_approx(Vector2(MapData.WORLD_W2 / 2.0, MapData.WORLD_H2 / 2.0)),
+			"Centra ripristina la vista iniziale")
 	_test_manual_save(app, game)
 	app._layout_responsive(Vector2(390, 844))
 	_check(app.guide_label.get_theme_font_size("font_size") >= 18 \

@@ -3,7 +3,7 @@ extends RefCounted
 
 # ---------------------------------------------------------------------------
 # Mappa della città — layout predefinito/legacy + generazione deterministica
-# dei layout alternativi dal seme di partita (v0.5.0) + città espansa 128×80
+# dei layout alternativi dal seme di partita (v0.5.0) + città espansa 128×104
 # (v0.8.0, world_version 2).
 # Tutte le coordinate sono in TILE (unità mondo); CityMap le moltiplica per TILE.
 #
@@ -29,7 +29,7 @@ extends RefCounted
 #                sede; ogni lotto v0.8.0 è stato ridotto alla sua metà ovest
 #                (vicolo di 1 tile) e la metà est è un nuovo lotto.
 #   "grid_w"/"grid_h"/"world_w"/"world_h": dimensioni della griglia (tile) e
-#                del mondo (px). v1: 64×40 / 1024×640; v2: 128×80 / 2048×1280.
+#                del mondo (px). v1: 64×40 / 1024×640; v2: 128×104 / 2048×1664.
 #   "world_version": 1 (legacy) oppure 2 (città espansa).
 #   Solo v2: "river" (Rect2 fiume), "bridges" (Array di 2 Rect2), "blocks"
 #                (Array di Rect2 — blocchi urbani interni decorativi, zona
@@ -40,7 +40,7 @@ extends RefCounted
 #
 # Invarianti garantite per OGNI layout (verificate da layout_errors/
 # validate_layout, version-aware):
-#   - griglia immutata (64×40 in v1, 128×80 in v2); tutte le figure dentro la
+#   - griglia immutata (64×40 in v1, 128×104 in v2); tutte le figure dentro la
 #     griglia, coordinate intere, strade allineate agli assi e larghe 2 tile;
 #   - quartieri: rettangoli non sovrapposti tra loro, alle strade, (v2) al
 #     fiume e ai blocchi urbani; (v2: ogni lotto è una striscia di 8 tile che
@@ -119,7 +119,7 @@ const PRODUCT_COL := {
 }
 
 # --- Città espansa (v0.8.0, world_version = 2) --------------------------------
-# Griglia FISSA 128×80 tile (il seme non varia la geometria v2: solo i dettagli
+# Griglia FISSA 128×104 tile (issue #26: da 128×80; il seme non varia la geometria v2: solo i dettagli
 # cosmetici — luci delle finestre, tessuto urbano — che CityMap genera dal
 # seme di partita). Piano urbano: fiume orizzontale attraversato da due ponti,
 # due viali assiali (nord/sud) e sei strade locali verticali; ventiquattro
@@ -132,22 +132,27 @@ const PRODUCT_COL := {
 # Ordine delle strade: i due viali per primi — pad_for_in risolve i pareggi
 # di distanza prendendo la prima strada, e così i pad dei distributori si
 # affacciano sempre su un viale.
+# Issue #26 (mappa più alta): griglia estesa in verticale da 128×80 a 128×104
+# tile (+30%): le fasce urbane di bordo passano da 18 a 30 tile (più respiro a
+# nord e sud), mentre fasce dei quartieri (8 tile), fiume (8) e viali restano
+# della stessa misura. Larghezza e colonne x invariate: tutti i quartieri
+# restano con gli stessi id e le stesse larghezze (pad e slot invariati).
 const GRID_W2 := 128                 # mappa v2 in tile — larghezza
-const GRID_H2 := 80                  # mappa v2 in tile — altezza
+const GRID_H2 := 104                 # mappa v2 in tile — altezza (issue #26: da 80)
 const WORLD_W2 := TILE * GRID_W2     # 2048
-const WORLD_H2 := TILE * GRID_H2     # 1280
+const WORLD_H2 := TILE * GRID_H2     # 1664
 
-const RIVER_V2 := Rect2(0, 36, GRID_W2, 8)        # fiume: righe 36..43
+const RIVER_V2 := Rect2(0, 48, GRID_W2, 8)        # fiume: righe 48..55
 const BRIDGE_W_V2 := Rect2(30, 0, 2, GRID_H2)     # ponte ovest
 const BRIDGE_E_V2 := Rect2(86, 0, 2, GRID_H2)     # ponte est
-const ARTERY_N_V2 := Rect2(0, 18, GRID_W2, 2)     # viale nord
-const ARTERY_S_V2 := Rect2(0, 60, GRID_W2, 2)     # viale sud
+const ARTERY_N_V2 := Rect2(0, 30, GRID_W2, 2)     # viale nord
+const ARTERY_S_V2 := Rect2(0, 72, GRID_W2, 2)     # viale sud
 
 const ROADS_V2 := [
 	ARTERY_N_V2,                                     # 0: viale nord
 	ARTERY_S_V2,                                     # 1: viale sud
-	Rect2(14, 0, 2, 36), Rect2(58, 0, 2, 36), Rect2(106, 0, 2, 36),   # locali nord
-	Rect2(14, 44, 2, 36), Rect2(58, 44, 2, 36), Rect2(106, 44, 2, 36), # locali sud
+	Rect2(14, 0, 2, 48), Rect2(58, 0, 2, 48), Rect2(106, 0, 2, 48),   # locali nord (0..48)
+	Rect2(14, 56, 2, 48), Rect2(58, 56, 2, 48), Rect2(106, 56, 2, 48), # locali sud (56..104)
 	BRIDGE_W_V2,                                     # 8: ponte ovest
 	BRIDGE_E_V2,                                     # 9: ponte est
 ]
@@ -163,15 +168,17 @@ const ROADS_V2 := [
 # industriale sud-est/Fabbrica, verde cuscinetto tra i gruppi.
 # Le colonne dei tre lotti sede (HQ_SITES_V2) restano libere dal tessuto: i
 # lotti si leggono come vuoti "pronti a costruire" nel mezzo della città.
+# Issue #26: le due fasce di bordo (nord y 0..30, sud y 74..104) sono alte 30
+# tile; le fasce attorno al fiume restano di 8 tile (y 40..48 e 56..64).
 const BLOCKS_V2 := [
-	Rect2(0, 0, 14, 18), Rect2(16, 0, 14, 18), Rect2(32, 0, 26, 18),
-	Rect2(60, 0, 26, 18), Rect2(88, 0, 18, 18), Rect2(108, 0, 20, 18),
-	Rect2(0, 28, 14, 8), Rect2(16, 28, 14, 8), Rect2(32, 28, 26, 8),
-	Rect2(70, 28, 16, 8), Rect2(88, 28, 18, 8), Rect2(118, 28, 10, 8),
-	Rect2(0, 44, 14, 8), Rect2(16, 44, 14, 8), Rect2(32, 44, 16, 8),
-	Rect2(60, 44, 26, 8), Rect2(88, 44, 18, 8), Rect2(108, 44, 20, 8),
-	Rect2(0, 62, 14, 18), Rect2(16, 62, 14, 18), Rect2(32, 62, 26, 18),
-	Rect2(60, 62, 26, 18), Rect2(88, 62, 18, 18), Rect2(108, 62, 20, 18),
+	Rect2(0, 0, 14, 30), Rect2(16, 0, 14, 30), Rect2(32, 0, 26, 30),
+	Rect2(60, 0, 26, 30), Rect2(88, 0, 18, 30), Rect2(108, 0, 20, 30),
+	Rect2(0, 40, 14, 8), Rect2(16, 40, 14, 8), Rect2(32, 40, 26, 8),
+	Rect2(70, 40, 16, 8), Rect2(88, 40, 18, 8), Rect2(118, 40, 10, 8),
+	Rect2(0, 56, 14, 8), Rect2(16, 56, 14, 8), Rect2(32, 56, 16, 8),
+	Rect2(60, 56, 26, 8), Rect2(88, 56, 18, 8), Rect2(108, 56, 20, 8),
+	Rect2(0, 74, 14, 30), Rect2(16, 74, 14, 30), Rect2(32, 74, 26, 30),
+	Rect2(60, 74, 26, 30), Rect2(88, 74, 18, 30), Rect2(108, 74, 20, 30),
 ]
 
 # Zone dei blocchi urbani della città espansa (v0.8.5): ogni blocco di
@@ -198,37 +205,38 @@ const BLOCK_ZONES_V2 := ["residential", "commercial", "industrial", "green"]
 # stato diviso a metà — la metà OVEST tiene il vecchio id, un vicolo di 1 tile
 # separa le metà e la metà EST diventa un nuovo lotto (gruppo nord poi sud, da
 # ovest a est). Geometria compatta: strisce di 8 tile che toccano un viale
-# assiale (nord y 20..27, sud y 52..59) — entrambe le metà tengono l'altezza
-# della striscia, così restano affacciate al viale (pad 3×2 valido). Niente più
-# lastre di pieno blocco: la città si legge da lontano e i lotti cliccabili si
-# restringono.
+# assiale (issue #26: nord y 32..39, sud y 64..71) — entrambe le metà tengono
+# l'altezza della striscia, così restano affacciate al viale (pad 3×2 valido).
+# Niente più lastre di pieno blocco: la città si legge da lontano e i lotti
+# cliccabili si restringono. Tutte le x e le larghezze sono invariate rispetto
+# alla v2 128×80: con la mappa più alta cambia solo la y.
 const DISTRICTS_V2 := [
-	{"id": "station",       "name": "Stazione",           "rect": Rect2(16, 20, 6, 8),  "color": Color8(92, 122, 162)},
-	{"id": "office",        "name": "Ufficio",            "rect": Rect2(32, 20, 12, 8), "color": Color8(152, 132, 102)},
-	{"id": "hospital",      "name": "Ospedale",           "rect": Rect2(60, 20, 12, 8), "color": Color8(150, 190, 212)},
-	{"id": "park",          "name": "Parco",              "rect": Rect2(0, 20, 6, 8),   "color": Color8(72, 152, 82)},
-	{"id": "school",        "name": "Scuola",             "rect": Rect2(88, 20, 8, 8),  "color": Color8(202, 122, 72)},
-	{"id": "gym",           "name": "Palestra",           "rect": Rect2(108, 20, 9, 8), "color": Color8(162, 112, 182)},
-	{"id": "supermarket",   "name": "Supermercato",       "rect": Rect2(0, 52, 6, 8),   "color": Color8(228, 180, 72)},
-	{"id": "stadium",       "name": "Stadio",             "rect": Rect2(16, 52, 6, 8),  "color": Color8(84, 190, 140)},
-	{"id": "university",    "name": "Università",         "rect": Rect2(32, 52, 12, 8), "color": Color8(92, 92, 168)},
-	{"id": "factory",       "name": "Fabbrica",           "rect": Rect2(60, 52, 12, 8), "color": Color8(150, 152, 160)},
-	{"id": "mall",          "name": "Centro commerciale", "rect": Rect2(88, 52, 8, 8),  "color": Color8(88, 180, 190)},
-	{"id": "bus_terminal",  "name": "Autostazione",       "rect": Rect2(108, 52, 9, 8), "color": Color8(210, 110, 90)},
+	{"id": "station",       "name": "Stazione",           "rect": Rect2(16, 32, 6, 8),  "color": Color8(92, 122, 162)},
+	{"id": "office",        "name": "Ufficio",            "rect": Rect2(32, 32, 12, 8), "color": Color8(152, 132, 102)},
+	{"id": "hospital",      "name": "Ospedale",           "rect": Rect2(60, 32, 12, 8), "color": Color8(150, 190, 212)},
+	{"id": "park",          "name": "Parco",              "rect": Rect2(0, 32, 6, 8),   "color": Color8(72, 152, 82)},
+	{"id": "school",        "name": "Scuola",             "rect": Rect2(88, 32, 8, 8),  "color": Color8(202, 122, 72)},
+	{"id": "gym",           "name": "Palestra",           "rect": Rect2(108, 32, 9, 8), "color": Color8(162, 112, 182)},
+	{"id": "supermarket",   "name": "Supermercato",       "rect": Rect2(0, 64, 6, 8),   "color": Color8(228, 180, 72)},
+	{"id": "stadium",       "name": "Stadio",             "rect": Rect2(16, 64, 6, 8),  "color": Color8(84, 190, 140)},
+	{"id": "university",    "name": "Università",         "rect": Rect2(32, 64, 12, 8), "color": Color8(92, 92, 168)},
+	{"id": "factory",       "name": "Fabbrica",           "rect": Rect2(60, 64, 12, 8), "color": Color8(150, 152, 160)},
+	{"id": "mall",          "name": "Centro commerciale", "rect": Rect2(88, 64, 8, 8),  "color": Color8(88, 180, 190)},
+	{"id": "bus_terminal",  "name": "Autostazione",       "rect": Rect2(108, 64, 9, 8), "color": Color8(210, 110, 90)},
 	# Lotti "quartiere" — metà est della divisione (nord, ovest→est).
-	{"id": "market",        "name": "Mercato",            "rect": Rect2(7, 20, 7, 8),   "color": Color8(224, 148, 88)},
-	{"id": "clinic",        "name": "Clinica",            "rect": Rect2(23, 20, 7, 8),  "color": Color8(200, 224, 236)},
-	{"id": "library",       "name": "Biblioteca",         "rect": Rect2(45, 20, 13, 8), "color": Color8(108, 96, 172)},
-	{"id": "museum",        "name": "Museo",              "rect": Rect2(73, 20, 13, 8), "color": Color8(200, 176, 116)},
-	{"id": "sports_center", "name": "Palazzetto",         "rect": Rect2(97, 20, 9, 8),  "color": Color8(96, 172, 222)},
-	{"id": "bakery",        "name": "Panificio",          "rect": Rect2(118, 20, 10, 8), "color": Color8(236, 204, 148)},
+	{"id": "market",        "name": "Mercato",            "rect": Rect2(7, 32, 7, 8),   "color": Color8(224, 148, 88)},
+	{"id": "clinic",        "name": "Clinica",            "rect": Rect2(23, 32, 7, 8),  "color": Color8(200, 224, 236)},
+	{"id": "library",       "name": "Biblioteca",         "rect": Rect2(45, 32, 13, 8), "color": Color8(108, 96, 172)},
+	{"id": "museum",        "name": "Museo",              "rect": Rect2(73, 32, 13, 8), "color": Color8(200, 176, 116)},
+	{"id": "sports_center", "name": "Palazzetto",         "rect": Rect2(97, 32, 9, 8),  "color": Color8(96, 172, 222)},
+	{"id": "bakery",        "name": "Panificio",          "rect": Rect2(118, 32, 10, 8), "color": Color8(236, 204, 148)},
 	# Lotti "quartiere" — metà est della divisione (sud, ovest→est).
-	{"id": "cinema",        "name": "Cinema",             "rect": Rect2(7, 52, 7, 8),   "color": Color8(124, 84, 156)},
-	{"id": "workshop",      "name": "Officina",           "rect": Rect2(23, 52, 7, 8),  "color": Color8(104, 112, 124)},
-	{"id": "swimming_pool", "name": "Piscina",            "rect": Rect2(45, 52, 13, 8), "color": Color8(108, 216, 236)},
-	{"id": "post_office",   "name": "Posta",              "rect": Rect2(73, 52, 13, 8), "color": Color8(198, 88, 96)},
-	{"id": "hotel",         "name": "Albergo",            "rect": Rect2(97, 52, 9, 8),  "color": Color8(216, 148, 176)},
-	{"id": "coworking",     "name": "Coworking",          "rect": Rect2(118, 52, 10, 8), "color": Color8(148, 196, 108)},
+	{"id": "cinema",        "name": "Cinema",             "rect": Rect2(7, 64, 7, 8),   "color": Color8(124, 84, 156)},
+	{"id": "workshop",      "name": "Officina",           "rect": Rect2(23, 64, 7, 8),  "color": Color8(104, 112, 124)},
+	{"id": "swimming_pool", "name": "Piscina",            "rect": Rect2(45, 64, 13, 8), "color": Color8(108, 216, 236)},
+	{"id": "post_office",   "name": "Posta",              "rect": Rect2(73, 64, 13, 8), "color": Color8(198, 88, 96)},
+	{"id": "hotel",         "name": "Albergo",            "rect": Rect2(97, 64, 9, 8),  "color": Color8(216, 148, 176)},
+	{"id": "coworking",     "name": "Coworking",          "rect": Rect2(118, 64, 10, 8), "color": Color8(148, 196, 108)},
 ]
 
 # I tre lotti sede della città espansa: lotti edificabili cliccabili, in
@@ -239,11 +247,12 @@ const DISTRICTS_V2 := [
 # Dimensione compatta (10×6 tile); i ritagli attorno sono
 # riempiti di tessuto urbano (BLOCKS_V2). Geometria fissa come il resto di v2;
 # ogni lotto tocca una strada locale (distanza 0 ≤ ADJACENT_MAX) e non si
-# sovrappone a quartieri, strade, fiume o tessuto.
+# sovrappone a quartieri, strade, fiume o tessuto. Issue #26: y aggiornate
+# alla mappa 128×104 (una fascia centrale attorno al fiume: y 41..47 e 57..63).
 const HQ_SITES_V2 := [
-	{"id": "hq_centro",    "name": "Garage centrale",       "rect": Rect2(60, 29, 10, 6)},
-	{"id": "hq_quartiere", "name": "Deposito di quartiere", "rect": Rect2(48, 45, 10, 6)},
-	{"id": "hq_periferia", "name": "Capannone periferico",  "rect": Rect2(108, 29, 10, 6)},
+	{"id": "hq_centro",    "name": "Garage centrale",       "rect": Rect2(60, 41, 10, 6)},
+	{"id": "hq_quartiere", "name": "Deposito di quartiere", "rect": Rect2(48, 57, 10, 6)},
+	{"id": "hq_periferia", "name": "Capannone periferico",  "rect": Rect2(108, 41, 10, 6)},
 ]
 
 # --- Parametri della generazione deterministica (v0.5.0) ---------------------
@@ -287,7 +296,7 @@ static func district_by_id(id: String) -> Dictionary:
 #
 # world_version (v0.8.0, OPZIONALE — default 1 per i chiamanti esistenti):
 #  - 1 => generatore storico 64×40 (corpo invariato);
-#  - 2 => città espansa 128×80 a geometria fissa (vedi expanded_layout): il
+#  - 2 => città espansa 128×104 a geometria fissa (vedi expanded_layout): il
 #         seme non ne varia la geometria, solo i cosmetici gestiti da CityMap.
 static func layout_for_seed(s: int, world_version: int = 1) -> Dictionary:
 	if int(world_version) == 2:
@@ -406,12 +415,12 @@ static func legacy_layout() -> Dictionary:
 
 # Generatore di layout per (seme, versione del mondo): l'unico punto d'ingresso
 # raccomandato per codice nuovo. world_version 1 => generatore storico 64×40;
-# 2 => città espansa 128×80 (geometria fissa, il seme non la tocca).
+# 2 => città espansa 128×104 (geometria fissa, il seme non la tocca).
 static func generate_layout(seed: int, world_version: int = 1) -> Dictionary:
 	return layout_for_seed(seed, world_version)
 
 
-# Città espansa (world_version 2): piano urbano FISSO 128×80 — fiume, due
+# Città espansa (world_version 2): piano urbano FISSO 128×104 (issue #26) — fiume, due
 # ponti, viali assiali, sei strade locali, ventiquattro quartieri compatti,
 # tessuto urbano interno e tre lotti sede edificabili. Deterministico e
 # indipendente dal seme (la geometria è un piano progettato una volta; il seme
@@ -661,7 +670,7 @@ static func validate_layout(layout: Dictionary) -> bool:
 # Validazione completa di un layout: ritorna la lista (vuota se valida) degli
 # errori trovati, in italiano. Il validatore è VERSIONE-AWARE (v0.8.0): legge
 # "world_version" dal layout (default 1) e applica le regole della griglia
-# corrispondente (64×40 storico oppure 128×80 con fiume/ponti/viali).
+# corrispondente (64×40 storico oppure 128×104 con fiume/ponti/viali).
 # Copre gli invarianti del generatore v1:
 #   - chiavi "roads"/"districts" presenti e con il tipo giusto;
 #   - strade: Rect2 a coordinate intere, dentro la griglia, allineate agli
@@ -850,29 +859,30 @@ static func _hq_site_ref(id: String) -> Dictionary:
 # Ritorna una delle chiavi di BLOCK_ZONES_V2 ("residential", "commercial",
 # "industrial", "green"); un rect qualsiasi (anche fuori dalla griglia o
 # degenere) riceve comunque una chiave valida. Regole per fascia verticale
-# (centro y) e colonna (centro x):
-#   - fascia nord (y 0..18):    cx < 30 residenziale, altrimenti commerciale;
-#   - fascia media (y 28..36):  cx < 15 residenziale, cx < 30 verde
+# (centro y) e colonna (centro x), con le quote della mappa 128×104 (issue
+# #26: soglie da 30/52/74 tile; prima 23/40/56):
+#   - fascia nord (y 0..30):    cx < 30 residenziale, altrimenti commerciale;
+#   - fascia media (y 40..48):  cx < 15 residenziale, cx < 30 verde
 #                               (cuscinetto), altrimenti commerciale;
-#   - sponda sud (y 44..52):    cx < 15 residenziale, cx < 30 verde
+#   - sponda sud (y 56..64):    cx < 15 residenziale, cx < 30 verde
 #                               (cuscinetto), cx < 58 commerciale,
 #                               altrimenti industriale (Fabbrica + sud-est);
-#   - fascia sud (y 62..80):    cx < 30 residenziale, cx < 58 verde
+#   - fascia sud (y 74..104):   cx < 30 residenziale, cx < 58 verde
 #                               (cuscinetto), altrimenti industriale.
 # I 24 blocchi di BLOCKS_V2 cadono tutti nelle fasce previste (centri y =
-# 9/32/48/71): 6 residenziali (ovest/nord-ovest), 9 commerciali (fascia
+# 15/44/60/89): 6 residenziali (ovest/nord-ovest), 9 commerciali (fascia
 # centrale), 6 industriali (sud-est + Fabbrica), 3 verdi cuscinetto.
 static func block_zone_v2(block: Rect2) -> String:
 	var c := block.get_center()
-	if c.y < 23.0:
+	if c.y < 30.0:
 		return "residential" if c.x < 30.0 else "commercial"
-	if c.y < 40.0:
+	if c.y < 52.0:
 		if c.x < 15.0:
 			return "residential"
 		if c.x < 30.0:
 			return "green"
 		return "commercial"
-	if c.y < 56.0:
+	if c.y < 74.0:
 		if c.x < 15.0:
 			return "residential"
 		if c.x < 30.0:
@@ -886,10 +896,10 @@ static func block_zone_v2(block: Rect2) -> String:
 
 
 # Validazione del layout della città espansa (world_version 2). Regole:
-#   - griglia fissa 128×80 (chiavi grid_w/grid_h/world_w/world_h coerenti);
+#   - griglia fissa 128×104 (issue #26; chiavi grid_w/grid_h/world_w/world_h coerenti);
 #   - roads[0]/roads[1]: i due viali assiali, orizzontali a tutta larghezza;
 #   - le altre strade: verticali larghe 2 tile, piene altezza (i due ponti)
-#     oppure alte quanto una sponda (36 tile) e attaccate a un bordo mappa o
+#     oppure alte quanto una sponda (48 tile) e attaccate a un bordo mappa o
 #     a una sponda del fiume (le strade locali non attraversano MAI il fiume);
 #   - fiume: Rect2 a tutta larghezza, almeno 4 tile;
 #   - ponti: esattamente due, verticali, pieni altezza, che intersecano il fiume;
