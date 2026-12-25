@@ -4,6 +4,8 @@ Le novità e le correzioni rilevanti per chi gioca vengono raccolte sotto **In s
 
 ## In sviluppo
 
+- **Restyling grafico classe AAA (issue #51):** design system condiviso con font **Manrope** (OFL), HUD e menu ridisegnati (card per cassa/previsione, giorno e reputazione, HUD a due righe in verticale, minimappa incorniciata, chip Dati), mappa con ombre a sud-est, cordoli e ponti rifiniti, riflessi sull'acqua, alba e crepuscolo, luci sensibili al blackout, pioggia con schizzi e meno dettagli a zoom ampio; pannelli e modali coerenti, grafico settimanale con asse zero e barre sfumate, Gazzetta a sezioni, fine partita più leggibile; marchio e fondale aggiornati, vignettatura e transizioni brevi, contrasto e target touch da 44 px; guida di stile aggiornata.
+- **Musica di sottofondo (issue #52):** playlist di **4 brani originali da 5 minuti** (city pop, notte in città, ora di punta, domenica in piazza) che ruota a fine brano, volume **«Musica»** dedicato nel menu (default 50%) persistito nelle impostazioni, pausa quando l'app perde il focus e stop pulito all'uscita.
 - **Percentuale di stato nella lista Distributori:** nella vista Rete → Distributori ogni macchina mostra ora un chip con la percentuale di **Stato** (verde ≥60%, arancio 30–59%, rosso <30%) e la spiegazione del rischio guasto nel tooltip.
 
 ## 0.16 - 2026-12-25

@@ -55,15 +55,45 @@ extends SceneTree
 # ---------------------------------------------------------------------------
 
 var save_path := ""
+const Design := preload("res://src/VendingTheme.gd")
 
 
 func _initialize() -> void:
 	_run.call_deferred()
 
 
+func _contrast(ink: Color, paper: Color) -> float:
+	var a := ink.srgb_to_linear().get_luminance()
+	var b := paper.srgb_to_linear().get_luminance()
+	return (maxf(a, b) + 0.05) / (minf(a, b) + 0.05)
+
+
+func _style_contract_error() -> String:
+	var hover_face := Design.RAISED.lightened(0.13)
+	for ink: Color in [Design.TEXT, Design.DIM, Design.OK, Design.WARN, Design.ALERT]:
+		if _contrast(ink, hover_face) < 4.5:
+			return "Tema: testo o stato sotto contrasto AA sul fondo hover: #%s." % ink.to_html(false)
+	if _contrast(Design.INK, Design.ACCENT.darkened(0.10)) < 4.5:
+		return "Tema: contrasto sotto AA sulla CTA premuta."
+	if _contrast(Design.FOCUS, hover_face) < 3.0:
+		return "Tema: indicatore del focus sotto 3:1."
+	var plot := Rect2(7, 7, 140, 60)
+	var bars := MainApp.weekly_bar_rects([-10, 0, 20], plot)
+	var zero := plot.get_center().y
+	if bars.size() != 3 or not is_equal_approx(bars[0].position.y, zero) \
+			or not is_equal_approx(bars[2].end.y, zero) or bars[1].size.y != 0.0 \
+			or not is_equal_approx(bars[2].size.y, bars[0].size.y * 2.0):
+		return "Grafico: zero, segno o scala comune non rispettati."
+	return ""
+
+
 func _run() -> void:
 	save_path = "user://test_interfaccia_%d_%d.json" % [OS.get_process_id(), Time.get_ticks_usec()]
 	SaveSystem.save_path = save_path
+	var review := _style_contract_error()
+	if not review.is_empty():
+		_finish(review)
+		return
 
 	# --- Helper puri responsivi (v0.6.0): size arbitrari, nessun nodo live ----
 	# Portrait/landscape, fit della mappa e clamp dei pannelli: funzioni
@@ -74,6 +104,7 @@ func _run() -> void:
 	if not CityMapScript.is_portrait(Vector2(400, 800)):
 		_finish("is_portrait(400×800) deve essere true (viewport più alto che largo).")
 		return
+
 	if CityMapScript.is_portrait(Vector2(1100, 720)):
 		_finish("is_portrait(1100×720) deve essere false (landscape).")
 		return
@@ -194,8 +225,9 @@ func _run() -> void:
 		return
 	_click(app.menu_settings.get_global_rect().get_center())
 	await process_frame
-	if not app.menu_settings_contents.visible or app.menu_contents.visible or app._volume_sliders.size() != 3:
-		_finish("Impostazioni deve raccogliere i tre volumi in una schermata separata.")
+	if not app.menu_settings_contents.visible or app.menu_contents.visible or app._volume_sliders.size() != 4 \
+			or not app._volume_sliders.has("musica"):
+		_finish("Impostazioni deve raccogliere i volumi (musica ed effetti) in una schermata separata.")
 		return
 	_click(app.menu_settings_back.get_global_rect().get_center())
 	await process_frame

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="960" height="720" viewBox="0 0 960 720">
-  <title>Untitled-4</title>
+  <title>menu_city.svg</title>
   <g id="Layer_1" data-name="Layer 1">
     <rect id="Fondo" x="0" y="0" width="960" height="720" fill="#151c27"/>
     <path id="Isolato" d="M46 50 L136 50 C145.389 50 153 57.611 153 67 L153 198 C153 207.389 145.389 215 136 215 L46 215 C36.611 215 29 207.389 29 198 L29 67 C29 57.611 36.611 50 46 50 Z" fill="#121924"/>
@@ -66,5 +66,9 @@
     <path id="Riflesso" d="M-24 605 C225 668 282 536 452 571 C622 606 713 670 984 595" fill="none" stroke="#2b4559" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
     <path id="Ponte" d="M201 570 L206 570 C209.866 570 213 573.134 213 577 L213 623 C213 626.866 209.866 630 206 630 L201 630 C197.134 630 194 626.866 194 623 L194 577 C194 573.134 197.134 570 201 570 Z" fill="#3b4857"/>
     <path id="Ponte-2" data-name="Ponte" d="M766 595 L771 595 C774.866 595 778 598.134 778 602 L778 661 C778 664.866 774.866 668 771 668 L766 668 C762.134 668 759 664.866 759 661 L759 602 C759 598.134 762.134 595 766 595 Z" fill="#3b4857"/>
+    <path id="Luce_tetto_nord_ovest" data-name="Luce tetto nord ovest" d="M43.8 63 L71.2 63 C71.642 63 72 63.358 72 63.8 L72 65.2 C72 65.642 71.642 66 71.2 66 L43.8 66 C43.358 66 43 65.642 43 65.2 L43 63.8 C43 63.358 43.358 63 43.8 63 Z" fill="#557a82" opacity="0.55"/>
+    <path id="Luce_tetto_nord" data-name="Luce tetto nord" d="M182.8 71 L216.2 71 C216.642 71 217 71.358 217 71.8 L217 73.2 C217 73.642 216.642 74 216.2 74 L182.8 74 C182.358 74 182 73.642 182 73.2 L182 71.8 C182 71.358 182.358 71 182.8 71 Z" fill="#557a82" opacity="0.51"/>
+    <path id="Luce_tetto_est" data-name="Luce tetto est" d="M244.8 71 L270.2 71 C270.642 71 271 71.358 271 71.8 L271 73.2 C271 73.642 270.642 74 270.2 74 L244.8 74 C244.358 74 244 73.642 244 73.2 L244 71.8 C244 71.358 244.358 71 244.8 71 Z" fill="#b19b69" opacity="0.58"/>
+    <path id="Luce_capannone" data-name="Luce capannone" d="M58.8 249 L75.2 249 C75.642 249 76 249.358 76 249.8 L76 250.2 C76 250.642 75.642 251 75.2 251 L58.8 251 C58.358 251 58 250.642 58 250.2 L58 249.8 C58 249.358 58.358 249 58.8 249 Z" fill="#b19b69" opacity="0.72"/>
   </g>
 </svg>

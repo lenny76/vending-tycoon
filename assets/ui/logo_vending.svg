@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="64" height="64" viewBox="0 0 64 64">
-  <title>Untitled-2</title>
+  <title>logo_vending.svg</title>
   <g id="Layer_1" data-name="Layer 1">
     <path id="Ombra" d="M17 5 L48 5 C55.732 5 62 11.268 62 19 L62 49 C62 56.732 55.732 63 48 63 L17 63 C9.268 63 3 56.732 3 49 L3 19 C3 11.268 9.268 5 17 5 Z" fill="#0a0e16"/>
     <path id="Piastra" d="M16 2 L47 2 C54.732 2 61 8.268 61 16 L61 46 C61 53.732 54.732 60 47 60 L16 60 C8.268 60 2 53.732 2 46 L2 16 C2 8.268 8.268 2 16 2 Z" fill="#263343"/>
@@ -17,5 +17,7 @@
     <circle id="Moneta" cx="46" cy="43" r="11" fill="#e4c560"/>
     <circle id="Rilievo_moneta" data-name="Rilievo moneta" cx="46" cy="43" r="7" fill="#f6de8b"/>
     <path id="Incisione_moneta" data-name="Incisione moneta" d="M46 39 L46 39 C46.552 39 47 39.448 47 40 L47 46 C47 46.552 46.552 47 46 47 L46 47 C45.448 47 45 46.552 45 46 L45 40 C45 39.448 45.448 39 46 39 Z" fill="#b58a44"/>
+    <path id="Luce_superiore" data-name="Luce superiore" d="M18.8 11 L35.2 11 C35.642 11 36 11.358 36 11.8 L36 12 C36 12.442 35.642 12.8 35.2 12.8 L18.8 12.8 C18.358 12.8 18 12.442 18 12 L18 11.8 C18 11.358 18.358 11 18.8 11 Z" fill="#ff9b83" opacity="0.8"/>
+    <path id="Riflesso_della_moneta" data-name="Riflesso della moneta" d="M42.55 38 L48.45 38 C48.754 38 49 38.246 49 38.55 L49 38.55 C49 38.854 48.754 39.1 48.45 39.1 L42.55 39.1 C42.246 39.1 42 38.854 42 38.55 L42 38.55 C42 38.246 42.246 38 42.55 38 Z" fill="#fff3c9" opacity="0.92"/>
   </g>
 </svg>

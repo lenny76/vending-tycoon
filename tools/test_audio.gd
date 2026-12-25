@@ -67,10 +67,11 @@ func _run() -> void:
 	# --- Pool e trigger ---------------------------------------------------
 	_test_pool(app)
 	_test_trigger(app)
+	_test_musica_stato(app)
 
 	_cleanup()
 	if _failures == 0:
-		print("OK: audio — impostazioni (default, round-trip, persistenza, corruzione), volumi linear_to_db, pool e trigger guasto/monete/erogazione verificati headless.")
+		print("OK: audio — impostazioni (default, round-trip, persistenza, corruzione), volumi linear_to_db, pool, trigger guasto/monete/erogazione e musica di sottofondo (loop, volume dedicato, pausa focus) verificati headless.")
 		quit()
 	else:
 		print("=== Fine test: %d fallimenti ===" % _failures)
@@ -88,6 +89,9 @@ func _test_default(app) -> void:
 		_check(is_equal_approx(float(app._volumi[tipo]), MainApp.DEFAULT_VOLUME), \
 				"volume %s: default caricato" % tipo)
 		_check_volumi_player(app, tipo, MainApp.DEFAULT_VOLUME)
+	_check(is_equal_approx(float(app._volumi["musica"]), MainApp.MUSICA_VOLUME_DEFAULT),
+			"volume musica: default caricato")
+	_check_musica(app, MainApp.MUSICA_VOLUME_DEFAULT, "default")
 
 
 # Slider del menu (stesso percorso del segnale value_changed): volumi
@@ -99,6 +103,7 @@ func _test_round_trip(app) -> void:
 	app._volume_sliders["monete"].value = 25.0
 	app._volume_sliders["erogazione"].value = 100.0
 	app._volume_sliders["guasto"].value = 0.0
+	app._volume_sliders["musica"].value = 40.0
 	# Debounce: durante il trascinamento il file NON va riscritto.
 	_check(not FileAccess.file_exists(settings_file), \
 			"durante il drag il file impostazioni non viene riscritto (debounce)")
@@ -106,6 +111,7 @@ func _test_round_trip(app) -> void:
 	app._volume_sliders["monete"].emit_signal("drag_ended", true)
 	app._volume_sliders["erogazione"].emit_signal("drag_ended", true)
 	app._volume_sliders["guasto"].emit_signal("drag_ended", true)
+	app._volume_sliders["musica"].emit_signal("drag_ended", true)
 	_check(FileAccess.file_exists(settings_file), "al rilascio degli slider il file impostazioni viene scritto")
 	var data: Variant = JSON.parse_string(FileAccess.get_file_as_string(settings_file))
 	_check(typeof(data) == TYPE_DICTIONARY, "il file è un JSON valido")
@@ -115,11 +121,14 @@ func _test_round_trip(app) -> void:
 	_check(is_equal_approx(float(d.get("volume_monete", -1.0)), 0.25), "volume_monete salvato 0.25")
 	_check(is_equal_approx(float(d.get("volume_erogazione", -1.0)), 1.0), "volume_erogazione salvato 1.0")
 	_check(is_equal_approx(float(d.get("volume_guasto", -1.0)), 0.0), "volume_guasto salvato 0.0")
+	_check(is_equal_approx(float(d.get("volume_musica", -1.0)), 0.4), "volume_musica salvato 0.4")
 	_check(app._volume_labels["monete"].text == "25%", "etichetta Monete a 25%")
 	_check(app._volume_labels["guasto"].text == "0%", "etichetta Guasti a 0%")
+	_check(app._volume_labels["musica"].text == "40%", "etichetta Musica a 40%")
 	_check_volumi_player(app, "monete", 0.25)
 	_check_volumi_player(app, "erogazione", 1.0)
 	_check_volumi_player(app, "guasto", 0.0)
+	_check_musica(app, 0.4, "round-trip")
 	_check(is_equal_approx(app._volume_db(0.0), -80.0), "volume 0 => -80 dB (silenzio pratico)")
 
 
@@ -130,9 +139,12 @@ func _test_persistenza(app) -> void:
 	_check(is_equal_approx(float(app._volumi["monete"]), 0.25), "reload: volume_monete 0.25 ricaricato")
 	_check(is_equal_approx(float(app._volumi["erogazione"]), 1.0), "reload: volume_erogazione 1.0 ricaricato")
 	_check(is_equal_approx(float(app._volumi["guasto"]), 0.0), "reload: volume_guasto 0.0 ricaricato")
+	_check(is_equal_approx(float(app._volumi["musica"]), 0.4), "reload: volume_musica 0.4 ricaricato")
 	_check(is_equal_approx(app._volume_sliders["monete"].value, 25.0), "slider Monete parte da 25%")
 	_check(is_equal_approx(app._volume_sliders["guasto"].value, 0.0), "slider Guasti parte da 0%")
+	_check(is_equal_approx(app._volume_sliders["musica"].value, 40.0), "slider Musica parte da 40%")
 	_check_volumi_player(app, "monete", 0.25)
+	_check_musica(app, 0.4, "reload")
 
 
 # File con JSON illeggibile: default per tutti, senza crash.
@@ -141,6 +153,9 @@ func _test_file_corrotto(app) -> void:
 	for tipo in MainApp.SUONI:
 		_check(is_equal_approx(float(app._volumi[tipo]), MainApp.DEFAULT_VOLUME), \
 				"corrotto: volume %s a default" % tipo)
+	_check(is_equal_approx(float(app._volumi["musica"]), MainApp.MUSICA_VOLUME_DEFAULT),
+			"corrotto: volume musica a default")
+	_check_musica(app, MainApp.MUSICA_VOLUME_DEFAULT, "corrotto")
 
 
 # JSON valido ma valori non numerici / fuori intervallo: per chiave, i tipi
@@ -152,6 +167,9 @@ func _test_file_parlacchi(app) -> void:
 	_check(is_equal_approx(float(app._volumi["erogazione"]), MainApp.DEFAULT_VOLUME), \
 			"volume_erogazione assente: default")
 	_check(is_equal_approx(float(app._volumi["guasto"]), 1.0), "volume_guasto 2: clampato a 1.0")
+	_check(is_equal_approx(float(app._volumi["musica"]), MainApp.MUSICA_VOLUME_DEFAULT),
+			"volume_musica assente: default")
+	_check_musica(app, MainApp.MUSICA_VOLUME_DEFAULT, "parlacchi")
 
 
 # File rimosso: di nuovo default.
@@ -160,6 +178,9 @@ func _test_file_mancante(app) -> void:
 	for tipo in MainApp.SUONI:
 		_check(is_equal_approx(float(app._volumi[tipo]), MainApp.DEFAULT_VOLUME), \
 				"rimosso: volume %s a default" % tipo)
+	_check(is_equal_approx(float(app._volumi["musica"]), MainApp.MUSICA_VOLUME_DEFAULT),
+			"rimosso: volume musica a default")
+	_check_musica(app, MainApp.MUSICA_VOLUME_DEFAULT, "mancante")
 
 
 # Pool di player: almeno uno per evento con lo stream precaricato, almeno 3
@@ -248,7 +269,56 @@ func _test_trigger(app) -> void:
 			"il giorno vende anche se la macchina si rompe => monete.wav")
 
 
+# Musica di sottofondo (#52): player dedicato, stream in loop, avvio
+# automatico, pausa quando l'app perde il focus e ripartenza al ritorno,
+# volume 0 => silenzio.
+func _test_musica_stato(app) -> void:
+	print("-- Musica: playlist, rotazione, pausa su focus --")
+	var p = app._player_musica
+	_check(p != null and p.stream != null and p.stream == MainApp.MUSICHE[0],
+			"player musica con il primo brano della playlist precaricato")
+	if p == null or p.stream == null:
+		return
+	_check(MainApp.MUSICHE.size() >= 3, "playlist musicale con almeno 3 brani (trovati %d)" % MainApp.MUSICHE.size())
+	for i in range(MainApp.MUSICHE.size()):
+		var s = MainApp.MUSICHE[i]
+		var dur: float = s.get_length() if s != null else 0.0
+		_check(s != null and dur > 240.0, "brano %d: durata ~5 minuti (%.1f s)" % [i, dur])
+	_check(p.playing, "musica avviata all'apertura")
+	# A fine brano (`finished`) ruota al successivo e, finita la playlist, torna al primo.
+	var seq_ok := true
+	for i in range(MainApp.MUSICHE.size()):
+		app._on_musica_finita()
+		seq_ok = seq_ok and p.stream == MainApp.MUSICHE[(i + 1) % MainApp.MUSICHE.size()]
+	_check(seq_ok, "a fine brano la playlist ruota al successivo e ricomincia dal primo")
+	_check(p.playing, "dopo la rotazione la musica riparte")
+	app.notification(Node.NOTIFICATION_APPLICATION_FOCUS_OUT)
+	_check(p.stream_paused or not p.playing, "focus out: musica in pausa")
+	app.notification(Node.NOTIFICATION_APPLICATION_FOCUS_IN)
+	_check(not p.stream_paused and p.playing, "focus in: musica riprende")
+	app._volume_sliders["musica"].value = 0.0
+	_check(is_equal_approx(p.volume_db, -80.0), "musica a 0% => silenzio (-80 dB)")
+	app._volume_sliders["musica"].value = 40.0
+	_check(is_equal_approx(p.volume_db, app._volume_db(0.4)), "musica al 40%: volume_db coerente")
+
+
 # --- Helper -------------------------------------------------------------------
+
+# Player della musica: brano corrente della playlist, rotazione (non loop
+# del singolo brano), volume lineare applicato.
+func _check_musica(app, volume: float, contesto: String) -> void:
+	var p = app._player_musica
+	_check(p != null and p.stream != null and p.stream in MainApp.MUSICHE,
+			"musica (%s): player e brano della playlist precaricati" % contesto)
+	if p == null or p.stream == null:
+		return
+	var single_loop := false
+	if p.stream is AudioStreamOggVorbis:
+		single_loop = bool(p.stream.loop)
+	_check(not single_loop, "musica (%s): playlist a rotazione (brano singolo non in loop)" % contesto)
+	_check(is_equal_approx(p.volume_db, app._volume_db(volume)),
+			"musica (%s): volume_db = linear_to_db(%.2f)" % [contesto, volume])
+
 
 # Ricarica la scena di Main (come una riavvio dell'app) e la restituisce.
 func _reload():

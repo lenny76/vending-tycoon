@@ -221,3 +221,38 @@ mappa** (sostituiti dagli PNG sopra).
 - HUD: moneta, calendario e reputazione in celle da 18 px, accanto alle label (non
   al posto delle label). Nel menu, marchio distributore/moneta a 32 px e traccia
   urbana desaturata dietro la card. Gli SVG restano sorgenti vettoriali editabili.
+
+## Design system e atmosfera (issue #51)
+
+- **Superfici:** `src/VendingTheme.gd` governa i controlli nativi e i
+  componenti costruiti in `Main.gd`: inchiostro/ombra `#0A0E16`, card
+  `#151E2B`, superficie rialzata `#202E40` e bordo `#45586C`. Usare
+  raggio 9 per i controlli, 12–18 per contenitori, interspazi 4–8 px.
+  Non usare trasparenze sotto testo denso; l'ombra separa, non sostituisce
+  il bordo. In evidenza, usare il giallo `MapData.COL["highlight"]` con
+  testo scuro; focus ciano `#9AE2EE`, distinto dallo stato selezionato.
+- **Testo:** Manrope variabile (SIL OFL, `assets/fonts/OFL.txt`), titoli e
+  metriche in peso 700. Titolo scheda 16 px, corpo 13, dettagli 12,
+  CTA 15 e secondarie 14. Testo primario `#EDF4FB`, secondario `#AEBCCA`,
+  stati verde `#96DC8C`, corallo `#FFA398`, ambra `#FFD778`; associare
+  sempre uno stato importante a una parola o a un simbolo riconoscibile.
+- **HUD:** prima i valori (cassa e previsione, giorno, reputazione), poi
+  le azioni; desktop una fascia, portrait due righe. Target touch 44 px
+  in portrait. La barra di avanzamento vive nella card dell'orologio.
+  Dati evidenzia la modalità attiva ed esplicita il significato dei colori.
+  Schede con header tonale e tasto di chiusura sempre raggiungibile.
+- **Dati:** grafico settimanale divergente, asse zero fisso e griglia
+  simmetrica; importi con segno anche quando il colore non si distingue.
+  Usare ellissi solo su righe con spazio vincolato, con il testo
+  completo nel tooltip/nome accessibile quando necessario.
+- **Città:** ombra SE su corti e corpi, facciata sud più scura; palette
+  di quartieri/sedi e geometria dei lotti invariate. L'alba scalda il terreno,
+  il crepuscolo vira al blu e il blackout spegne luci civiche e finestre
+  ma non fari dei veicoli. Sotto zoom 0,72 ridurre riflessi, pioggia,
+  ombre dei passanti e animazioni minute; non nascondere LED, avvisi o
+  indicatori di concessione. Dettagli fissi su `_static`, posizioni
+  decorative precalcolate per seme e luci/meteo su `_fx`.
+- **Brand e movimento:** SVG modificabili (marchio 64×64, veduta urbana
+  960×720, glifi 72×18); vignetta statica applicata dal menu.
+  Le brevi dissolvenze non spostano i bersagli; niente loop sul menu.
+  `VT_REDUCE_MOTION=1` disattiva le transizioni cosmetiche dell'interfaccia.

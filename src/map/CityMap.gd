@@ -215,6 +215,13 @@ const STREET_LAMP := Color8(255, 216, 144)
 const SIGNAL_RED := Color8(247, 103, 99)
 const SIGNAL_GREEN := Color8(100, 230, 160)
 const SOFT_SHADOW := Color(0.039, 0.055, 0.086, 0.24)
+const SKY_NIGHT := Color("#121b3b")
+const SKY_DAWN := Color("#f3cfb2")
+const WINDOW_WARM := Color("#ffde9f")
+const CLOSE_DETAIL_ZOOM := 0.72
+var _window_rows := PackedVector2Array()
+var _name_plates: Dictionary = {}
+var _traffic_peak := 0.0
 const NIGHT_SIGN_IDS := [&"gym", &"supermarket", &"mall", &"market", &"bakery", &"cinema",
 		&"hotel", &"stadium", &"sports_center", &"swimming_pool"]
 enum StreetProp { LAMP, SHELTER, PLANTER, SIGN }
@@ -299,6 +306,23 @@ static func machine_led_frame(m: Dictionary) -> int:
 static func time_tint_alpha(minute: int) -> float:
 	var t := clampf((float(minute) - 960.0) / 480.0, 0.0, 1.0)
 	return 0.42 * t * t * (3.0 - 2.0 * t)
+
+
+static func close_detail(zoom: float) -> bool:
+	return zoom >= CLOSE_DETAIL_ZOOM
+
+
+static func building_shadow(bounds: Rect2) -> Rect2:
+	return Rect2(bounds.position + bounds.size * Vector2(0.18, 0.22) + Vector2(5, 6),
+		bounds.size * Vector2(0.70, 0.66))
+
+
+static func window_light(minute: int, powered: bool) -> float:
+	return smoothstep(0.05, 0.35, time_tint_alpha(minute)) if powered else 0.0
+
+
+static func dawn_light(minute: int) -> float:
+	return 0.10 * (1.0 - smoothstep(390.0, 545.0, float(minute)))
 
 
 # Pioggia deterministica per (seme di partita, giorno): circa un giorno su
@@ -637,12 +661,16 @@ func _rebuild_city_details(seed_value: int) -> void:
 	for i in range(_water_seeds.size()):
 		_water_seeds[i] = Vector3(rng.randf(), rng.randf(), rng.randf())
 	_park_flights.clear()
+	_window_rows.clear()
+	_name_plates.clear()
 	_night_signs.clear()
 	_night_sign_colors.clear()
 	for d: Dictionary in _layout["districts"]:
 		var id := StringName(d["id"])
 		var lot := _tile_rect(d["rect"])
 		var body := compact_footprint(lot, id) if _layout_wv == 2 else lot.grow(-10.0)
+		if id not in [&"park", &"stadium", &"swimming_pool", &"sports_center"]:
+			_window_rows.append(body.get_center() + Vector2(-body.size.x * 0.13, body.size.y * 0.21))
 		if id == &"park":
 			var park := _park_center(lot)
 			for i in range(6):
@@ -795,6 +823,9 @@ func set_traffic(traffic: Dictionary) -> void:
 	if traffic == _traffic_by_id:
 		return
 	_traffic_by_id = traffic.duplicate()
+	_traffic_peak = 0.0
+	for value in traffic.values():
+		_traffic_peak = maxf(_traffic_peak, float(value))
 	_request_fx_redraw()
 
 
@@ -812,7 +843,10 @@ func spawn_sale_popup(location_id: String, amount: float) -> bool:
 		return false
 	var pads: Array = MapData.pads_for_in(_layout, d, _max_machines_of(loc, machines))
 	var pad: Rect2 = _tile_rect(pads[0] if not pads.is_empty() else MapData.pad_for_in(_layout, d))
-	_popups.append({"pos": pad.get_center() + Vector2(0.0, -10.0), "text": "+€%.2f" % amount, "age": 0.0})
+	var caption := "+€%.2f" % amount
+	var width := ThemeDB.fallback_font.get_string_size(caption, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x
+	_popups.append({"pos": pad.get_center() + Vector2(0.0, -10.0), "text": caption, "age": 0.0,
+		"width": width})
 	_request_fx_redraw()
 	return true
 
@@ -1413,6 +1447,7 @@ func _draw_static_content(c: CanvasItem) -> void:
 		_draw_road(c, r)
 	_draw_street_furniture(c)
 	_draw_hq_ground(c)
+	c.draw_rect(world.grow(-1), Color(SOFT_SHADOW, 0.34), false, 2.0)
 
 
 func _draw_street_furniture(c: CanvasItem) -> void:
@@ -1473,6 +1508,9 @@ func _draw_river(c: CanvasItem) -> void:
 	c.draw_rect(river, water)
 	c.draw_rect(Rect2(river.position.x, river.position.y + river.size.y * 0.35,
 			river.size.x, river.size.y * 0.30), deep)
+	c.draw_rect(Rect2(river.position.x, river.position.y + 3, river.size.x, 6), Color(SOFT_SHADOW, 0.22))
+	c.draw_rect(Rect2(river.position.x, river.end.y - 7, river.size.x, 2),
+		Color(MapData.COL["water_shine"], 0.32))
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 90000 + int(game.seed)
 	var step := 8.0
@@ -1626,6 +1664,8 @@ func _draw_park(c: CanvasItem, lot: Rect2) -> void:
 	rng.seed = _layout_seed ^ 0x4694CE
 	c.draw_style_box(_rounded_box(Color8(111, 145, 89), 10, Color8(133, 167, 110), 2),
 			garden)
+	c.draw_style_box(_rounded_box(Color8(126, 156, 102), 14, Color8(145, 172, 117), 1),
+		Rect2(center - Vector2(35, 29), Vector2(70, 58)))
 	var pond := Rect2(center - Vector2(19, 13), Vector2(38, 26))
 	c.draw_style_box(_rounded_box(Color8(157, 176, 127), 15), pond.grow(6.0))
 	c.draw_style_box(_rounded_box(MapData.COL["water_deep"], 13), pond)
@@ -1693,6 +1733,11 @@ func _draw_district(c: CanvasItem, d: Dictionary) -> void:
 		var frame := int(frames.get(id, -1))
 		if frame >= 0:
 			_draw_site_yard(c, bld, _tile_rect(MapData.pad_for_in(_layout, d)).get_center())
+			var shade := building_shadow(bld)
+			c.draw_style_box(_rounded_box(Color(SOFT_SHADOW, 0.19), 9, Color.TRANSPARENT,
+				0, 7, Color(SOFT_SHADOW, 0.25)), shade)
+			c.draw_line(shade.position + Vector2(3, shade.size.y - 4),
+				shade.end - Vector2(3, 4), Color(SOFT_SHADOW, 0.30), 5, true)
 			var atlas := NEIGHBORHOOD_ATLAS if neighborhood else BUILDING_ATLAS
 			_draw_building_frame(c, _fit_building(bld), frame, Color.WHITE, atlas)
 			if id != "stadium" and id != "swimming_pool" and id != "sports_center":
@@ -1705,6 +1750,7 @@ func _draw_district(c: CanvasItem, d: Dictionary) -> void:
 		var sh_d: Color = MapData.COL["shadow"]
 		c.draw_rect(Rect2(bld.position + Vector2(4.0, 4.0), bld.size), Color(sh_d.r, sh_d.g, sh_d.b, 0.24))
 	c.draw_rect(bld, col.darkened(0.18))
+	c.draw_rect(Rect2(bld.position.x, bld.end.y - 9, bld.size.x, 9), col.darkened(0.38))
 	c.draw_rect(bld, col.darkened(0.55), false, 2.0)
 	# Finestre (punti spenti/accesi deterministici). v0.7.0 (audit P2-3):
 	# pattern calmato — contrasto più tenue su accese/spente e periodo più
@@ -1810,6 +1856,7 @@ func _draw_road(c: CanvasItem, r: Rect2) -> void:
 					MapData.COL["sidewalk"])
 			c.draw_rect(Rect2(rect.end.x - 1.0, rect.position.y, 1.0, rect.size.y),
 					MapData.COL["curb"])
+		_draw_sidewalk_seams(c, rect, horizontal)
 	if horizontal:
 		var y := rect.position.y + rect.size.y / 2.0
 		var x := rect.position.x + 6.0
@@ -1822,6 +1869,20 @@ func _draw_road(c: CanvasItem, r: Rect2) -> void:
 		while y2 < rect.end.y - 12.0:
 			c.draw_rect(Rect2(x2 - 1.0, y2, 2.0, 12.0), MapData.COL["road_line"])
 			y2 += 26.0
+
+
+func _draw_sidewalk_seams(c: CanvasItem, r: Rect2, horizontal: bool) -> void:
+	var seam := Color(MapData.COL["curb"], 0.40)
+	var length := r.size.x if horizontal else r.size.y
+	var along := Vector2.RIGHT if horizontal else Vector2.DOWN
+	var across := Vector2.DOWN if horizontal else Vector2.RIGHT
+	var width := r.size.y if horizontal else r.size.x
+	var i := 12.0
+	while i < length - 10:
+		var p := r.position + along * i
+		c.draw_line(p, p + across * 3, seam, 1)
+		c.draw_line(p + across * (width - 4), p + across * (width - 1), seam, 1)
+		i += 24.0
 
 
 # Un strada del layout è un ponte? (confronto esatto coi rettangoli bridges)
@@ -1846,6 +1907,8 @@ func _draw_bridge_rails(c: CanvasItem, rect: Rect2) -> void:
 	var sh: Color = MapData.COL["shadow"]
 	c.draw_rect(Rect2(rect.end.x + 1.5, rect.position.y + 1.5, 2.0, rect.size.y),
 			Color(sh.r, sh.g, sh.b, 0.20))
+	c.draw_rect(Rect2(rect.end.x + 3.5, rect.position.y + 2, 5, rect.size.y),
+		Color(sh, 0.13))
 	c.draw_rect(Rect2(rect.position.x, rect.position.y, 3.0, rect.size.y), rail)
 	c.draw_rect(Rect2(rect.end.x - 3.0, rect.position.y, 3.0, rect.size.y), rail)
 	var y := rect.position.y + 6.0
@@ -1861,17 +1924,18 @@ func _draw_bridge_rails(c: CanvasItem, rect: Rect2) -> void:
 # dell'acqua, pad + distributori, cittadini, etichette dei quartieri,
 # avvisi e hover.
 func _draw_fx_content(c: CanvasItem) -> void:
+	var view := camera_world_view().grow(24.0)
 	if _layout_wv == 2:
-		_draw_water_shimmer(c)
+		_draw_water_shimmer(c, view)
 	# Tinta serale del ciclo giorno/notte (sopra al mondo, sotto a tutto il
 	# resto): le insegne si accendono dopo, nel disegno dei quartieri.
 	_draw_time_tint(c)
 	# Ombre di nuvole in movimento.
 	_draw_cloud_shadows(c)
-	var view := camera_world_view().grow(24.0)
 	_draw_street_motion(c, view)
 	_draw_city_lights(c, view)
-	_draw_park_flights(c, view)
+	if close_detail(camera.zoom.x):
+		_draw_park_flights(c, view)
 	if not _data_overlay.is_empty():
 		for d in _layout.get("districts", []):
 			var id := String(d["id"])
@@ -1885,9 +1949,9 @@ func _draw_fx_content(c: CanvasItem) -> void:
 	# Pop-up «+€» delle vendite
 	_draw_popups(c)
 	# Cittadini (densità legata al ritmo città)
-	_draw_citizens(c)
+	_draw_citizens(c, view)
 	# Pioggia deterministica nei giorni piovosi
-	_draw_rain(c)
+	_draw_rain(c, view)
 	# Nomi dei quartieri + overlay blocco (insegne illuminate di notte)
 	for d in _layout.get("districts", []):
 		_draw_district_label(c, d)
@@ -1909,11 +1973,12 @@ func _draw_data_lot(c: CanvasItem, lot: Rect2, value: float, view: Rect2) -> voi
 		return
 	var tint := overlay_tint(_data_overlay, value)
 	var inset := lot.grow(-3.0)
-	c.draw_rect(inset, Color(tint, 0.23))
-	c.draw_rect(inset, Color(tint, 0.90), false, 4.0)
+	c.draw_rect(inset, Color(tint, 0.15))
+	c.draw_rect(inset, Color(tint, 0.78), false, 2.0)
 
 
 func _draw_street_motion(c: CanvasItem, view: Rect2) -> void:
+	var night := window_light(_day_minute, true)
 	for vehicle in _street_traffic:
 		var lane: Dictionary = _lanes[int(vehicle.x)]
 		var along: Vector2 = lane["dir"]
@@ -1942,6 +2007,9 @@ func _draw_street_motion(c: CanvasItem, view: Rect2) -> void:
 			c.draw_circle(Vector2(5.3, 0), 3.2, Color(col, alpha), true, -1, true)
 			c.draw_rect(Rect2(1.8, -2.6, 2.9, 5.2), Color(Color8(53, 78, 99), alpha))
 			c.draw_line(Vector2(6.7, -1.5), Vector2(6.7, 1.5), Color(STREET_PAINT, alpha), 1.3, true)
+			if night > 0.1 and close_detail(camera.zoom.x):
+				c.draw_line(Vector2(7, 0), Vector2(17, 0), Color(WINDOW_WARM, 0.23 * night * alpha), 5, true)
+				c.draw_line(Vector2(-7, -2), Vector2(-7, 2), Color(SIGNAL_RED, night * alpha), 1.5, true)
 	c.draw_set_transform(Vector2.ZERO)
 	for s in _street_signals:
 		var p := Vector2(s.x, s.y)
@@ -1951,19 +2019,25 @@ func _draw_street_motion(c: CanvasItem, view: Rect2) -> void:
 
 func _draw_city_lights(c: CanvasItem, view: Rect2) -> void:
 	var night := time_tint_alpha(_day_minute) / 0.42
-	if night < 0.08:
+	if night < 0.08 or not _sign_lights_enabled:
 		return
 	for prop in _street_props:
 		var p := Vector2(prop.x, prop.y)
 		if int(prop.w) == StreetProp.LAMP and view.has_point(p):
 			_draw_warm_light(c, p, night)
-	if not _sign_lights_enabled:
-		return
+	var glow := window_light(_day_minute, true)
+	if glow > 0.0 and close_detail(camera.zoom.x):
+		for p in _window_rows:
+			if view.has_point(p):
+				c.draw_line(p, p + Vector2(19, 0), Color(WINDOW_WARM, glow * 0.16), 6, true)
+				for j in range(3):
+					c.draw_rect(Rect2(p + Vector2(j * 7, -1), Vector2(4, 2)), Color(WINDOW_WARM, glow * 0.86))
 	for i in range(_night_signs.size()):
 		var p := _night_signs[i]
 		if view.has_point(p):
 			var col := _night_sign_colors[i].lightened(0.47)
-			c.draw_circle(p, 14.0, Color(col, 0.12 * night), true, -1, true)
+			var pulse := 0.90 + 0.10 * sin(_anim_time * 2.0 + i)
+			c.draw_circle(p, 15.0, Color(col, 0.15 * night * pulse), true, -1, true)
 			c.draw_circle(p, 9.0, Color(col, 0.24 * night), true, -1, true)
 			c.draw_line(p - Vector2(7, 0), p + Vector2(7, 0), Color(col, night), 3.0, true)
 
@@ -1995,25 +2069,32 @@ func _draw_park_flights(c: CanvasItem, view: Rect2) -> void:
 # Riflessi dell'acqua v2: tratti chiari che derivano lentamente lungo il
 # fiume (cosmetico, deterministico dal clock di camminata) + tessere del
 # foglio acqua_moderno (4 frame) che scorrono in orizzontale.
-func _draw_water_shimmer(c: CanvasItem) -> void:
+func _draw_water_shimmer(c: CanvasItem, view: Rect2) -> void:
 	var river := _tile_rect(_layout.get("river"))
-	var col := Color(0.62, 0.78, 0.92, 0.35)
+	if not view.intersects(river):
+		return
+	var col: Color = MapData.COL["water_shine"]
 	for i in range(14):
 		var sample := _water_seeds[i]
 		var phase := sample.x
 		var yy := lerpf(river.position.y + 8.0, river.end.y - 12.0, sample.y)
 		var speed := 20.0 + phase * 24.0
 		var xx := fmod(sample.z * river.size.x + _walk_clock * speed, river.size.x - 16.0)
-		c.draw_rect(Rect2(river.position.x + xx, yy, 10.0 + phase * 8.0, 2.0), col)
+		var p := Vector2(river.position.x + xx, yy)
+		if view.has_point(p):
+			var shimmer := 0.23 + 0.16 * sin(_anim_time * 1.6 + i)
+			c.draw_line(p, p + Vector2(10.0 + phase * 8.0, 0), Color(col, shimmer), 2, true)
 	# Tessere animate del foglio acqua (issue #18): posizioni deterministiche
 	# dal seme di partita, frame che scorrono col clock, deriva lenta in X.
 	var frame := int(_walk_clock * 5.0) % 4
-	for i in range(36):
+	for i in range(36 if close_detail(camera.zoom.x) else 12):
 		var sample := _water_seeds[14 + i]
 		var ph := sample.x
 		var yy := lerpf(river.position.y, maxf(river.position.y, river.end.y - 16.0), sample.y)
 		var spd := 14.0 + ph * 18.0
 		var xx := fmod(sample.z * maxf(1.0, river.size.x - 16.0) + _anim_time * spd, maxf(1.0, river.size.x - 16.0))
+		if not view.has_point(Vector2(river.position.x + xx, yy)):
+			continue
 		var src := Rect2(Vector2(((frame + i) % 4) * WATER_FRAME_SIZE.x, 0), WATER_FRAME_SIZE)
 		c.draw_texture_rect_region(WATER_SHEET, Rect2(Vector2(river.position.x + xx, yy), WATER_FRAME_SIZE), src, Color(1, 1, 1, 0.85))
 
@@ -2022,9 +2103,12 @@ func _draw_water_shimmer(c: CanvasItem) -> void:
 # su tutto il mondo attivo; l'alpha cresce dalle 16:00 (vedi time_tint_alpha).
 func _draw_time_tint(c: CanvasItem) -> void:
 	var a := time_tint_alpha(_day_minute)
-	if a <= 0.0:
-		return
-	c.draw_rect(Rect2(0, 0, _layout_world_w(), _layout_world_h()), Color(0.07, 0.09, 0.20, a))
+	var world := Rect2(0, 0, _layout_world_w(), _layout_world_h())
+	if a > 0.0:
+		c.draw_rect(world, Color(SKY_NIGHT, a))
+	var dawn := dawn_light(_day_minute)
+	if dawn > 0.0:
+		c.draw_rect(world, Color(SKY_DAWN, dawn))
 
 
 # Ombre di nuvole (issue #18): tre masse di cerchi sovrapposti che derivano
@@ -2047,25 +2131,27 @@ func _draw_cloud_shadows(c: CanvasItem) -> void:
 # Pioggia deterministica (issue #18): solo nei giorni di rain_on_day, tratti
 # obliqui dentro la vista corrente, posizioni stabili per drop e caduta in
 # loop con _anim_time. Cosmetica: nessun effetto sulla simulazione.
-func _draw_rain(c: CanvasItem) -> void:
+func _draw_rain(c: CanvasItem, view: Rect2) -> void:
 	var day := int(game.day)
 	if day != _rain_day:
 		_rain_day = day
 		_rain_enabled = rain_on_day(_layout_seed, day)
 	if not _rain_enabled:
 		return
-	var view := camera_world_view().grow(20.0)
 	for wet in _street_wet:
 		var p := Vector2(wet.x, wet.y)
 		if not view.has_point(p):
 			continue
 		var ripple := fposmod(_anim_time * 1.3 + wet.z, 1.0)
-		c.draw_line(p - Vector2(4, 0), p + Vector2(4, 0), Color(0.45, 0.64, 0.80, 0.36), 3.0, true)
+		c.draw_line(p - Vector2(5, 0), p + Vector2(5, 0), Color("#719fc5a6"), 3.5, true)
+		if not close_detail(camera.zoom.x):
+			continue
 		c.draw_circle(p, 0.8 + ripple * 3.3, Color(0.71, 0.85, 0.96, 0.56 * (1.0 - ripple)), false, 1.0, true)
 		if ripple < 0.22:
 			c.draw_line(p, p + Vector2(1.0, -ripple * 18.0), Color(0.71, 0.85, 0.96, 0.46), 1.0, true)
 	var col := Color(0.68, 0.80, 0.95, 0.28)
-	for drop in _rain_seeds:
+	for i in range(_rain_seeds.size() if close_detail(camera.zoom.x) else 35):
+		var drop := _rain_seeds[i]
 		var speed := 260.0 + 120.0 * drop.x
 		var x := view.position.x + fposmod(drop.x * view.size.x + _anim_time * 60.0, view.size.x)
 		var y := view.position.y + fposmod(drop.y * view.size.y + _anim_time * speed, view.size.y)
@@ -2085,10 +2171,14 @@ func _draw_popups(c: CanvasItem) -> void:
 		var pos: Vector2 = p["pos"] - Vector2(0.0, POPUP_RISE * ease_t)
 		var frame := clampi(int(tt * 3.0), 0, 2)
 		var src := Rect2(Vector2(frame * POPUP_FRAME_SIZE.x, 0), POPUP_FRAME_SIZE)
-		c.draw_texture_rect_region(POPUP_SHEET, Rect2(pos + Vector2(-20.0, -8.0), POPUP_FRAME_SIZE), src, Color(1, 1, 1, alpha))
+		var width := float(p["width"]) + 24.0
+		var left := pos - Vector2(width * 0.5, 0)
+		c.draw_line(left + Vector2(2, 1), left + Vector2(width + 2, 1),
+			Color(SOFT_SHADOW, 0.28 * alpha), 19, true)
+		c.draw_line(left, left + Vector2(width, 0), Color(Color("#142635"), 0.96 * alpha), 17, true)
+		c.draw_texture_rect_region(POPUP_SHEET, Rect2(left + Vector2(1, -8), POPUP_FRAME_SIZE), src, Color(1, 1, 1, alpha))
 		var txt := String(p["text"])
-		c.draw_string(font, pos + Vector2(-2.0, 4.0) + Vector2(1, 1), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0, 0, 0, 0.7 * alpha))
-		c.draw_string(font, pos + Vector2(-2.0, 4.0), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(POPUP_COL.r, POPUP_COL.g, POPUP_COL.b, alpha))
+		c.draw_string(font, left + Vector2(19, 4), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(POPUP_COL, alpha))
 
 
 # Furgone decorativo alla prima fermata valida delle consegne (issue #18):
@@ -2193,7 +2283,8 @@ func _draw_machine(c: CanvasItem, pad: Rect2, m: Dictionary) -> void:
 		led_alpha = 0.75 + 0.25 * pulse
 	elif led == 2:
 		glow_a = 0.28 if blink else 0.08
-		led_alpha = 1.0 if blink else 0.35
+		led_alpha = 1.0 if blink else 0.65
+	c.draw_circle(led_rect.get_center(), 4.7, Color("#16222f"), true, -1, true)
 	c.draw_circle(led_rect.get_center(), 7.0, Color(lcol, glow_a * 0.58), true, -1, true)
 	c.draw_circle(led_rect.get_center(), 5.0, Color(lcol, glow_a), true, -1, true)
 	var led_src := Rect2(Vector2(led * LED_FRAME_SIZE.x, 0), LED_FRAME_SIZE)
@@ -2315,20 +2406,22 @@ func _draw_machine_alert(c: CanvasItem, d: Dictionary) -> void:
 	c.draw_string(font, badge.position + Vector2(12, 13), text, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, accent)
 
 
-func _draw_citizens(c: CanvasItem) -> void:
+func _draw_citizens(c: CanvasItem, view: Rect2) -> void:
 	# Densità legata al ritmo città (issue #18): con transito noto ogni
 	# passante è visibile con probabilità crowd_visible(seme, quota del suo
 	# quartiere); senza dati di transito la folla è tutta visibile (comportamento
 	# storico).
-	var max_t := 0.0
-	for v in _traffic_by_id.values():
-		max_t = maxf(max_t, float(v))
+	var detailed := close_detail(camera.zoom.x)
 	for ct in _citizens:
-		if max_t > 0.0:
-			var share := float(_traffic_by_id.get(String(ct.get("district", "")), 0)) / max_t
+		var center: Vector2 = ct["pos"]
+		if not view.has_point(center):
+			continue
+		if _traffic_peak > 0.0:
+			var share := float(_traffic_by_id.get(String(ct.get("district", "")), 0)) / _traffic_peak
 			if not crowd_visible(float(ct.get("crowd_seed", 0.0)), share):
 				continue
-		var center: Vector2 = ct["pos"]
+		if detailed:
+			c.draw_line(center + Vector2(-1, 3), center + Vector2(3, 3), SOFT_SHADOW, 2.7, true)
 		# Variante fissa per passante nel foglio 4×2 (issue #41): niente più
 		# alternanza tra due celle (lampeggio rosso/blu); il movimento resta
 		# dato dallo scorrimento sulla corsia.
@@ -2383,8 +2476,10 @@ func _draw_district_label(c: CanvasItem, d: Dictionary) -> void:
 		var badge := Rect2(lot.get_center().x - badge_w / 2.0,
 				minf(label_y + 2.0, label_baseline - font.get_ascent(label_font) - 2.0),
 				badge_w, badge_h)
-		c.draw_rect(badge, Color(0.086, 0.102, 0.133, 0.88))
-		c.draw_rect(Rect2(badge.position.x, badge.position.y, 3.0, badge_h), col.lightened(0.20))
+		if not _name_plates.has(col):
+			_name_plates[col] = _rounded_box(Color("#152131ed"), 6, Color(col.lightened(0.22), 0.84),
+				1, 3, SOFT_SHADOW)
+		c.draw_style_box(_name_plates[col], badge)
 	# Insegna del quartiere: sheet per i sei legacy, disegnata in codice per
 	# i sei nuovi della città espansa (stesso stile: tabellone scuro, bordo
 	# colorato, icona a pixel).
@@ -2686,11 +2781,18 @@ func _draw_dashed_border(c: CanvasItem, r: Rect2, col: Color, dash_px: float, ga
 # senza alterare i cartelli 24×24 dei lotti sede (che usano il default 1.0).
 func _draw_van(c: CanvasItem, p: Vector2, accent: Color, scale: float = 1.0) -> void:
 	var s := maxf(scale, 0.1)
+	c.draw_line(p + Vector2(-6, 3) * s, p + Vector2(9, 3) * s, SOFT_SHADOW, 6 * s, true)
 	c.draw_rect(Rect2(p + Vector2(-8.0, -4.0) * s, Vector2(12.0, 8.0) * s), Color8(240, 240, 235))
 	c.draw_rect(Rect2(p + Vector2(4.0, -3.0) * s, Vector2(4.0, 7.0) * s), accent)
 	c.draw_rect(Rect2(p + Vector2(4.0, -2.0) * s, Vector2(3.0, 3.0) * s), Color8(120, 170, 220))
 	c.draw_rect(Rect2(p + Vector2(-6.0, 4.0) * s, Vector2(3.0, 2.0) * s), Color8(40, 42, 48))
 	c.draw_rect(Rect2(p + Vector2(3.0, 4.0) * s, Vector2(3.0, 2.0) * s), Color8(40, 42, 48))
+	var night := window_light(_day_minute, true)
+	if night > 0.1 and close_detail(camera.zoom.x):
+		c.draw_line(p + Vector2(7, 0) * s, p + Vector2(17, 0) * s,
+			Color(WINDOW_WARM, 0.28 * night), 5.0 * s, true)
+		c.draw_line(p + Vector2(-8, -2) * s, p + Vector2(-8, 2) * s,
+			Color(SIGNAL_RED, night), 1.5 * s, true)
 
 
 # --- Furgone delle consegne: disegno nel layer fx ----------------------------

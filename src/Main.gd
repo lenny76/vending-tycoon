@@ -17,16 +17,19 @@ const CityRhythm := preload("res://src/core/CityRhythm.gd")
 const CityActivity := preload("res://src/CityActivity.gd")
 const CityMapScript := preload("res://src/map/CityMap.gd")
 const Minimap := preload("res://src/map/Minimap.gd")
+const Design := preload("res://src/VendingTheme.gd")
+const MENU_SHADE := preload("res://assets/ui/menu_vignette.gdshader")
+var _design_theme: Theme
 
 # Accenti del pannello (stessa palette 8-bit della mappa).
-const COL_WARN := Color8(255, 142, 128)     # errori / blocchi (guasti)
-const COL_ALERT := Color8(255, 215, 120)    # avvisi (fondi, usura)
-const COL_OK := Color8(150, 220, 140)       # tutto a posto
+const COL_WARN := Design.WARN
+const COL_ALERT := Design.ALERT
+const COL_OK := Design.OK
 # Grigio secondario (v0.7.0, audit grafico P1-4): opaco #9AA3AD invece di
 # bianco al 60% — ≥ 4.5:1 (WCAG AA) sui fondali scuri del gioco (modal
 # #17181C, pannello #1A1F2A, barra top) restando più tenue del bianco
 # primario e degli accenti CTA (gerarchia visiva preservata).
-const COL_DIM := Color8(154, 163, 173)
+const COL_DIM := Design.DIM
 
 # --- Audio (v0.5.0): eventi, pool e impostazioni -----------------------------
 # Tre eventi di gioco hanno un suono proprio (WAV PCM già importati in
@@ -49,6 +52,17 @@ const SUONI := {
 }
 # Etichette italiane degli slider del menu (ordine = ordine di creazione).
 const SUONI_NOMI := {"monete": "Monete", "erogazione": "Erogazione", "guasto": "Guasti"}
+# Musica di sottofondo (#52): playlist di 4 brani originali da 5 minuti
+# (Ogg Vorbis) che ruota in sequenza a fine brano; volume dedicato "musica"
+# separato dagli effetti e persistito nelle impostazioni.
+const MUSICA := preload("res://assets/musica/musica_city_pop.ogg")
+const MUSICHE := [
+	MUSICA,
+	preload("res://assets/musica/musica_notte_citta.ogg"),
+	preload("res://assets/musica/musica_ora_punta.ogg"),
+	preload("res://assets/musica/musica_domenica_piazza.ogg"),
+]
+const MUSICA_VOLUME_DEFAULT := 0.5
 # Player per tipo di suono: due a testa (pool = 6, ≥ 3) così anche due
 # attivazioni ravvicinate dello STESSO evento si sovrappongono.
 const SUONI_PER_TIPO := 2
@@ -172,9 +186,14 @@ var _suoni_cursor := {}
 var _suoni_contatore := {"monete": 0, "erogazione": 0, "guasto": 0}
 
 # Volumi correnti (0..1) e controlli della sezione "Volume" del menu.
-var _volumi := {"monete": DEFAULT_VOLUME, "erogazione": DEFAULT_VOLUME, "guasto": DEFAULT_VOLUME}
+var _volumi := {"monete": DEFAULT_VOLUME, "erogazione": DEFAULT_VOLUME, "guasto": DEFAULT_VOLUME,
+		"musica": MUSICA_VOLUME_DEFAULT}
 var _volume_sliders := {}
 var _volume_labels := {}
+# Player della musica di sottofondo (#52) e indice del brano in playlist.
+var _player_musica: AudioStreamPlayer
+var _musica_indice := 0
+var _musica_in_pausa := false
 
 # Riferimenti dell'HUD per il layout responsivo (v0.6.0).
 var hud_top_h: HBoxContainer
@@ -257,10 +276,10 @@ static func responsive_menu_width(vp_size: Vector2) -> float:
 # secondari e CTA. Più contenuti nella stessa altezza 500×490, senza
 # overflow e con una gerarchia chiara (titolo > corpo > dettagli). Titolo a
 # 16 px (issue #27: prima 17, anche in mobile risultava grande).
-const MODAL_TITLE_SIZE := 16
-const MODAL_BODY_SIZE := 13
-const MODAL_SMALL_SIZE := 12
-const MODAL_CTA_SIZE := 15
+const MODAL_TITLE_SIZE := Design.TITLE_SIZE
+const MODAL_BODY_SIZE := Design.BODY_SIZE
+const MODAL_SMALL_SIZE := Design.DETAIL_SIZE
+const MODAL_CTA_SIZE := Design.CTA_SIZE
 # Schede della vista Rete (issue #43), nell'ordine dei pulsanti.
 const NETWORK_TABS := ["Panoramica", "Concessioni", "Sede", "Distributori", "Contabilità", "Domanda"]
 const DATA_CHIPS := ["Nessuno", "Domanda", "Scorte", "Canoni", "Usura"]
@@ -389,6 +408,7 @@ func _apply_top_bar_layout(portrait: bool) -> void:
 				hud_top_actions.add_child(b)
 			if b is Button:
 				b.custom_minimum_size.y = TOUCH_MIN_HEIGHT
+				b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		# Banda alta ESATTamente le due righe (minimi reali dei contenuti,
 		# font già impostati da _layout_responsive PRIMA di questa chiamata):
 		# nessuno stretching verticale, i target restano 44 px.
@@ -405,6 +425,7 @@ func _apply_top_bar_layout(portrait: bool) -> void:
 				hud_top_h.add_child(b)
 			if b is Button:
 				b.custom_minimum_size.y = 0.0
+				b.size_flags_horizontal = Control.SIZE_FILL
 		if hud_top_v != null and hud_top_v.get_parent() != null:
 			hud_top_v.remove_child(hud_top_h)      # riga status fuori dal VBox
 			hud_top_band.add_child(hud_top_h)
@@ -416,6 +437,8 @@ func _apply_top_bar_layout(portrait: bool) -> void:
 
 
 func _ready() -> void:
+	_design_theme = Design.build()
+	theme = _design_theme
 	_sync_web_canvas_scale()
 	game = get_node("/root/Game")
 	game.save_failed.connect(_on_save_failed)
@@ -483,6 +506,9 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	# Stop pulito della musica (nessun playback pendente all'uscita/test).
+	if _player_musica != null and _player_musica.playing:
+		_player_musica.stop()
 	# In landscape il contenitore portrait è staccato, ma conservato per la
 	# prossima rotazione. Se chiudiamo ora non è figlio di Main.
 	if is_instance_valid(hud_top_v) and hud_top_v.get_parent() == null:
@@ -511,12 +537,14 @@ func _build_hud() -> void:
 	add_child(layer)
 
 	var root := Control.new()
+	root.theme = _design_theme
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	layer.add_child(root)
 
 	# Barra superiore
 	var top := PanelContainer.new()
+	top.add_theme_stylebox_override("panel", Design.box(Design.INK, Design.EDGE, 12, 5, 0, 5))
 	top.anchor_left = 0.0
 	top.anchor_top = 0.0
 	top.anchor_right = 1.0
@@ -530,7 +558,7 @@ func _build_hud() -> void:
 	hud_top_band = top
 
 	var top_h := HBoxContainer.new()
-	top_h.add_theme_constant_override("separation", 18)
+	top_h.add_theme_constant_override("separation", 8)
 	top_h.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	top.add_child(top_h)
 	hud_top_h = top_h
@@ -545,6 +573,8 @@ func _build_hud() -> void:
 	# senza font di sistema (es. Web) restavano vuote (es. «⭐ 75/100»).
 	_add_top_stat(top_h, 0, cash_label)
 	cash_label.get_parent().add_child(forecast_label)
+	forecast_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	forecast_label.custom_minimum_size.x = 108
 	_add_top_stat(top_h, 1, day_label)
 	_add_top_stat(top_h, 2, rep_label)
 
@@ -619,20 +649,19 @@ func _build_hud() -> void:
 	auto_progress.custom_minimum_size.y = 4.0
 	auto_progress.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	auto_progress.hide()
-	hud_notices.add_child(auto_progress)
 	city_clock_label = _label("", 13)
 	city_clock_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	city_clock_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	city_clock_band = PanelContainer.new()
 	city_clock_band.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var clock_bg := StyleBoxFlat.new()
-	clock_bg.bg_color = Color8(21, 28, 38)
-	clock_bg.set_corner_radius_all(7)
-	clock_bg.content_margin_left = 7.0
-	clock_bg.content_margin_right = 7.0
+	var clock_bg := Design.box(Design.SURFACE, Design.EDGE, 8, 8, 2, 2)
 	city_clock_band.add_theme_stylebox_override("panel", clock_bg)
 	city_clock_band.hide()
 	hud_notices.add_child(city_clock_band)
+	var clock_stack := VBoxContainer.new()
+	clock_stack.add_theme_constant_override("separation", 2)
+	clock_stack.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	city_clock_band.add_child(clock_stack)
 	var clock_row := HBoxContainer.new()
 	clock_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	clock_row.add_theme_constant_override("separation", 6)
@@ -640,16 +669,11 @@ func _build_hud() -> void:
 	clock_row.add_child(city_clock_badge)
 	city_clock_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	clock_row.add_child(city_clock_label)
-	city_clock_band.add_child(clock_row)
+	clock_stack.add_child(clock_row)
+	clock_stack.add_child(auto_progress)
 	city_events_band = PanelContainer.new()
 	city_events_band.mouse_filter = Control.MOUSE_FILTER_PASS
-	var events_bg := StyleBoxFlat.new()
-	events_bg.bg_color = Color8(21, 28, 38)
-	events_bg.set_corner_radius_all(3)
-	events_bg.content_margin_left = 7
-	events_bg.content_margin_right = 7
-	events_bg.content_margin_top = 3
-	events_bg.content_margin_bottom = 3
+	var events_bg := Design.box(Design.SURFACE, Color("#6a5a46"), 8, 8, 3, 3)
 	city_events_band.add_theme_stylebox_override("panel", events_bg)
 	city_events_label = RichTextLabel.new()
 	city_events_label.bbcode_enabled = true
@@ -667,9 +691,8 @@ func _build_hud() -> void:
 		notice.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		notice.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		notice.add_theme_color_override("font_outline_color", Color.BLACK)
-		notice.add_theme_constant_override("outline_size", 5)
 		notice.hide()
+	save_notice.add_theme_stylebox_override("normal", Design.box(Design.SURFACE, Design.WARN))
 	# Hint su banda opaca propria (v0.7.0, audit grafico P1-2): sopra la mappa
 	# le etichette dei quartieri trapassano il testo senza sfondo; la banda
 	# scura (#14161C, alpha pieno, padding 6×10, angoli leggeri) lo rende
@@ -680,13 +703,7 @@ func _build_hud() -> void:
 	# label in _refresh.
 	guide_band = PanelContainer.new()
 	guide_band.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var band_sb := StyleBoxFlat.new()
-	band_sb.bg_color = Color8(20, 22, 28)
-	band_sb.set_corner_radius_all(3)
-	band_sb.content_margin_top = 6.0
-	band_sb.content_margin_bottom = 6.0
-	band_sb.content_margin_left = 10.0
-	band_sb.content_margin_right = 10.0
+	var band_sb := Design.box(Design.SURFACE, Design.EDGE, 8, 10, 4)
 	guide_band.add_theme_stylebox_override("panel", band_sb)
 	hud_notices.add_child(guide_band)
 	guide_band.add_child(guide_label)
@@ -730,10 +747,7 @@ func _build_hud() -> void:
 
 func _pending_badge(parent: Control) -> Label:
 	var badge := _label("", MODAL_SMALL_SIZE)
-	var bg := StyleBoxFlat.new()
-	bg.bg_color = COL_ALERT
-	bg.content_margin_left = 4
-	bg.content_margin_right = 4
+	var bg := Design.box(COL_ALERT, COL_ALERT.lightened(0.25), 6, 4, 1)
 	badge.add_theme_stylebox_override("normal", bg)
 	badge.add_theme_color_override("font_color", Color8(20, 22, 28))
 	badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -773,19 +787,7 @@ func _select_data_overlay(index: int) -> void:
 	for i in data_chips.size():
 		var chip := data_chips[i]
 		chip.set_pressed_no_signal(i == index)
-		for state in ["normal", "hover", "pressed", "focus"]:
-			chip.remove_theme_stylebox_override(state)
-		for color_key in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
-			chip.remove_theme_color_override(color_key)
-		if i == index:
-			_style_network_tab_active(chip)
-		else:
-			_style_secondary(chip)
-		chip.add_theme_font_size_override("font_size", MODAL_SMALL_SIZE)
-		for state in ["normal", "hover", "pressed", "focus"]:
-			var box := chip.get_theme_stylebox(state)
-			box.set_content_margin(SIDE_LEFT, 5)
-			box.set_content_margin(SIDE_RIGHT, 5)
+		Design.style_button(chip, "selected" if i == index else "secondary", 5, 4, MODAL_SMALL_SIZE)
 	data_legend.text = DATA_LEGENDS[index]
 
 
@@ -793,12 +795,7 @@ func _build_minimap(hud: Control) -> void:
 	minimap_panel = PanelContainer.new()
 	minimap_panel.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
 	minimap_panel.mouse_filter = Control.MOUSE_FILTER_STOP
-	var frame := StyleBoxFlat.new()
-	frame.bg_color = Color8(20, 33, 39, 242)
-	frame.border_color = Color8(98, 130, 130)
-	frame.set_border_width_all(1)
-	for side in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
-		frame.set_content_margin(side, 5)
+	var frame := Design.box(Design.SURFACE, Color("#557e80"), 12, 5, 5, 5)
 	minimap_panel.add_theme_stylebox_override("panel", frame)
 	hud.add_child(minimap_panel)
 
@@ -827,6 +824,7 @@ func _build_minimap(hud: Control) -> void:
 func _map_control(title: String, description: String, parent: Control, action: Callable) -> Button:
 	var button := Button.new()
 	button.text = title
+	Design.style_button(button, "secondary", 4, 4, MODAL_SMALL_SIZE)
 	button.tooltip_text = description
 	button.custom_minimum_size = Vector2(44, 44)
 	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -860,6 +858,7 @@ func _build_menu() -> void:
 	add_child(layer)
 
 	menu_root = ColorRect.new()
+	menu_root.theme = _design_theme
 	layer.add_child(menu_root)
 	menu_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	menu_root.color = Color(0.06, 0.08, 0.12, 0.88)
@@ -871,6 +870,32 @@ func _build_menu() -> void:
 	backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	menu_root.add_child(backdrop)
 	backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	# Il quadro eccede di 12 px: il breve ingresso non scopre mai i bordi.
+	backdrop.offset_left = -12.0
+	backdrop.offset_right = 12.0
+	backdrop.offset_top = -12.0
+	backdrop.offset_bottom = 12.0
+	if DisplayServer.get_name() != "headless" and not OS.has_environment("VT_REDUCE_MOTION"):
+		menu_root.visibility_changed.connect(func() -> void:
+			if not menu_root.visible:
+				return
+			var last: Tween = backdrop.get_meta("pan") if backdrop.has_meta("pan") else null
+			if last != null and last.is_valid():
+				last.kill()
+			backdrop.offset_top = -21.0
+			backdrop.offset_bottom = 3.0
+			var pan := backdrop.create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+			pan.tween_property(backdrop, "offset_top", -12.0, 0.28)
+			pan.parallel().tween_property(backdrop, "offset_bottom", 12.0, 0.28)
+			backdrop.set_meta("pan", pan)
+		)
+	var shade := ColorRect.new()
+	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var shade_mat := ShaderMaterial.new()
+	shade_mat.shader = MENU_SHADE
+	shade.material = shade_mat
+	menu_root.add_child(shade)
+	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 	# Scroll di sicurezza (v0.6.0): la card resta centrata e, se fosse più
 	# alta del viewport (non accade con le clamp correnti, ma in modo
@@ -905,7 +930,9 @@ func _build_menu() -> void:
 	repo_link_btn.offset_bottom = -10.0
 
 	var card := PanelContainer.new()
+	card.add_theme_stylebox_override("panel", Design.box(Design.SURFACE, Color("#63828f"), 18, 19, 16, 13))
 	menu_center.add_child(card)
+	_connect_reveal(card)
 	var contents := VBoxContainer.new()
 	contents.custom_minimum_size.x = 280
 	contents.add_theme_constant_override("separation", 10)
@@ -921,12 +948,17 @@ func _build_menu() -> void:
 	mark.texture = MENU_LOGO
 	mark.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	mark.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	mark.custom_minimum_size = Vector2(32, 32)
+	mark.custom_minimum_size = Vector2(38, 38)
 	mark.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	brand.add_child(mark)
 	var title := _label("Vending Tycoon", 24)
+	title.theme_type_variation = &"VendingHeading"
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	brand.add_child(title)
+	var eyebrow := _label("GESTIONE URBANA", MODAL_SMALL_SIZE)
+	eyebrow.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	eyebrow.add_theme_color_override("font_color", Design.FOCUS)
+	contents.add_child(eyebrow)
 	menu_resume = Button.new()
 	# «Continua» disabilitato (nessun salvataggio) leggibile (audit P1-4).
 	menu_resume.add_theme_color_override("font_disabled_color", COL_DIM)
@@ -934,6 +966,7 @@ func _build_menu() -> void:
 	contents.add_child(menu_resume)
 	menu_new_game = Button.new()
 	menu_new_game.text = "Nuova partita"
+	_style_cta(menu_new_game, true)
 	menu_new_game.pressed.connect(_request_new_game)
 	contents.add_child(menu_new_game)
 	# Seme di partita (v0.6.0): riga opzionale sotto «Nuova partita». Campo
@@ -999,13 +1032,15 @@ func _build_settings(card: PanelContainer) -> void:
 	# dello slider (drag_ended) si fa sentire un ascolto d'esempio del suono
 	# e il file impostazioni viene riscritto UNA sola volta (debounce v0.6.0:
 	# niente scrittura a ogni tick del trascinamento).
-	var volume_title := _label("Volume degli effetti", 14)
+	var volume_title := _label("Volume", 14)
 	volume_title.modulate = MapData.COL["highlight"]
 	contents.add_child(volume_title)
-	for tipo in SUONI_NOMI:
+	# Musica (#52) + effetti: stesso percorso di slider/persistenza.
+	for tipo in ["musica"] + SUONI_NOMI.keys():
+		var etichetta := "Musica" if tipo == "musica" else str(SUONI_NOMI[tipo])
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 8)
-		var nome := _label(str(SUONI_NOMI[tipo]), 13)
+		var nome := _label(etichetta, 13)
 		nome.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		row.add_child(nome)
 		var slider := HSlider.new()
@@ -1014,7 +1049,8 @@ func _build_settings(card: PanelContainer) -> void:
 		slider.step = 1.0
 		slider.value = float(_volumi[tipo]) * 100.0
 		slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		slider.tooltip_text = "Volume di %s" % str(SUONI_NOMI[tipo]).to_lower()
+		slider.tooltip_text = "Volume della musica" if tipo == "musica" \
+				else "Volume di %s" % etichetta.to_lower()
 		# bind() accoda gli argomenti DOPO quelli del segnale: i parametri
 		# dei due handler sono quindi (valore, tipo).
 		slider.value_changed.connect(_on_volume_slider.bind(str(tipo)))
@@ -1199,13 +1235,13 @@ func _layout_responsive(vp_size: Vector2) -> void:
 	# resta invariato (riga singola, font 20, separazione 18).
 	seed_label.visible = not portrait and vp_size.x >= 980.0
 	next_day.text = "Avanza »" if vp_size.x < 400.0 else "Avanza giorno  »"
-	hud_top_h.add_theme_constant_override("separation", 6 if portrait else 18)
-	var stat_size := 16 if portrait else 20
+	hud_top_h.add_theme_constant_override("separation", 4 if portrait else 8)
+	var stat_size := 15 if portrait else 18
 	cash_label.add_theme_font_size_override("font_size", stat_size)
 	day_label.add_theme_font_size_override("font_size", stat_size)
 	rep_label.add_theme_font_size_override("font_size", stat_size)
 	for button in [next_day, auto_day, btn_network, btn_gazette, btn_menu]:
-		for state in ["normal", "hover", "pressed", "disabled"]:
+		for state in ["normal", "hover", "pressed", "hover_pressed", "disabled"]:
 			if button.has_theme_stylebox_override(state):
 				var box: StyleBox = button.get_theme_stylebox(state)
 				box.set_content_margin(SIDE_LEFT, 5.0 if portrait else 14.0)
@@ -1358,6 +1394,7 @@ func _build_panel() -> void:
 	layer.add_child(panel_backdrop)
 
 	panel = PanelContainer.new()
+	panel.theme = _design_theme
 	panel.anchor_left = 0.5
 	panel.anchor_top = 0.5
 	panel.anchor_right = 0.5
@@ -1369,18 +1406,12 @@ func _build_panel() -> void:
 	panel.offset_top = -300.0
 	panel.offset_right = 210.0
 	panel.offset_bottom = 300.0
-	var frame := StyleBoxFlat.new()
-	frame.bg_color = Color8(26, 31, 42)
-	frame.set_border_width_all(2)
-	frame.border_color = Color8(71, 83, 101)
-	frame.content_margin_top = 14.0
-	frame.content_margin_bottom = 14.0
-	frame.content_margin_left = 16.0
-	frame.content_margin_right = 16.0
+	var frame := Design.box(Design.SURFACE, Design.EDGE, 14, 16, 12, 12)
 	panel.add_theme_stylebox_override("panel", frame)
 	panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	panel.visible = false
 	layer.add_child(panel)
+	_connect_reveal(panel)
 
 	# Conferma cambio prodotto (persistente fuori dal pannello: sopravvive
 	# ai rebuild causati da game.changed).
@@ -1495,7 +1526,8 @@ func _rebuild_panel() -> void:
 		icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 		icon.custom_minimum_size = MACHINE_FRAME_SIZE
 		header.add_child(icon)
-	var title := _label(str(loc["name"]), 20)
+	var title := _label(str(loc["name"]), MODAL_TITLE_SIZE)
+	title.theme_type_variation = &"VendingHeading"
 	header.add_child(title)
 	var sp := Control.new()
 	sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -1503,10 +1535,13 @@ func _rebuild_panel() -> void:
 	if not portrait:
 		var close := Button.new()
 		# «×» (moltiplicazione U+00D7) è nel font di fallback; «✕» (U+2715) no.
-		close.text = "×"
+		close.text = "Chiudi"
 		close.pressed.connect(_hide_panel)
 		header.add_child(close)
-	vbox.add_child(header)
+	var header_card := PanelContainer.new()
+	header_card.add_theme_stylebox_override("panel", Design.box(Design.RAISED, Design.EDGE, 8, 8, 3))
+	vbox.add_child(header_card)
+	header_card.add_child(header)
 	_add_prestige_line(vbox, lid)
 
 	# Intestazione multi-distributore (issue #12): potenziale di transito del
@@ -2049,47 +2084,7 @@ func _on_product_change_confirmed() -> void:
 # Stile "8-bit" del pulsante d'azione principale: piatto, bordo scuro con
 # lato inferiore più spesso (effetto "profondità"), niente angoli arrotondati.
 func _style_cta(btn: Button, enabled: bool) -> void:
-	btn.add_theme_font_size_override("font_size", MODAL_CTA_SIZE)
-	var accent: Color = MapData.COL["highlight"]
-	if enabled:
-		var ink := Color(0.12, 0.10, 0.04)
-		btn.add_theme_color_override("font_color", ink)
-		btn.add_theme_color_override("font_hover_color", ink)
-		btn.add_theme_color_override("font_pressed_color", ink)
-		btn.add_theme_color_override("font_focus_color", ink)
-		var sb := StyleBoxFlat.new()
-		sb.bg_color = accent
-		sb.border_width_left = 2
-		sb.border_width_right = 2
-		sb.border_width_top = 2
-		sb.border_width_bottom = 4
-		sb.border_color = accent.darkened(0.55)
-		sb.content_margin_left = 16.0
-		sb.content_margin_right = 16.0
-		sb.content_margin_top = 8.0
-		sb.content_margin_bottom = 8.0
-		btn.add_theme_stylebox_override("normal", sb)
-		var hover_sb := sb.duplicate()
-		hover_sb.bg_color = accent.lightened(0.12)
-		btn.add_theme_stylebox_override("hover", hover_sb)
-		var press_sb := sb.duplicate()
-		press_sb.bg_color = accent.darkened(0.10)
-		press_sb.border_width_bottom = 2
-		btn.add_theme_stylebox_override("pressed", press_sb)
-	else:
-		btn.add_theme_color_override("font_disabled_color", Color(0.62, 0.64, 0.68))
-		var sb := StyleBoxFlat.new()
-		sb.bg_color = Color8(64, 70, 80)
-		sb.border_width_left = 2
-		sb.border_width_right = 2
-		sb.border_width_top = 2
-		sb.border_width_bottom = 4
-		sb.border_color = Color(0.08, 0.09, 0.11)
-		sb.content_margin_left = 16.0
-		sb.content_margin_right = 16.0
-		sb.content_margin_top = 8.0
-		sb.content_margin_bottom = 8.0
-		btn.add_theme_stylebox_override("disabled", sb)
+	Design.style_button(btn, "primary" if enabled else "secondary", 16, 7, MODAL_CTA_SIZE)
 
 
 # Stile del CTA del turno («Avanza giorno», v0.7.0 audit P2-6): stesso
@@ -2098,44 +2093,7 @@ func _style_cta(btn: Button, enabled: bool) -> void:
 # impostato insieme agli altri (a differenza di _style_cta), così lo stato
 # disabilitato resta leggibile — COL_DIM su grigio scuro.
 func _style_top_cta(btn: Button) -> void:
-	var accent: Color = MapData.COL["highlight"]
-	var ink := Color(0.12, 0.10, 0.04)
-	btn.add_theme_color_override("font_color", ink)
-	btn.add_theme_color_override("font_hover_color", ink)
-	btn.add_theme_color_override("font_pressed_color", ink)
-	btn.add_theme_color_override("font_focus_color", ink)
-	btn.add_theme_color_override("font_disabled_color", COL_DIM)
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = accent
-	sb.border_width_left = 2
-	sb.border_width_right = 2
-	sb.border_width_top = 2
-	sb.border_width_bottom = 4
-	sb.border_color = accent.darkened(0.55)
-	sb.content_margin_left = 14.0
-	sb.content_margin_right = 14.0
-	sb.content_margin_top = 6.0
-	sb.content_margin_bottom = 6.0
-	btn.add_theme_stylebox_override("normal", sb)
-	var hover_sb := sb.duplicate()
-	hover_sb.bg_color = accent.lightened(0.12)
-	btn.add_theme_stylebox_override("hover", hover_sb)
-	var press_sb := sb.duplicate()
-	press_sb.bg_color = accent.darkened(0.10)
-	press_sb.border_width_bottom = 2
-	btn.add_theme_stylebox_override("pressed", press_sb)
-	var dis_sb := StyleBoxFlat.new()
-	dis_sb.bg_color = Color8(64, 70, 80)
-	dis_sb.border_width_left = 2
-	dis_sb.border_width_right = 2
-	dis_sb.border_width_top = 2
-	dis_sb.border_width_bottom = 4
-	dis_sb.border_color = Color(0.08, 0.09, 0.11)
-	dis_sb.content_margin_left = 14.0
-	dis_sb.content_margin_right = 14.0
-	dis_sb.content_margin_top = 6.0
-	dis_sb.content_margin_bottom = 6.0
-	btn.add_theme_stylebox_override("disabled", dis_sb)
+	Design.style_button(btn, "primary", 14, 6, MODAL_CTA_SIZE)
 
 
 # Stile dei pulsanti SECONDARI (v0.7.0, audit P2-5/P2-6): outline tenue,
@@ -2143,30 +2101,7 @@ func _style_top_cta(btn: Button) -> void:
 # primario giallo. Niente giallo qui: il giallo resta l'accento del CTA
 # primario altrove (bando, rifornimento, «Avanza giorno»).
 func _style_secondary(btn: Button) -> void:
-	# Font esplicito (issue #23): i secondari restano un gradino sotto il CTA
-	# (15) ma sopra i dettagli (12/13), con gerarchia chiara nei modali.
-	btn.add_theme_font_size_override("font_size", 14)
-	var edge := Color8(71, 83, 101)   # stesso bordo del pannello modal
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0, 0, 0, 0)
-	sb.set_border_width_all(1)
-	sb.border_color = edge
-	sb.set_corner_radius_all(3)
-	sb.content_margin_left = 14.0
-	sb.content_margin_right = 14.0
-	sb.content_margin_top = 6.0
-	sb.content_margin_bottom = 6.0
-	btn.add_theme_stylebox_override("normal", sb)
-	var hover_sb := sb.duplicate()
-	hover_sb.bg_color = Color(1, 1, 1, 0.06)
-	hover_sb.border_color = edge.lightened(0.25)
-	btn.add_theme_stylebox_override("hover", hover_sb)
-	var press_sb := sb.duplicate()
-	press_sb.bg_color = Color(1, 1, 1, 0.12)
-	btn.add_theme_stylebox_override("pressed", press_sb)
-	var focus_sb := sb.duplicate()
-	focus_sb.border_color = edge.lightened(0.40)
-	btn.add_theme_stylebox_override("focus", focus_sb)
+	Design.style_button(btn, "secondary", 14, 6, Design.SECONDARY_SIZE)
 
 
 # Spiegazione del motivo per cui l'acquisto è possibile o bloccato.
@@ -2210,6 +2145,7 @@ func _build_modal() -> void:
 	layer.add_child(modal_backdrop)
 
 	modal_panel = PanelContainer.new()
+	modal_panel.theme = _design_theme
 	modal_panel.anchor_left = 0.5
 	modal_panel.anchor_top = 0.5
 	modal_panel.anchor_right = 0.5
@@ -2227,20 +2163,12 @@ func _build_modal() -> void:
 	# #17181C, bordo sottile coerente col pannello distributore, angoli
 	# leggeri. Margini contenenti: il contenuto del bando (~459 px) resta
 	# entro i 490 px di altezza (490−24−2 di bordo = 464).
-	var msb := StyleBoxFlat.new()
-	msb.bg_color = Color8(23, 24, 28)
-	msb.set_border_width_all(1)
-	msb.border_color = Color8(71, 83, 101)
-	msb.set_corner_radius_all(3)
-	# Padding compatto (issue #7): più spazio utile dentro i 490 px del modal.
-	msb.content_margin_top = 10.0
-	msb.content_margin_bottom = 10.0
-	msb.content_margin_left = 14.0
-	msb.content_margin_right = 14.0
+	var msb := Design.box(Design.SURFACE, Design.EDGE.lightened(0.10), 14, 14, 10, 12)
 	modal_panel.add_theme_stylebox_override("panel", msb)
 	modal_panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	modal_panel.visible = false
 	layer.add_child(modal_panel)
+	_connect_reveal(modal_panel)
 
 
 func _on_modal_backdrop_input(event: InputEvent) -> void:
@@ -2280,6 +2208,7 @@ func _new_modal_contents(dismissible := true) -> VBoxContainer:
 		modal_panel.remove_child(child)
 		child.queue_free()
 	var contents := VBoxContainer.new()
+	contents.child_entered_tree.connect(_dress_modal_title)
 	# Separazione compatta (issue #7): 8 px tra le righe del modal; in
 	# portrait 6 px (issue #27) per alleggerire la scheda mobile.
 	var portrait_modal := is_portrait_vp(get_viewport_rect().size)
@@ -2300,6 +2229,42 @@ func _new_modal_contents(dismissible := true) -> VBoxContainer:
 	else:
 		modal_panel.add_child(contents)
 	return contents
+
+
+func _dress_modal_title(node: Node) -> void:
+	if not node is Label or node.get_theme_font_size("font_size") != MODAL_TITLE_SIZE:
+		return
+	var title := node as Label
+	title.theme_type_variation = &"VendingHeading"
+	var background := Design.box(Design.RAISED, Design.EDGE, 8, 8, 3)
+	background.set_content_margin(SIDE_LEFT, 33)
+	title.add_theme_stylebox_override("normal", background)
+	var icon := _hud_icon(1)
+	title.add_child(icon)
+	icon.set_anchors_and_offsets_preset(Control.PRESET_CENTER_LEFT, Control.PRESET_MODE_MINSIZE)
+	icon.position.x = 8.0
+
+
+# Solo compositing: a ogni apertura hitbox, focus e layout sono già definitivi.
+# Headless non crea Tween né stati visivi intermedi.
+func _connect_reveal(surface: Control) -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	surface.visibility_changed.connect(func() -> void:
+		var active: Tween = surface.get_meta("reveal", null) if surface.has_meta("reveal") else null
+		if active != null and active.is_valid():
+			active.kill()
+		surface.modulate.a = 1.0
+		if surface.is_visible_in_tree() and not OS.has_environment("VT_REDUCE_MOTION"):
+			_fade_in(surface)
+	)
+
+
+static func _fade_in(surface: Control) -> void:
+	surface.modulate.a = 0.76
+	var reveal := surface.create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	reveal.tween_property(surface, "modulate:a", 1.0, 0.13)
+	surface.set_meta("reveal", reveal)
 
 
 func _add_mobile_sheet_close(sheet: VBoxContainer, action: Callable) -> void:
@@ -2389,7 +2354,10 @@ func _show_gazette() -> void:
 
 
 func _gazette_heading(parent: VBoxContainer, text: String) -> void:
-	_add_summary_line(parent, text, MODAL_BODY_SIZE).modulate = MapData.COL["highlight"]
+	var title := _add_summary_line(parent, text, MODAL_BODY_SIZE)
+	title.theme_type_variation = &"VendingHeading"
+	title.add_theme_color_override("font_color", Design.ACCENT)
+	title.add_theme_stylebox_override("normal", Design.box(Design.RAISED, Design.EDGE, 6, 6, 2))
 
 
 func _city_event_title(entry: Dictionary, active: bool) -> String:
@@ -2913,30 +2881,7 @@ func _build_network_tabs(contents: VBoxContainer) -> void:
 
 # Scheda attiva evidenziata: bordo e testo nel giallo d'accento, sfondo tenue.
 func _style_network_tab_active(btn: Button) -> void:
-	btn.add_theme_font_size_override("font_size", MODAL_BODY_SIZE)
-	var accent: Color = MapData.COL["highlight"]
-	btn.add_theme_color_override("font_color", accent)
-	btn.add_theme_color_override("font_hover_color", accent)
-	btn.add_theme_color_override("font_pressed_color", accent)
-	btn.add_theme_color_override("font_focus_color", accent)
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(accent.r, accent.g, accent.b, 0.18)
-	sb.set_border_width_all(2)
-	sb.border_color = accent
-	sb.set_corner_radius_all(3)
-	sb.content_margin_left = 14.0
-	sb.content_margin_right = 14.0
-	sb.content_margin_top = 6.0
-	sb.content_margin_bottom = 6.0
-	btn.add_theme_stylebox_override("normal", sb)
-	var hover_sb := sb.duplicate()
-	hover_sb.bg_color = Color(accent.r, accent.g, accent.b, 0.24)
-	btn.add_theme_stylebox_override("hover", hover_sb)
-	var press_sb := sb.duplicate()
-	press_sb.bg_color = Color(accent.r, accent.g, accent.b, 0.30)
-	btn.add_theme_stylebox_override("pressed", press_sb)
-	var focus_sb := sb.duplicate()
-	btn.add_theme_stylebox_override("focus", focus_sb)
+	Design.style_button(btn, "selected", 14, 6, MODAL_BODY_SIZE)
 
 
 func _on_network_tab_pressed(tab: int) -> void:
@@ -3094,12 +3039,9 @@ func _add_network_machine_row(parent: VBoxContainer, entry: Dictionary) -> void:
 	var status := PackedStringArray()
 	for chip in entry["chips"]:
 		status.append(String(chip[0]))
-		var box := StyleBoxFlat.new()
 		var color: Color = chip[1]
-		box.bg_color = Color(color, 0.13)
-		box.content_margin_left = 4
-		box.content_margin_right = 4
-		box.set_corner_radius_all(2)
+		var box := Design.box(Design.SURFACE.lerp(color, 0.13), Design.SURFACE.lerp(color, 0.36),
+			6, 4, 1)
 		var label := _label(chip[0], MODAL_SMALL_SIZE)
 		label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		label.add_theme_color_override("font_color", color)
@@ -3178,32 +3120,76 @@ static func weekly_bar_rects(values: Array, plot: Rect2) -> Array[Rect2]:
 
 class WeeklyChart extends Control:
 	var days: Array = []
+	var _bars: Array[Rect2] = []
+	var _values: Array[float] = []
+	var _dates := PackedStringArray()
+	var _amounts := PackedStringArray()
+	var _plot := Rect2()
+	var _face := Design.box(Design.INK, Design.EDGE, 8, 0, 0)
+	static var _up: StyleBoxTexture
+	static var _down: StyleBoxTexture
+
+	static func _bar_face(tint: Color) -> StyleBoxTexture:
+		var im := Image.create_empty(10, 32, false, Image.FORMAT_RGBA8)
+		for y in range(im.get_height()):
+			var shade := tint.lightened(0.33).lerp(tint.darkened(0.24), float(y) / 31.0)
+			for x in range(im.get_width()):
+				var dx := maxf(2.5 - x, x - 6.5)
+				var dy := maxf(2.5 - y, y - 28.5)
+				var alpha := 1.0 - smoothstep(2.0, 3.2, Vector2(maxf(dx, 0), maxf(dy, 0)).length())
+				im.set_pixel(x, y, Color(shade, alpha))
+		var face := StyleBoxTexture.new()
+		face.texture = ImageTexture.create_from_image(im)
+		for side in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
+			face.set_texture_margin(side, 3)
+		return face
+
+	func _ready() -> void:
+		if _up == null:
+			_up = _bar_face(COL_OK)
+			_down = _bar_face(COL_WARN)
+		for row in days:
+			_values.append(float(row["net"]))
+			_dates.append("G %d" % int(row["day"]) if int(row["day"]) > 0 else "—")
+		resized.connect(_cache_plot)
+		_cache_plot()
+		if DisplayServer.get_name() != "headless" and not OS.has_environment("VT_REDUCE_MOTION"):
+			MainApp._fade_in(self)
+
+	func _cache_plot() -> void:
+		_plot = Rect2(7, 7, maxf(size.x - 14, 0), maxf(size.y - 42, 0))
+		_bars = MainApp.weekly_bar_rects(_values, _plot)
+		_amounts.clear()
+		var font := get_theme_default_font()
+		var col := _plot.size.x / maxf(_values.size(), 1)
+		for value in _values:
+			var amount := "%+.2f" % value
+			if font.get_string_size(amount, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x > col - 2.0:
+				amount = "%+.0f" % value
+			_amounts.append(amount)
+		queue_redraw()
 
 	func _draw() -> void:
 		var font := get_theme_default_font()
-		var plot := Rect2(0, 4, size.x, size.y - 36)
-		var baseline := plot.get_center().y
-		draw_rect(Rect2(Vector2.ZERO, size), Color8(20, 25, 33))
-		draw_line(Vector2(0, baseline), Vector2(size.x, baseline), COL_DIM)
-		if days.is_empty():
+		draw_style_box(_face, Rect2(Vector2.ZERO, size))
+		for i in range(5):
+			var y := _plot.position.y + _plot.size.y * float(i) / 4.0
+			draw_line(Vector2(_plot.position.x, y), Vector2(_plot.end.x, y),
+				Design.EDGE.lightened(0.24) if i == 2 else Design.EDGE.darkened(0.32))
+		if _bars.is_empty():
 			return
-		var values: Array = []
-		for row in days:
-			values.append(float(row["net"]))
-		var bars := MainApp.weekly_bar_rects(values, plot)
-		var col := size.x / days.size()
-		for i in days.size():
-			var bar := bars[i]
-			var tint := COL_OK if values[i] >= 0.0 else COL_WARN
-			if bar.has_area():
+		var col := _plot.size.x / _bars.size()
+		for i in _bars.size():
+			var bar := _bars[i]
+			var positive := _values[i] >= 0.0
+			var tint := COL_OK if positive else COL_WARN
+			if bar.size.y >= 6.0:
+				draw_style_box(_up if positive else _down, bar)
+			elif bar.has_area():
 				draw_rect(bar, tint)
-			var x := i * col
-			var date := "G %d" % int(days[i]["day"]) if int(days[i]["day"]) > 0 else "—"
-			var amount := "%+.2f" % values[i]
-			if font.get_string_size(amount, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x > col - 2.0:
-				amount = "%+.0f" % values[i]
-			draw_string(font, Vector2(x, size.y - 17), date, HORIZONTAL_ALIGNMENT_CENTER, col, 12, COL_DIM)
-			draw_string(font, Vector2(x, size.y - 3), amount, HORIZONTAL_ALIGNMENT_CENTER, col, 12, tint)
+			var x := _plot.position.x + i * col
+			draw_string(font, Vector2(x, size.y - 19), _dates[i], HORIZONTAL_ALIGNMENT_CENTER, col, 12, COL_DIM)
+			draw_string(font, Vector2(x, size.y - 5), _amounts[i], HORIZONTAL_ALIGNMENT_CENTER, col, 12, tint)
 
 
 func _build_network_demand(contents: VBoxContainer) -> void:
@@ -3398,8 +3384,11 @@ func _build_network_renewals(contents: VBoxContainer, with_hint := true) -> void
 		var lid: String = String(loc["id"])
 		renew_btn.pressed.connect(_on_district_clicked.bind(lid))
 		# Stile d'accento (giallo, testo scuro): sul modal scuro lo stile
-		# secondario trasparente sembrava nero e poco visibile (issue #47).
+		# secondario sembrava nero e poco visibile (issue #47). Qui il colore
+		# pieno rende il rinnovo riconoscibile anche tra molte righe.
 		_style_top_cta(renew_btn)
+		renew_btn.add_theme_stylebox_override("normal", Design.box(Design.ACCENT,
+			Design.ACCENT.darkened(0.28), Design.RADIUS, 14, 6, 2, true))
 		row.add_child(renew_btn)
 		contents.add_child(row)
 
@@ -3576,7 +3565,10 @@ func _render_bankruptcy() -> void:
 	var summary: Dictionary = game.accounting_summary()
 	var company := VBoxContainer.new()
 	company.add_theme_constant_override("separation", 3)
-	contents.add_child(company)
+	var snapshot := PanelContainer.new()
+	snapshot.add_theme_stylebox_override("panel", Design.box(Design.RAISED, Design.EDGE, 8, 8, 5))
+	contents.add_child(snapshot)
+	snapshot.add_child(company)
 	_add_summary_line(company, "Giorni di attività: %d · Reputazione finale: %d/100" % [
 		summary["days"], int(summary["reputation"])])
 	_add_summary_line(company, "Concessioni attive: %d · Distributori installati: %d" % [
@@ -3998,12 +3990,23 @@ func _on_changed() -> void:
 # Statistica della barra in alto: icona vettoriale + etichetta, così il
 # simbolo resta visibile su ogni piattaforma anche senza font emoji.
 func _add_top_stat(parent: HBoxContainer, frame: int, value_label: Label) -> void:
+	var card := PanelContainer.new()
+	card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	card.add_theme_stylebox_override("panel", Design.box(Design.SURFACE, Design.EDGE, 8, 4, 0))
+	parent.add_child(card)
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 6)
+	row.add_theme_constant_override("separation", 4)
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_child(_hud_icon(frame))
-	row.add_child(value_label)
-	parent.add_child(row)
+	value_label.theme_type_variation = &"VendingMetric"
+	if frame == 0:
+		var total := VBoxContainer.new()
+		total.add_theme_constant_override("separation", 0)
+		row.add_child(total)
+		total.add_child(value_label)
+	else:
+		row.add_child(value_label)
+	card.add_child(row)
 
 
 func _hud_icon(frame: int) -> TextureRect:
@@ -4158,6 +4161,41 @@ func _build_audio() -> void:
 			players.append(p)
 		_suoni_players[tipo] = players
 		_suoni_cursor[tipo] = 0
+	# Musica di sottofondo (#52): playlist con rotazione a fine brano.
+	_player_musica = AudioStreamPlayer.new()
+	_musica_indice = 0
+	_musica_in_pausa = false
+	_player_musica.stream = MUSICHE[_musica_indice]
+	_player_musica.finished.connect(_on_musica_finita)
+	add_child(_player_musica)
+	_player_musica.play()
+
+
+# A fine brano passa al successivo della playlist (in ciclo continuo).
+func _on_musica_finita() -> void:
+	if _player_musica == null or MUSICHE.is_empty():
+		return
+	_musica_indice = (_musica_indice + 1) % MUSICHE.size()
+	_player_musica.stream = MUSICHE[_musica_indice]
+	if not _musica_in_pausa:
+		_player_musica.play()
+
+
+# Pausa/riprendi la musica quando l'app perde/riprende il focus: non
+# consuma audio in background e mantiene il punto di ascolto.
+func _pausa_musica(pausa: bool) -> void:
+	if _player_musica == null:
+		return
+	if pausa:
+		if _player_musica.playing and not _player_musica.stream_paused:
+			_player_musica.stream_paused = true
+			_musica_in_pausa = true
+	elif _musica_in_pausa:
+		_musica_in_pausa = false
+		if _player_musica.stream != null:
+			_player_musica.stream_paused = false
+			if not _player_musica.playing:
+				_player_musica.play()
 
 
 # Riproduce un evento sonoro: player del turno (round-robin nel pool del
@@ -4179,6 +4217,8 @@ func _applica_volumi() -> void:
 		var db := _volume_db(float(_volumi.get(tipo, DEFAULT_VOLUME)))
 		for p in _suoni_players[tipo]:
 			p.volume_db = db
+	if _player_musica != null:
+		_player_musica.volume_db = _volume_db(float(_volumi.get("musica", MUSICA_VOLUME_DEFAULT)))
 
 
 # Volume lineare (0..1) in dB: 0 => -80 dB (silenzio pratico), perché
@@ -4251,8 +4291,13 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
 		_on_back_requested()
 		return
-	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and _auto_running:
-		_set_auto_day(false)
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+		_pausa_musica(true)
+		if _auto_running:
+			_set_auto_day(false)
+		return
+	if what == NOTIFICATION_APPLICATION_FOCUS_IN:
+		_pausa_musica(false)
 
 
 func _tick_auto_day(delta: float) -> void:
@@ -4372,7 +4417,8 @@ func _incassi_per_locazione_del_giorno() -> Dictionary:
 # JSON non valido o valori non numerici => DEFAULT_VOLUME per quella chiave;
 # valori numerici fuori [0, 1] clampati. Nessun crash in nessun caso.
 func _load_impostazioni() -> void:
-	_volumi = {"monete": DEFAULT_VOLUME, "erogazione": DEFAULT_VOLUME, "guasto": DEFAULT_VOLUME}
+	_volumi = {"monete": DEFAULT_VOLUME, "erogazione": DEFAULT_VOLUME, "guasto": DEFAULT_VOLUME,
+			"musica": MUSICA_VOLUME_DEFAULT}
 	if not FileAccess.file_exists(settings_path):
 		return
 	var f := FileAccess.open(settings_path, FileAccess.READ)
@@ -4398,6 +4444,7 @@ func _save_impostazioni() -> void:
 		"volume_monete": float(_volumi["monete"]),
 		"volume_erogazione": float(_volumi["erogazione"]),
 		"volume_guasto": float(_volumi["guasto"]),
+		"volume_musica": float(_volumi["musica"]),
 	}
 	var f := FileAccess.open(settings_path, FileAccess.WRITE)
 	if f == null:

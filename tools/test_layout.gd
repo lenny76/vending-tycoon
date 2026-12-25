@@ -83,8 +83,25 @@ func _init() -> void:
 	_test_citta_viva_helpers()
 	_test_city_details()
 	_test_data_layers()
+	_test_visual_depth()
 	print("=== Fine test: %d fallimenti ===" % _failures)
 	quit(1 if _failures > 0 else 0)
+
+
+func _test_visual_depth() -> void:
+	var roof := Rect2(100, 100, 80, 80)
+	var shade := CityMapScript.building_shadow(roof)
+	_check(roof.intersects(shade) and shade.get_area() < roof.get_area()
+		and shade.get_center().x > roof.get_center().x and shade.get_center().y > roof.get_center().y,
+		"L'ombra resta compatta e cade verso sud-est")
+	_check(not CityMapScript.close_detail(0.60) and CityMapScript.close_detail(1.0),
+		"LOD: i piccoli dettagli non competono con la sagoma in vista città")
+	_check(CityMapScript.window_light(720, true) == 0.0
+		and CityMapScript.window_light(1440, false) == 0.0
+		and CityMapScript.window_light(1190, true) < CityMapScript.window_light(1440, true),
+		"Finestre spente di giorno e in blackout, crescendo serale con alimentazione")
+	_check(CityMapScript.dawn_light(420) > CityMapScript.dawn_light(515)
+		and CityMapScript.dawn_light(720) == 0.0, "Foschia calda circoscritta all'alba")
 
 
 # --- Scenari ----------------------------------------------------------------
