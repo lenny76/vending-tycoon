@@ -2278,14 +2278,19 @@ func _test_distributori_contabilita_previsione(app, game) -> String:
 	var stock := int(game.machine_at("gym", 1)["stock"])
 	var margin: float = game.location_finances("gym")["net"]
 	var demand: int = game.location_product_demands("gym")["water"]["sales"]
+	var cond_low := int(float(game.machine_at("gym", 1)["condition"]))
+	var cond_full := int(float(game.machine_at("gym", 0)["condition"]))
 	if low_row == null or full_row == null or not "Scorte basse" in low_row.tooltip_text \
 			or not "Scade tra 3 gg" in low_row.tooltip_text \
 			or not ("%d/%d" % [stock, GameData.MACHINE_CAPACITY]) in low_row.tooltip_text \
 			or not ("27/%d" % GameData.MACHINE_CAPACITY) in full_row.tooltip_text \
 			or not ("Marg. 7 gg %+.2f €" % margin) in low_row.tooltip_text \
 			or not ("Dom. ~%d/gg" % demand) in low_row.tooltip_text \
-			or not "€1.00" in low_row.tooltip_text:
-		return "#36: scorte, prezzo, domanda, margine o chip incoerenti."
+			or not "€1.00" in low_row.tooltip_text \
+			or not ("Stato %d%%" % cond_low) in low_row.tooltip_text \
+			or not ("Stato %d%%" % cond_full) in full_row.tooltip_text \
+			or not ("Stato (condizione) %d%%" % cond_low) in low_row.tooltip_text:
+		return "#36: scorte, stato, prezzo, domanda, margine o chip incoerenti."
 	if not _click_button(app.modal_panel, "Ordine: per urgenza"):
 		return "#36: interruttore dell'ordinamento assente."
 	await process_frame

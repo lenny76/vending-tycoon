@@ -2,6 +2,10 @@
 
 Le novità e le correzioni rilevanti per chi gioca vengono raccolte sotto **In sviluppo** fino al prossimo rilascio. Al rilascio, le voci passano in una sezione con numero di versione e data.
 
+## In sviluppo
+
+- **Percentuale di stato nella lista Distributori:** nella vista Rete → Distributori ogni macchina mostra ora un chip con la percentuale di **Stato** (verde ≥60%, arancio 30–59%, rosso <30%) e la spiegazione del rischio guasto nel tooltip.
+
 ## 0.16 - 2026-12-25
 
 - **Eventi imprevisti fortunati e sfortunati (issue #49):** circa il 4% dei giorni (≈1 ogni 25) capita un imprevisto non annunciato: fortunato (post virale, omaggio del fornitore, rimborso comunale, articolo positivo) o sfortunato (atto vandalico, scorte deteriorate, furto in cassa, recensione negativa, lavori stradali). Deterministici da seme e giorno, non anticipati dalle previsioni; l'HUD e la Gazzetta «Oggi in città» li colorano in verde/rosso e in Contabilità compare la voce «Imprevisti».

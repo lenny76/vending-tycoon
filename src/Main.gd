@@ -3044,9 +3044,22 @@ func _network_machine_entry(loc: Dictionary, slot: int, count: int, machine: Dic
 		var demand: Dictionary = demands.get(String(machine["product_id"]), {})
 		if count > 1:
 			name_text += " #%d" % (slot + 1)
+		# Percentuale di stato (condizione della macchina) come chip colorato
+		# nella prima riga, così resta visibile su schermi stretti senza
+		# accorciare il dettaglio (issue #47/#50): verde ≥60%, arancio 30–59%,
+		# rosso <30% (stesse soglie dell'overlay Usura).
+		var cond_pct := clampi(int(float(machine.get("condition", 100.0))), 0, 100)
+		var cond_col := COL_OK
+		if cond_pct < 30:
+			cond_col = COL_ALERT
+		elif cond_pct < 60:
+			cond_col = COL_WARN
+		chips.append(["Stato %d%%" % cond_pct, cond_col])
 		detail = "%s %d/%d · Marg. 7 gg %+.2f € · Dom. ~%d/gg · €%.2f" % [
 			demand.get("name", "Prodotto"), stock, GameData.MACHINE_CAPACITY,
 			net, int(demand.get("sales", 0)), float(machine["price"])]
+		tip += " · Stato (condizione) %d%%: sotto il %d%% cresce il rischio di guasto." % [
+			cond_pct, int(GameData.BREAKDOWN_SAFE_CONDITION)]
 	return {"lid": lid, "slot": slot, "client": loc["name"], "name": name_text,
 		"detail": detail, "chips": chips, "rank": rank, "priority": priority, "tip": tip}
 
