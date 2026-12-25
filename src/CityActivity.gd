@@ -1,7 +1,10 @@
 extends Node2D
 
 const TILE := 16.0
-const CAR_COLORS := [Color8(233, 185, 87), Color8(130, 176, 204), Color8(216, 225, 219)]
+# Palette flat moderno (guida grafica): oro, blu pubblico, bianco caldo; ombra
+# morbida blu-notte #0A0E16 e banda sud più scura (mai nero puro).
+const CAR_COLORS := [Color8(232, 188, 85), Color8(109, 146, 192), Color8(237, 239, 242)]
+const CAR_SHADOW := Color(0.039, 0.055, 0.086, 0.45)
 const MAX_CARS_PER_ROAD := 7
 
 var _roads: Array[Dictionary] = []
@@ -63,5 +66,11 @@ func _draw() -> void:
 			if not bounds.has_point(center):
 				continue
 			var size := Vector2(10, 5) if horizontal else Vector2(5, 10)
-			draw_rect(Rect2(center - size / 2.0 + Vector2(1, 2), size), Color8(29, 34, 39))
-			draw_rect(Rect2(center - size / 2.0, size), CAR_COLORS[i % CAR_COLORS.size()])
+			draw_rect(Rect2(center - size / 2.0 + Vector2(1.5, 2.0), size), CAR_SHADOW)
+			var car_col: Color = CAR_COLORS[i % CAR_COLORS.size()]
+			draw_rect(Rect2(center - size / 2.0, size), car_col)
+			# Banda sud-lato più scura: profondità flat senza outline.
+			if horizontal:
+				draw_rect(Rect2(center.x - size.x / 2.0, center.y + size.y / 2.0 - 1.5, size.x, 1.5), car_col.darkened(0.22))
+			else:
+				draw_rect(Rect2(center.x + size.x / 2.0 - 1.5, center.y - size.y / 2.0, 1.5, size.y), car_col.darkened(0.22))
