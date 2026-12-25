@@ -8,6 +8,10 @@ config/name="Vending Tycoon"
 config/version="0.12"
 config/build_timestamp="25/12/2026 05:32 UTC"
 run/main_scene="res://src/Main.tscn"
+; Tasto Indietro Android (issue #42): gestito da Main (annulla conferme, chiude
+; pannello/modale, torna dal menu impostazioni, apre il menu in partita); esce
+; dall'app solo dal menu principale senza sovrapposizioni.
+config/quit_on_go_back=false
 config/features=PackedStringArray("4.8", "GL Compatibility")
 
 [autoload]

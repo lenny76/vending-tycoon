@@ -433,14 +433,14 @@ func _run() -> void:
 	if int(machine["stock"]) != 0 or String(machine["product_id"]) != "water":
 		_finish("Fixture: il distributore dovrebbe partire vuoto, con acqua.")
 		return
-	# Unità presenti/mancanti, costo unitario e totale (acqua: 40 × €0.25).
-	if not _panel_has_text(app, "0/40 unità"):
-		_finish("Il pannello non mostra le unità presenti (0/40).")
+	# Unità presenti/mancanti, costo unitario e totale (acqua: capienza × €0.25).
+	if not _panel_has_text(app, "0/%d unità" % GameData.MACHINE_CAPACITY):
+		_finish("Il pannello non mostra le unità presenti (0/%d)." % GameData.MACHINE_CAPACITY)
 		return
-	if not _panel_has_text(app, "Presenti: 0 · da comprare: 40"):
+	if not _panel_has_text(app, "Presenti: 0 · da comprare: %d" % GameData.MACHINE_CAPACITY):
 		_finish("Il pannello non mostra le unità presenti e mancanti.")
 		return
-	if not _panel_has_text(app, "Costo unitario €0.25 · totale €10.00"):
+	if not _panel_has_text(app, "Costo unitario €0.25 · totale €%.2f" % (GameData.MACHINE_CAPACITY * 0.25)):
 		_finish("Il pannello non mostra costo unitario e totale delle scorte.")
 		return
 	var cta := _find_button(app.panel, "Compra scorte")
@@ -476,7 +476,9 @@ func _run() -> void:
 	app._rebuild_panel()
 	await process_frame  # il layout dei nodi appena costruiti arriva al frame successivo
 
-	# Acquisto a riempimento: 40 unità, -€10.00, stato successivo a pieno.
+	# Acquisto a riempimento: capienza unità, costo capienza × €0.25, stato
+	# successivo a pieno.
+	var water_full_cost := float(GameData.MACHINE_CAPACITY) * 0.25
 	var cash_before: float = game.cash
 	if not _click_button_containing(app.panel, "Compra scorte"):
 		_finish("Il pulsante «Compra scorte» non è stato trovato nel pannello.")
@@ -484,10 +486,11 @@ func _run() -> void:
 	if int(machine["stock"]) != GameData.MACHINE_CAPACITY:
 		_finish("«Compra scorte» non ha riempito il distributore (stock %d)." % int(machine["stock"]))
 		return
-	if not is_equal_approx(game.cash, cash_before - 10.0):
-		_finish("«Compra scorte» ha scalato €%.2f invece di €10.00." % (cash_before - game.cash))
+	if not is_equal_approx(game.cash, cash_before - water_full_cost):
+		_finish("«Compra scorte» ha scalato €%.2f invece di €%.2f." % [cash_before - game.cash, water_full_cost])
 		return
-	if not _panel_has_text(app, "40/40 unità") or not _panel_has_text(app, "Presenti: 40"):
+	if not _panel_has_text(app, "%d/%d unità" % [GameData.MACHINE_CAPACITY, GameData.MACHINE_CAPACITY]) \
+			or not _panel_has_text(app, "Presenti: %d" % GameData.MACHINE_CAPACITY):
 		_finish("Dopo l'acquisto il pannello non mostra le scorte al completo.")
 		return
 	if _find_button(app.panel, "Scorte piene") == null:
@@ -575,7 +578,7 @@ func _run() -> void:
 		_finish("Dopo il cambio, il selettore del pannello deve mostrare il nuovo prodotto.")
 		return
 
-	# Rifornisce di nuovo (caffè: 40 × €0.50) e verifica l'avviso di perdita.
+	# Rifornisce di nuovo (caffè: capienza × €0.50) e verifica l'avviso di perdita.
 	# Dopo la chiusura del popup di conferma l'hover/logica del puntatore
 	# della finestra principale può restare "appeso" alla finestra chiusa:
 	# un evento di moto aggiorna l'hit-test prima del clic sintetico.
@@ -612,8 +615,9 @@ func _run() -> void:
 				or int(coffee_station["machine"]["stock"]) != GameData.MACHINE_CAPACITY:
 			_finish("Il secondo acquisto (caffè) non ha riempito il distributore.")
 			return
-	if not is_equal_approx(game.cash, cash_coffee - 20.0):
-		_finish("Il secondo acquisto ha scalato €%.2f invece di €20.00." % (cash_coffee - game.cash))
+	var coffee_full_cost := float(GameData.MACHINE_CAPACITY) * 0.50
+	if not is_equal_approx(game.cash, cash_coffee - coffee_full_cost):
+		_finish("Il secondo acquisto ha scalato €%.2f invece di €%.2f." % [cash_coffee - game.cash, coffee_full_cost])
 		return
 	if not _panel_has_text(app, "cambiare prodotto le fa perdere"):
 		_finish("Con scorte residue il pannello deve avvisare della perdita al cambio prodotto.")
@@ -1324,7 +1328,7 @@ func _run() -> void:
 		_finish("I prodotti preferiti del luogo vanno evidenziati nella domanda (issue #12).")
 		return
 
-	# Rifornisce lo slot 2 dal pannello (caffè: 40 × €0.50 = €20.00).
+	# Rifornisce lo slot 2 dal pannello (caffè: capienza × €0.50).
 	var restock12 := _find_button(app.panel, "Compra scorte")
 	if restock12 == null or restock12.disabled:
 		_finish("«Compra scorte» dello slot selezionato deve essere raggiungibile (issue #12).")
@@ -1337,8 +1341,9 @@ func _run() -> void:
 	if int(game.machine_at("gym", 0)["stock"]) != 0:
 		_finish("Il rifornimento non deve toccare gli altri slot (issue #12).")
 		return
-	if not is_equal_approx(game.cash, cash_restock - 20.0):
-		_finish("Il rifornimento del Caffè deve scalare €20.00 (issue #12).")
+	var coffee12_cost := float(GameData.MACHINE_CAPACITY) * 0.50
+	if not is_equal_approx(game.cash, cash_restock - coffee12_cost):
+		_finish("Il rifornimento del Caffè deve scalare €%.2f (issue #12)." % coffee12_cost)
 		return
 
 	# Rimozione (issue #22): annullamento invariato; la conferma riporta il
@@ -1495,6 +1500,61 @@ func _run() -> void:
 	app.city_map.clear_delivery_stops()
 	if not app.city_map._stop_van_ids.is_empty() or float(app.city_map._stop_van_timer) != 0.0:
 		_finish("clear_delivery_stops deve azzerare fermate e timer (issue #18).")
+		return
+
+	# --- Tasto Indietro Android (issue #42) -----------------------------------
+	# Deve chiudere le sovrapposizioni invece di uscire dall'app: notifica
+	# NOTIFICATION_WM_GO_BACK_REQUEST (1007) gestita da Main.
+	const GO_BACK := 1007
+	if bool(ProjectSettings.get_setting("application/config/quit_on_go_back", true)):
+		_finish("Il tasto Indietro Android deve essere gestito dall'app (quit_on_go_back=false, issue #42).")
+		return
+	# 1) Modale aperto → Indietro lo chiude, restando in partita.
+	app._show_network()
+	await process_frame
+	app.notification(GO_BACK)
+	await process_frame
+	if app.modal_panel.visible or app.menu_root.visible or not app.playing:
+		_finish("Indietro con un modale aperto deve chiudere il modale restando in partita (issue #42).")
+		return
+	# 2) Pannello del distributore → Indietro lo chiude.
+	app._on_machine_clicked("gym")
+	await process_frame
+	if not app.panel.visible:
+		_finish("Fixture issue #42: il pannello del distributore non si è aperto.")
+		return
+	app.notification(GO_BACK)
+	await process_frame
+	if app.panel.visible or app.menu_root.visible:
+		_finish("Indietro con il pannello aperto deve chiudere il pannello (issue #42).")
+		return
+	# 3) In partita senza sovrapposizioni → Indietro apre il menu di gioco.
+	app.notification(GO_BACK)
+	await process_frame
+	if not app.menu_root.visible or not app.menu_resume.text.begins_with("Torna alla partita"):
+		_finish("Indietro in partita senza sovrapposizioni deve aprire il menu (issue #42).")
+		return
+	# 4) Impostazioni nel menu → Indietro torna al menu (senza uscire).
+	app.menu_settings.pressed.emit()
+	await process_frame
+	app.notification(GO_BACK)
+	await process_frame
+	if not app.menu_root.visible or app.menu_settings_contents.visible:
+		_finish("Indietro nelle impostazioni deve tornare al menu (issue #42).")
+		return
+	# 5) Popup di conferma aperto → Indietro lo annulla.
+	app.restart_confirm.popup_centered()
+	await process_frame
+	app.notification(GO_BACK)
+	await process_frame
+	if app.restart_confirm.visible:
+		_finish("Indietro con una conferma aperta deve annullarla (issue #42).")
+		return
+	# La partita resta riprendibile dal menu.
+	app._resume_game()
+	await process_frame
+	if app.menu_root.visible or not app.playing:
+		_finish("Dopo il test di Indietro la partita deve restare riprendibile (issue #42).")
 		return
 
 	_finish("")

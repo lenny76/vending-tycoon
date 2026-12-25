@@ -2535,6 +2535,49 @@ func _hide_modal() -> void:
 	modal_panel.visible = false
 
 
+# Tasto Indietro Android (issue #42, NOTIFICATION_WM_GO_BACK_REQUEST): prima
+# annulla i popup di conferma, poi risale la gerarchia dell'interfaccia
+# (impostazioni → menu, pannello → modale → menu di gioco). Esce dall'app
+# SOLO dal menu principale senza sovrapposizioni (convenzione Android); con
+# `application/config/quit_on_go_back=false` in project.godot l'uscita
+# automatica del motore è disattivata e la decide questa funzione.
+func _on_back_requested() -> void:
+	# 1) Popup di conferma (finestre native): Indietro = Annulla.
+	if product_confirm.visible:
+		product_confirm.hide()
+		return
+	if machine_remove_confirm.visible:
+		machine_remove_confirm.hide()
+		return
+	if restart_confirm.visible:
+		restart_confirm.hide()
+		return
+	# 2) Menu principale e sue sovrapposizioni.
+	if menu_root.visible:
+		if checkpoint_prompt.visible:
+			_close_checkpoint_prompt()
+			return
+		if menu_settings_contents.visible:
+			_set_menu_settings(false)
+			return
+		# Menu principale senza sovrapposizioni: si esce dall'app.
+		get_tree().quit()
+		return
+	# 3) Pannello del distributore aperto: si torna alla mappa chiudendolo.
+	if panel.visible:
+		_hide_panel()
+		return
+	# 4) Modale (bando, accordo, rinnovo, rete, sede, magazzino, ...): si chiude.
+	#    (La schermata di fine partita per bancarotta, issue #39, sarà non
+	#    chiudibile: lì andrà un controllo che impedisce questo ramo.)
+	if modal_backdrop.visible:
+		_hide_modal()
+		return
+	# 5) In partita senza sovrapposizioni: si apre il menu di gioco (pausa).
+	if playing:
+		_show_menu()
+
+
 # Chiusura rapida con ESC (v0.6.0): prima il pannello di dettaglio, poi il
 # modal della locazione. CityMap gestisce gli eventi mouse in
 # _unhandled_input, quindi nessun conflitto. L'evento viene marcato come
@@ -3021,6 +3064,9 @@ func _refresh_clock_buttons() -> void:
 
 
 func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
+		_on_back_requested()
+		return
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and _auto_running:
 		_set_auto_day(false)
 
