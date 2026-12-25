@@ -210,3 +210,14 @@ scale 1:1 con artboard trasparente.
 Gli atlas SVG 8-bit `assets/ui/edifici_citta.svg`, `assets/ui/edifici_quartiere.svg` e
 `assets/mappa/tessuto_quartieri.svg` restano nel repo come **legacy non più usato dalla
 mappa** (sostituiti dagli PNG sopra).
+
+## Dettagli città (issue #46)
+
+- Arredo sui marciapiedi, senza ingombrare strisce o corsie. Segnaletica a glifi,
+  opaca di giorno; al buio il nucleo caldo dei lampioni resta piccolo, con alone
+  progressivo. Il rosso e il verde dei semafori non modificano la simulazione.
+- Tetti con un accento tecnico, chiome tonde/affusolate/a lobi e superfici d'acqua
+  a due toni. Parcheggi della sede con accento del lotto e uno stallo per furgone.
+- HUD: moneta, calendario e reputazione in celle da 18 px, accanto alle label (non
+  al posto delle label). Nel menu, marchio distributore/moneta a 32 px e traccia
+  urbana desaturata dietro la card. Gli SVG restano sorgenti vettoriali editabili.

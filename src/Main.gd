@@ -4,6 +4,9 @@ extends Control
 const PRODUCT_ICONS := preload("res://assets/ui/prodotti.png")
 const PRODUCT_ICON_SIZE := Vector2(16, 16)
 const PRODUCT_ICON_ORDER := ["water", "soda", "coffee", "snack", "energy", "sandwich"]
+const HUD_GLYPHS := preload("res://assets/ui/hud_glyphs.svg")
+const MENU_LOGO := preload("res://assets/ui/logo_vending.svg")
+const MENU_CITY := preload("res://assets/ui/menu_city.svg")
 # Pagina della repo per il link del menu (issue #16).
 const REPO_URL := "https://github.com/lenny76/vending-tycoon"
 # Foglio degli stati del distributore (stesso asset usato dalla mappa):
@@ -92,6 +95,7 @@ var auto_day: Button
 var auto_progress: ProgressBar
 var city_clock_label: Label
 var city_clock_band: PanelContainer
+var city_clock_badge: TextureRect
 var city_activity_layer: CityActivity
 var _city_clock_minute := -1
 var _city_phase := -1
@@ -259,14 +263,13 @@ const MOBILE_BUTTON_TEXT_SIZE := 14
 const TOUCH_CLASSES := ["BaseButton", "LineEdit", "OptionButton", "CheckBox", "HSlider"]
 
 
-# Portrait → 44 px sui target dei tre alberi live; landscape → 0 (default di
-# tema: il desktop non cambia). Il valore è un custom_minimum_size: non
-# tocca larghezze né la logica dei controlli.
+# Il menu mantiene target da 44 px a prescindere dall'orientamento; pannello
+# e modale conservano il layout compatto landscape. Nessuna modifica alle larghezze.
 func _apply_touch_heights(portrait: bool) -> void:
-	var h := TOUCH_MIN_HEIGHT if portrait else 0.0
 	for root in [menu_root, modal_panel, panel]:
 		if root == null:
 			continue
+		var h := TOUCH_MIN_HEIGHT if portrait or root == menu_root else 0.0
 		for cls in TOUCH_CLASSES:
 			for c in root.find_children("*", cls, true, false):
 				c.custom_minimum_size.y = h
@@ -505,9 +508,9 @@ func _build_hud() -> void:
 	rep_label.mouse_filter = Control.MOUSE_FILTER_PASS
 	# Icone disegnate in codice: le emoji non sono nel font predefinito e
 	# senza font di sistema (es. Web) restavano vuote (es. «⭐ 75/100»).
-	_add_top_stat(top_h, "cash", cash_label)
-	_add_top_stat(top_h, "day", day_label)
-	_add_top_stat(top_h, "rep", rep_label)
+	_add_top_stat(top_h, 0, cash_label)
+	_add_top_stat(top_h, 1, day_label)
+	_add_top_stat(top_h, 2, rep_label)
 
 	# Seme di partita (v0.5.0): base deterministica dei layout di mappa
 	# alternativi. Etichetta discreta, aggiornata in _refresh().
@@ -579,12 +582,20 @@ func _build_hud() -> void:
 	city_clock_band.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var clock_bg := StyleBoxFlat.new()
 	clock_bg.bg_color = Color8(21, 28, 38)
+	clock_bg.set_corner_radius_all(7)
 	clock_bg.content_margin_left = 7.0
 	clock_bg.content_margin_right = 7.0
 	city_clock_band.add_theme_stylebox_override("panel", clock_bg)
 	city_clock_band.hide()
 	hud_notices.add_child(city_clock_band)
-	city_clock_band.add_child(city_clock_label)
+	var clock_row := HBoxContainer.new()
+	clock_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	clock_row.add_theme_constant_override("separation", 6)
+	city_clock_badge = _hud_icon(3)
+	clock_row.add_child(city_clock_badge)
+	city_clock_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	clock_row.add_child(city_clock_label)
+	city_clock_band.add_child(clock_row)
 	guide_label = _label("", 15)
 	save_notice = _label("", 14)
 	for notice in [guide_label, save_notice]:
@@ -727,6 +738,13 @@ func _build_menu() -> void:
 	menu_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	menu_root.color = Color(0.06, 0.08, 0.12, 0.88)
 	menu_root.hide()
+	var backdrop := TextureRect.new()
+	backdrop.texture = MENU_CITY
+	backdrop.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	backdrop.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	menu_root.add_child(backdrop)
+	backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 	# Scroll di sicurezza (v0.6.0): la card resta centrata e, se fosse più
 	# alta del viewport (non accade con le clamp correnti, ma in modo
@@ -768,9 +786,21 @@ func _build_menu() -> void:
 	card.add_child(contents)
 	menu_contents = contents
 
+	var brand := HBoxContainer.new()
+	brand.alignment = BoxContainer.ALIGNMENT_CENTER
+	brand.add_theme_constant_override("separation", 8)
+	brand.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	contents.add_child(brand)
+	var mark := TextureRect.new()
+	mark.texture = MENU_LOGO
+	mark.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	mark.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	mark.custom_minimum_size = Vector2(32, 32)
+	mark.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	brand.add_child(mark)
 	var title := _label("Vending Tycoon", 24)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	contents.add_child(title)
+	brand.add_child(title)
 	menu_resume = Button.new()
 	# «Continua» disabilitato (nessun salvataggio) leggibile (audit P1-4).
 	menu_resume.add_theme_color_override("font_disabled_color", COL_DIM)
@@ -3057,48 +3087,26 @@ func _on_changed() -> void:
 
 # Statistica della barra in alto: icona vettoriale + etichetta, così il
 # simbolo resta visibile su ogni piattaforma anche senza font emoji.
-func _add_top_stat(parent: HBoxContainer, kind: String, value_label: Label) -> void:
+func _add_top_stat(parent: HBoxContainer, frame: int, value_label: Label) -> void:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 6)
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var icon := Control.new()
-	icon.custom_minimum_size = Vector2(18, 18)
-	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	icon.draw.connect(_draw_top_stat_icon.bind(icon, kind))
-	row.add_child(icon)
+	row.add_child(_hud_icon(frame))
 	row.add_child(value_label)
 	parent.add_child(row)
 
 
-func _draw_top_stat_icon(icon: Control, kind: String) -> void:
-	var center := icon.size / 2.0
-	var r := minf(icon.size.x, icon.size.y) * 0.5 - 1.0
-	match kind:
-		"cash":
-			# Moneta dorata con simbolo €.
-			var gold := Color8(245, 196, 66)
-			icon.draw_circle(center, r, gold)
-			icon.draw_arc(center, r - 1.0, 0.0, TAU, 24, Color8(140, 98, 18), 1.5, true)
-			var font := ThemeDB.fallback_font
-			var ts := font.get_string_size("€", HORIZONTAL_ALIGNMENT_LEFT, -1, 11)
-			icon.draw_string(font, Vector2(center.x - ts.x / 2.0, center.y + ts.y * 0.34),
-					"€", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color8(92, 62, 8))
-		"day":
-			# Calendario: telo chiaro, fascia rossa, due caselle.
-			var body := Rect2(center.x - r, center.y - r + 2.0, r * 2.0, r * 2.0 - 2.0)
-			icon.draw_rect(body, Color8(226, 232, 240))
-			icon.draw_rect(Rect2(body.position, Vector2(body.size.x, 5.0)), Color8(214, 88, 78))
-			icon.draw_rect(body, Color8(90, 100, 116), false, 1.0)
-			icon.draw_rect(Rect2(body.position + Vector2(3, 9), Vector2(3, 3)), Color8(90, 100, 116))
-			icon.draw_rect(Rect2(body.position + Vector2(8, 9), Vector2(3, 3)), Color8(90, 100, 116))
-		"rep":
-			# Stella a cinque punte (reputazione).
-			var pts := PackedVector2Array()
-			for i in range(10):
-				var ang := -PI / 2.0 + float(i) * PI / 5.0
-				var rad := r if i % 2 == 0 else r * 0.45
-				pts.append(center + Vector2(cos(ang), sin(ang)) * rad)
-			icon.draw_colored_polygon(pts, Color8(255, 205, 80))
+func _hud_icon(frame: int) -> TextureRect:
+	var atlas := AtlasTexture.new()
+	atlas.atlas = HUD_GLYPHS
+	atlas.region = Rect2(frame * 18, 0, 18, 18)
+	atlas.filter_clip = true
+	var icon := TextureRect.new()
+	icon.texture = atlas
+	icon.custom_minimum_size = Vector2(18, 18)
+	icon.stretch_mode = TextureRect.STRETCH_KEEP_CENTERED
+	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return icon
 
 
 func _refresh() -> void:
@@ -3246,6 +3254,7 @@ func _set_auto_day(enabled: bool) -> void:
 func _refresh_clock_buttons() -> void:
 	auto_day.disabled = not playing
 	auto_day.text = "Pausa" if _auto_running else "Auto"
+	city_clock_badge.self_modulate = Color.WHITE if _auto_running else Color(0.75, 0.79, 0.91, 0.55)
 	auto_day.tooltip_text = "Metti in pausa" if _auto_running else \
 			"Avanza automaticamente: un giorno ogni %d secondi. I pannelli sospendono il conto alla rovescia." % int(AUTO_DAY_SECONDS)
 

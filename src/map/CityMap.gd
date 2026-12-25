@@ -113,7 +113,17 @@ const URBAN_COLS := [
 ]
 const CAR_COLS := [
 	Color8(196, 84, 70), Color8(88, 132, 190), Color8(210, 178, 92), Color8(150, 156, 164),
+	Color8(101, 174, 151),
 ]
+const STREET_PAINT := Color8(227, 225, 209)
+const STREET_METAL := Color8(55, 66, 79)
+const STREET_LAMP := Color8(255, 216, 144)
+const SIGNAL_RED := Color8(247, 103, 99)
+const SIGNAL_GREEN := Color8(100, 230, 160)
+const SOFT_SHADOW := Color(0.039, 0.055, 0.086, 0.24)
+const NIGHT_SIGN_IDS := [&"gym", &"supermarket", &"mall", &"market", &"bakery", &"cinema",
+		&"hotel", &"stadium", &"sports_center", &"swimming_pool"]
+enum StreetProp { LAMP, SHELTER, PLANTER, SIGN }
 
 # Palette dei lotti sede (solo v2): colore d'accento per lotto (cartelli,
 # capannoni). I nomi dei lotti stanno in MapData.HQ_SITES_V2 /
@@ -241,6 +251,27 @@ var _fit_done := false
 var _layout: Dictionary = {}
 var _layout_seed := -1
 var _layout_wv := 1
+var _street_crossings: Array[Rect2] = []
+var _street_zebras: Array[Vector3] = []
+var _street_props: Array[Vector4] = []
+var _street_signals: Array[Vector3] = []
+var _street_arrows: Array[Vector3] = []
+var _street_traffic: Array[Vector4] = []
+var _street_wet: Array[Vector3] = []
+var _park_flights: Array[Vector4] = []
+var _night_signs: Array[Vector2] = []
+var _night_sign_colors: PackedColorArray = []
+var _rain_seeds: PackedVector2Array = []
+var _rain_day := -1
+var _rain_enabled := false
+var _water_seeds: PackedVector3Array = []
+var _decor_hq_id := ""
+var _decor_hq_lot := Rect2()
+var _decor_hq_face := Vector2.ZERO
+var _decor_hq_accent := Color.WHITE
+var _decor_hq_parking: PackedVector2Array = []
+var _machine_stock_seen: Dictionary = {}
+var _restock_glints: Dictionary = {}
 
 # Furgone delle consegne: copia difensiva dei punti del percorso in pixel
 # mondo (convertiti da TILE), lunghezze cumulative dei segmenti e avanzamento
@@ -338,6 +369,11 @@ func _rebuild_layout() -> void:
 	_fit_camera()
 	_build_lanes()
 	_seed_citizens()
+	_rebuild_city_details(s)
+	_update_hq_details()
+	_machine_stock_seen.clear()
+	_restock_glints.clear()
+	_track_restock_feedback()
 	clear_effects()  # nuova partita/caricamento: via pop-up e furgone fermata
 	_static.queue_redraw()
 	_fx.queue_redraw()
@@ -345,6 +381,168 @@ func _rebuild_layout() -> void:
 
 func _on_game_changed() -> void:
 	_rebuild_layout()
+	if _decor_hq_id != String(game.get("hq_site_id")):
+		_update_hq_details()
+		_static.queue_redraw()
+	_track_restock_feedback()
+
+
+func _track_restock_feedback() -> void:
+	# Snapshot solo cosmetico, aggiornato da changed: non accede alle azioni di gioco.
+	for d: Dictionary in _layout["districts"]:
+		var id := String(d["id"])
+		var loc := _location_of(id)
+		if loc.is_empty() or not bool(loc["unlocked"]):
+			_machine_stock_seen.erase(id)
+			_restock_glints.erase(id)
+			continue
+		var machines := _machines_of(loc)
+		var previous: PackedInt32Array = _machine_stock_seen.get(id, PackedInt32Array())
+		var glints: PackedFloat64Array = _restock_glints.get(id, PackedFloat64Array())
+		glints.resize(machines.size())
+		var stock := PackedInt32Array()
+		for i in range(machines.size()):
+			var amount := int(machines[i]["stock"])
+			if i < previous.size() and amount > previous[i]:
+				glints[i] = _anim_time + 2.2
+			stock.append(amount)
+		_machine_stock_seen[id] = stock
+		_restock_glints[id] = glints
+
+
+# Piano cosmetico puro in pixel mondo. Intersezioni e rive sono zone di
+# esclusione; il seme cambia la sequenza lungo il marciapiede, non la viabilità.
+static func street_detail_plan(layout: Dictionary, seed_value: int) -> Dictionary:
+	var roads: Array[Rect2] = []
+	var crossings: Array[Rect2] = []
+	var zebras: Array[Vector3] = []
+	var signals: Array[Vector3] = []
+	var arrows: Array[Vector3] = []
+	var props: Array[Vector4] = []
+	var wet: Array[Vector3] = []
+	var traffic: Array[Vector4] = []
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_value ^ 0x46A119
+	var river: Rect2 = layout.get("river", Rect2())
+	var river_px := Rect2(river.position * MapData.TILE, river.size * MapData.TILE)
+	for r: Rect2 in layout.get("roads", []):
+		roads.append(Rect2(r.position * MapData.TILE, r.size * MapData.TILE))
+	for i in range(roads.size()):
+		var h := roads[i]
+		if h.size.x <= h.size.y:
+			continue
+		for v in roads:
+			if v.size.y <= v.size.x or not h.intersects(v):
+				continue
+			var cross := h.intersection(v)
+			var mid := cross.get_center()
+			crossings.append(cross)
+			for sign_dir in [-1, 1]:
+				var arm := float(sign_dir)
+				var x := mid + Vector2(22.0 * arm, 0)
+				if h.has_point(x + Vector2(4.0 * arm, 0)):
+					zebras.append(Vector3(x.x, x.y, 0))
+					var a := x + Vector2(20.0 * arm, -7.5 * arm)
+					if h.has_point(a + Vector2(8.0 * arm, 0)):
+						arrows.append(Vector3(a.x, a.y, PI if arm > 0 else 0.0))
+				var y := mid + Vector2(0, 22.0 * arm)
+				if v.has_point(y + Vector2(0, 4.0 * arm)):
+					zebras.append(Vector3(y.x, y.y, 1))
+			# Due teste ortogonali, sfalsate tra incroci e mai entrambe verdi.
+			var offset := rng.randf_range(0.0, 10.0)
+			signals.append(Vector3(mid.x - 26, mid.y + 13, offset))
+			signals.append(Vector3(mid.x - 13, mid.y + 26, offset + 5.0))
+	for i in range(roads.size()):
+		var road := roads[i]
+		var along := Vector2.RIGHT if road.size.x > road.size.y else Vector2.DOWN
+		var across := Vector2(-along.y, along.x)
+		var length := road.size.dot(along)
+		var start := road.get_center() - along * length * 0.5
+		var dist := rng.randf_range(46.0, 94.0)
+		var index := 0
+		while dist < length - 26.0:
+			var center := start + along * dist
+			var free := not river_px.has_area() or not river_px.grow(18.0).has_point(center)
+			for cross in crossings:
+				if cross.grow(42.0).has_point(center):
+					free = false
+					break
+			if free:
+				var side := 1.0 if (index + i) % 2 == 0 else -1.0
+				var p := center + across * side * 13.0
+				var kind := StreetProp.LAMP
+				if index % 4 == 1:
+					kind = StreetProp.SHELTER if along == Vector2.RIGHT else StreetProp.SIGN
+				elif index % 4 == 3:
+					kind = StreetProp.PLANTER
+				props.append(Vector4(p.x, p.y, along.angle(), kind))
+				if kind == StreetProp.SHELTER:
+					var lamp := p + along * 26.0
+					props.append(Vector4(lamp.x, lamp.y, along.angle(), StreetProp.LAMP))
+				if wet.size() < 24 and kind != StreetProp.LAMP:
+					var puddle := center + across * side * 9.0
+					wet.append(Vector3(puddle.x, puddle.y, rng.randf()))
+				index += 1
+			dist += rng.randf_range(106.0, 145.0)
+		for dir in [-1.0, 1.0]:
+			if traffic.size() < 28:
+				traffic.append(Vector4(i, dir, rng.randf(), rng.randi_range(0, CAR_COLS.size() - 1)))
+		# Gruppo piccolo sulle arterie: stessa velocità nella medesima corsia,
+		# fase distinta per non sorpassare/sovrapporsi.
+		if along == Vector2.RIGHT and traffic.size() < 26:
+			var first := traffic[traffic.size() - 1]
+			traffic.append(Vector4(i, 1, fposmod(first.z + 0.47, 1.0), rng.randi_range(0, CAR_COLS.size() - 1)))
+			traffic.append(Vector4(i, -1, rng.randf(), -1)) # bici sul margine opposto
+	return {"crossings": crossings, "zebras": zebras, "signals": signals, "props": props,
+			"arrows": arrows, "traffic": traffic, "wet": wet}
+
+
+static func signal_green(seconds: float, phase_offset: float) -> bool:
+	# Ultimi 0,5 s di ciascuna fase: rosso in entrambi i sensi.
+	return fposmod(seconds + phase_offset, 10.0) < 4.5
+
+
+static func hq_van_count(vehicles: int, parking_slots: int) -> int:
+	return clampi(vehicles, 0, maxi(0, parking_slots))
+
+
+static func street_vehicle_color(index: int) -> Color:
+	return CAR_COLS[posmod(index, CAR_COLS.size())]
+
+
+func _rebuild_city_details(seed_value: int) -> void:
+	var plan := street_detail_plan(_layout, seed_value)
+	_street_crossings = plan["crossings"]
+	_street_zebras = plan["zebras"]
+	_street_signals = plan["signals"]
+	_street_props = plan["props"]
+	_street_arrows = plan["arrows"]
+	_street_traffic = plan["traffic"]
+	_street_wet = plan["wet"]
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_value ^ 0x46D564
+	_rain_day = -1
+	_rain_seeds.resize(70)
+	for i in range(_rain_seeds.size()):
+		_rain_seeds[i] = Vector2(rng.randf(), rng.randf())
+	_water_seeds.resize(50)
+	for i in range(_water_seeds.size()):
+		_water_seeds[i] = Vector3(rng.randf(), rng.randf(), rng.randf())
+	_park_flights.clear()
+	_night_signs.clear()
+	_night_sign_colors.clear()
+	for d: Dictionary in _layout["districts"]:
+		var id := StringName(d["id"])
+		var lot := _tile_rect(d["rect"])
+		var body := compact_footprint(lot, id) if _layout_wv == 2 else lot.grow(-10.0)
+		if id == &"park":
+			var park := _park_center(lot)
+			for i in range(6):
+				var p := park + Vector2(rng.randf_range(-18, 18), rng.randf_range(-12, 12))
+				_park_flights.append(Vector4(p.x, p.y, rng.randf_range(0, TAU), float(i)))
+		if id in NIGHT_SIGN_IDS:
+			_night_signs.append(body.get_center() + Vector2(body.size.x * 0.24, body.size.y * 0.24))
+			_night_sign_colors.append(d["color"])
 
 
 # --- Furgone delle consegne: API pubblica -----------------------------------
@@ -1081,9 +1279,60 @@ func _draw_static_content(c: CanvasItem) -> void:
 	# Quartieri (lotti + edifici) — layout attivo
 	for d in _layout.get("districts", []):
 		_draw_district(c, d)
+	for i in range(_night_signs.size()):
+		c.draw_style_box(_rounded_box(_night_sign_colors[i].darkened(0.55), 2),
+				Rect2(_night_signs[i] - Vector2(8, 2), Vector2(16, 4)))
 	# Strade — layout attivo (i ponti sono tra le strade)
 	for r in _layout.get("roads", []):
 		_draw_road(c, r)
+	_draw_street_furniture(c)
+	_draw_hq_ground(c)
+
+
+func _draw_street_furniture(c: CanvasItem) -> void:
+	# Rimuove cordoli/tratteggi che le due strade sovrappongono all'incrocio.
+	for cross in _street_crossings:
+		c.draw_rect(cross, MapData.COL["road"])
+	for z in _street_zebras:
+		c.draw_set_transform(Vector2(z.x, z.y), z.z * PI * 0.5)
+		for i in range(-2, 3):
+			c.draw_rect(Rect2(-3, i * 5 - 1.5, 6, 3), STREET_PAINT)
+	for a in _street_arrows:
+		c.draw_set_transform(Vector2(a.x, a.y), a.z)
+		c.draw_line(Vector2(-5, 0), Vector2(4, 0), STREET_PAINT, 1.6, true)
+		c.draw_line(Vector2(1, -3), Vector2(4, 0), STREET_PAINT, 1.6, true)
+		c.draw_line(Vector2(1, 3), Vector2(4, 0), STREET_PAINT, 1.6, true)
+	for prop in _street_props:
+		c.draw_set_transform(Vector2(prop.x, prop.y), prop.z)
+		match int(prop.w):
+			StreetProp.LAMP:
+				c.draw_line(Vector2(0, 0), Vector2(-4, 2), SOFT_SHADOW, 3, true)
+				c.draw_line(Vector2(-3, 0), Vector2(0, 0), STREET_METAL, 2, true)
+				c.draw_circle(Vector2.ZERO, 3.0, STREET_METAL, true, -1.0, true)
+				c.draw_circle(Vector2.ZERO, 1.6, STREET_LAMP.darkened(0.26), true, -1.0, true)
+			StreetProp.SHELTER:
+				# Banchina, tetto traslucido, panchina e cestino a lato.
+				c.draw_line(Vector2(-13, 0), Vector2(17, 0), MapData.COL["sidewalk"], 7.0)
+				c.draw_line(Vector2(-8, 1), Vector2(4, 1), SOFT_SHADOW, 7.0, true)
+				c.draw_style_box(_rounded_box(Color8(72, 131, 146), 2), Rect2(-10, -3.5, 16, 7))
+				c.draw_line(Vector2(-8, -1.5), Vector2(4, -1.5), Color8(163, 205, 211), 2, true)
+				c.draw_line(Vector2(8, 0), Vector2(13, 0), Color8(151, 108, 72), 3, true)
+				c.draw_circle(Vector2(16, 0), 2.0, STREET_METAL, true, -1, true)
+			StreetProp.PLANTER:
+				c.draw_style_box(_rounded_box(Color8(161, 130, 105), 2), Rect2(-8, -3, 16, 6))
+				c.draw_circle(Vector2(-4, 0), 2.6, Color8(63, 124, 88), true, -1.0, true)
+				c.draw_circle(Vector2(1, -0.5), 2.8, Color8(85, 168, 99), true, -1.0, true)
+				c.draw_circle(Vector2(5, 0), 1.7, Color8(239, 191, 131), true, -1.0, true)
+			StreetProp.SIGN:
+				c.draw_line(Vector2(-3, 0), Vector2(1, 0), STREET_METAL, 2, true)
+				c.draw_rect(Rect2(-1, -2.5, 5, 5), Color8(109, 146, 192))
+				c.draw_circle(Vector2(1.5, 0), 1.2, STREET_PAINT, true, -1, true)
+	c.draw_set_transform(Vector2.ZERO)
+	for s in _street_signals:
+		var p := Vector2(s.x, s.y)
+		# Il corpo resta statico: solo la luce passa nel layer animato.
+		c.draw_circle(p + Vector2(1, 2), 4.2, SOFT_SHADOW, true, -1, true)
+		c.draw_circle(p, 4.0, STREET_METAL, true, -1, true)
 
 
 # Fiume v2 (sola v0.8.0): acqua con banda profonda e sponde "masticate"
@@ -1219,20 +1468,75 @@ func _block_plaza(c: CanvasItem, lot: Rect2, rng: RandomNumberGenerator) -> void
 			if absf(float(i) / columns - 0.5) < 0.14:
 				continue
 			var p := border.position + Vector2(border.size.x * float(i) / columns, border.size.y * float(row))
-			_draw_tree(c, p - Vector2(7, 7), rng.randf_range(1.6, 2.3))
+			_draw_tree(c, p - Vector2(7, 7), rng.randf_range(1.6, 2.3), rng.randi_range(0, 2))
 
 
 # Albero flat moderno: ombra morbida blu-notte a sud-est, tronco corto, chioma
 # a due toni (base più scura a sud, luce a nord-ovest).
-func _draw_tree(c: CanvasItem, p: Vector2, scale := 1.0) -> void:
+func _draw_tree(c: CanvasItem, p: Vector2, scale := 1.0, variant := 0) -> void:
 	var s := maxf(scale, 0.2)
-	var sh: Color = MapData.COL["shadow"]
-	c.draw_circle(p + Vector2(4.8, 5.2) * s, 6.0 * s, Color(sh.r, sh.g, sh.b, 0.24))
+	c.draw_circle(p + Vector2(5.5, 6.5) * s, 6.0 * s, SOFT_SHADOW, true, -1.0, true)
 	c.draw_rect(Rect2(p + Vector2(3.2, 5.0) * s, Vector2(2.4, 4.0) * s), Color8(138, 107, 75))
+	if variant == 1: # cipresso affusolato
+		c.draw_style_box(_rounded_box(Color8(56, 111, 85), 5), Rect2(p + Vector2(1, -4) * s, Vector2(7, 12) * s))
+		c.draw_line(p + Vector2(3.6, -1) * s, p + Vector2(3.6, 5.0) * s, Color8(105, 159, 109), 2.4 * s, true)
+		return
+	if variant == 2: # latifoglia a più lobi
+		c.draw_circle(p + Vector2(1, 3) * s, 4.2 * s, Color8(73, 132, 83), true, -1.0, true)
+		c.draw_circle(p + Vector2(8, 3) * s, 4.6 * s, Color8(73, 132, 83), true, -1.0, true)
 	c.draw_circle(p + Vector2(4.5, 4.0) * s, 5.6 * s, Color8(63, 124, 88))
 	c.draw_circle(p + Vector2(3.9, 3.3) * s, 4.5 * s, Color8(85, 168, 99))
 	c.draw_circle(p + Vector2(3.3, 2.7) * s, 2.7 * s, Color8(133, 167, 110))
 
+
+static func _park_center(lot: Rect2) -> Vector2:
+	return lot.get_center() + Vector2(0, lot.size.y * 0.12)
+
+
+func _draw_park(c: CanvasItem, lot: Rect2) -> void:
+	var garden := lot.grow(-6.0)
+	var center := _park_center(lot)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = _layout_seed ^ 0x4694CE
+	c.draw_style_box(_rounded_box(Color8(111, 145, 89), 10, Color8(133, 167, 110), 2),
+			garden)
+	var pond := Rect2(center - Vector2(19, 13), Vector2(38, 26))
+	c.draw_style_box(_rounded_box(Color8(157, 176, 127), 15), pond.grow(6.0))
+	c.draw_style_box(_rounded_box(MapData.COL["water_deep"], 13), pond)
+	c.draw_style_box(_rounded_box(MapData.COL["water"], 10), pond.grow(-3.0))
+	c.draw_line(center + Vector2(-10, -5), center + Vector2(6, -5), MapData.COL["water_shine"], 2, true)
+	c.draw_line(center + Vector2(3, 4), center + Vector2(12, 4), MapData.COL["water_shine"], 1.4, true)
+	for side in [-1, 1]:
+		for i in range(4):
+			var p := center + Vector2(float(side) * rng.randf_range(28, 33), -30 + i * 18)
+			_draw_tree(c, p - Vector2(4, 4), rng.randf_range(0.9, 1.24), rng.randi_range(0, 2))
+	for side in [-1, 1]:
+		var bed := center + Vector2(10 * side, 22)
+		c.draw_circle(bed, 5.0, Color8(63, 124, 88), true, -1, true)
+		c.draw_circle(bed + Vector2(-1, -1), 2.5, Color8(216, 158, 84), true, -1, true)
+
+
+func _draw_roof_details(c: CanvasItem, body: Rect2, id: StringName) -> void:
+	# Un solo accento, dentro il corpo dell'atlas: non copre il profilo.
+	var rng := RandomNumberGenerator.new()
+	rng.seed = _layout_seed ^ hash(id) ^ 0x4629D1
+	var p := body.get_center() + Vector2(rng.randf_range(-10, 4), rng.randf_range(-13, -7))
+	match rng.randi_range(0, 3):
+		0: # pannello fotovoltaico
+			c.draw_style_box(_rounded_box(Color8(54, 80, 107), 2, Color8(120, 157, 182), 1),
+					Rect2(p + Vector2(-7, -4), Vector2(16, 8)))
+			c.draw_line(p + Vector2(0, -3), p + Vector2(0, 3), Color8(120, 157, 182), 1)
+		1: # antenna
+			c.draw_circle(p + Vector2(1, 2), 3.6, SOFT_SHADOW, true, -1, true)
+			c.draw_line(p + Vector2(-4, 3), p + Vector2(4, -4), Color8(66, 77, 94), 2, true)
+			c.draw_line(p + Vector2(-3, -4), p + Vector2(5, 2), Color8(214, 225, 233), 2, true)
+		2: # condizionatore
+			c.draw_style_box(_rounded_box(Color8(187, 198, 208), 2), Rect2(p + Vector2(-5, -4), Vector2(11, 8)))
+			c.draw_circle(p, 2.5, Color8(94, 115, 133), true, -1, true)
+		_: # lucernario
+			c.draw_style_box(_rounded_box(Color8(111, 154, 174), 2, Color8(190, 219, 224), 1),
+					Rect2(p + Vector2(-6, -3), Vector2(14, 7)))
+			c.draw_line(p + Vector2(-4, -1), p + Vector2(3, -1), Color8(208, 229, 232), 1, true)
 
 # Auto decorativa flat: corpo arrotondato con ombra morbida e due fasce
 # (fronte/retro) più scure, niente pixel grid.
@@ -1251,9 +1555,12 @@ func _draw_car(c: CanvasItem, p: Vector2, col: Color) -> void:
 func _draw_district(c: CanvasItem, d: Dictionary) -> void:
 	var lot := _tile_rect(d["rect"])
 	var col: Color = d["color"]
+	var id := String(d["id"])
+	if id == "park":
+		_draw_park(c, lot)
+		return
 	var bld := lot.grow(-10.0)
 	if _layout_wv == 2:
-		var id := String(d["id"])
 		bld = compact_footprint(lot, id)
 		var neighborhood := NEIGHBORHOOD_FRAMES.has(id)
 		var frames := NEIGHBORHOOD_FRAMES if neighborhood else BUILDING_FRAMES
@@ -1262,6 +1569,8 @@ func _draw_district(c: CanvasItem, d: Dictionary) -> void:
 			_draw_site_yard(c, bld, _tile_rect(MapData.pad_for_in(_layout, d)).get_center())
 			var atlas := NEIGHBORHOOD_ATLAS if neighborhood else BUILDING_ATLAS
 			_draw_building_frame(c, _fit_building(bld), frame, Color.WHITE, atlas)
+			if id != "stadium" and id != "swimming_pool" and id != "sports_center":
+				_draw_roof_details(c, bld, id)
 			return
 	c.draw_rect(lot, col.darkened(0.62))
 	c.draw_rect(lot, col.darkened(0.30), false, 2.0)
@@ -1288,9 +1597,7 @@ func _draw_district(c: CanvasItem, d: Dictionary) -> void:
 			c.draw_rect(Rect2(x, y, 4.0, 4.0), wc)
 			x += step
 		y += step
-	# v2 con atlas moderno: l'identità dell'edificio è già nell'atlas
-	# (`edifici_citta_moderno.png` / `edifici_quartiere_moderno.png`), niente
-	# dettagli procedurali 8-bit sopra.
+	_draw_roof_details(c, bld, id)
 
 
 # Coordinate in pixel mondo: area quasi quadrata, su pochi tile. I lotti
@@ -1435,6 +1742,10 @@ func _draw_fx_content(c: CanvasItem) -> void:
 	_draw_time_tint(c)
 	# Ombre di nuvole in movimento.
 	_draw_cloud_shadows(c)
+	var view := camera_world_view().grow(24.0)
+	_draw_street_motion(c, view)
+	_draw_city_lights(c, view)
+	_draw_park_flights(c, view)
 	# Pad + distributori (con LED di stato)
 	for d in _layout.get("districts", []):
 		_draw_pad_and_machine(c, d)
@@ -1450,9 +1761,7 @@ func _draw_fx_content(c: CanvasItem) -> void:
 	# Avvisi sopra gli overlay dei quartieri, vicino al distributore.
 	for d in _layout.get("districts", []):
 		_draw_machine_alert(c, d)
-	# Lotti sede (solo v2): lo stato posseduto/available vive in game.hq_site_id
-	# e non ricostruisce il layer statico — si disegna qui, a ogni frame.
-	_draw_hq_sites(c)
+	_draw_hq_fx(c)
 	# Hover
 	if not _hover.is_empty():
 		c.draw_rect(_tile_rect(_hover["rect"]), MapData.COL["highlight"], false, 3.0)
@@ -1462,30 +1771,105 @@ func _draw_fx_content(c: CanvasItem) -> void:
 	_draw_stop_van(c)
 
 
+func _draw_street_motion(c: CanvasItem, view: Rect2) -> void:
+	for vehicle in _street_traffic:
+		var lane: Dictionary = _lanes[int(vehicle.x)]
+		var along: Vector2 = lane["dir"]
+		var across := Vector2(-along.y, along.x)
+		var length: float = lane["len"]
+		var bike := vehicle.w < 0
+		var speed := 29.0 if bike else 54.0 + 5.0 * float(int(vehicle.x) % 4)
+		var dist := fposmod(vehicle.z * length + _anim_time * speed * vehicle.y, length)
+		var p: Vector2 = lane["a"] + along * dist + across * vehicle.y * (11.4 if bike else 6.1)
+		if not view.has_point(p):
+			continue
+		var alpha := minf(1.0, minf(dist, length - dist) / 13.0)
+		c.draw_set_transform(p, (along * vehicle.y).angle())
+		if bike:
+			var tire := Color(STREET_METAL, alpha)
+			c.draw_circle(Vector2(-4, 0), 1.65, tire, true, -1, true)
+			c.draw_circle(Vector2(4, 0), 1.65, tire, true, -1, true)
+			c.draw_line(Vector2(-3, 0), Vector2(3, 0), Color(STREET_PAINT, alpha), 1.3, true)
+			c.draw_circle(Vector2.ZERO, 2.0, Color(Color8(101, 174, 151), alpha), true, -1, true)
+		else:
+			var col := street_vehicle_color(int(vehicle.w))
+			c.draw_line(Vector2(-4, 1.7), Vector2(6, 1.7), Color(SOFT_SHADOW, 0.21 * alpha), 6.5, true)
+			# Capsule per tenere leggibile la silhouette anche senza texture.
+			c.draw_rect(Rect2(-5.4, -3.2, 10.8, 6.4), Color(col, alpha))
+			c.draw_circle(Vector2(-5.3, 0), 3.2, Color(col, alpha), true, -1, true)
+			c.draw_circle(Vector2(5.3, 0), 3.2, Color(col, alpha), true, -1, true)
+			c.draw_rect(Rect2(1.8, -2.6, 2.9, 5.2), Color(Color8(53, 78, 99), alpha))
+			c.draw_line(Vector2(6.7, -1.5), Vector2(6.7, 1.5), Color(STREET_PAINT, alpha), 1.3, true)
+	c.draw_set_transform(Vector2.ZERO)
+	for s in _street_signals:
+		var p := Vector2(s.x, s.y)
+		if view.has_point(p):
+			c.draw_circle(p, 2.35, SIGNAL_GREEN if signal_green(_anim_time, s.z) else SIGNAL_RED, true, -1, true)
+
+
+func _draw_city_lights(c: CanvasItem, view: Rect2) -> void:
+	var night := time_tint_alpha(_day_minute) / 0.42
+	if night < 0.08:
+		return
+	for prop in _street_props:
+		var p := Vector2(prop.x, prop.y)
+		if int(prop.w) == StreetProp.LAMP and view.has_point(p):
+			_draw_warm_light(c, p, night)
+	for i in range(_night_signs.size()):
+		var p := _night_signs[i]
+		if view.has_point(p):
+			var col := _night_sign_colors[i].lightened(0.47)
+			c.draw_circle(p, 14.0, Color(col, 0.12 * night), true, -1, true)
+			c.draw_circle(p, 9.0, Color(col, 0.24 * night), true, -1, true)
+			c.draw_line(p - Vector2(7, 0), p + Vector2(7, 0), Color(col, night), 3.0, true)
+
+
+func _draw_warm_light(c: CanvasItem, p: Vector2, night: float) -> void:
+	c.draw_circle(p, 12.0, Color(STREET_LAMP, 0.08 * night), true, -1, true)
+	c.draw_circle(p, 8.0, Color(STREET_LAMP, 0.13 * night), true, -1, true)
+	c.draw_circle(p, 4.5, Color(STREET_LAMP, 0.21 * night), true, -1, true)
+	c.draw_circle(p, 2.2, Color(STREET_LAMP, night), true, -1, true)
+
+
+func _draw_park_flights(c: CanvasItem, view: Rect2) -> void:
+	var night := time_tint_alpha(_day_minute)
+	for flight in _park_flights:
+		var t := _anim_time * (0.55 if flight.w < 3 else 1.2) + flight.z
+		var p := Vector2(flight.x, flight.y) + Vector2(cos(t) * 23, sin(t) * 12)
+		if not view.has_point(p):
+			continue
+		if flight.w < 3:
+			var flap := sin(t * 11) * 2.5
+			c.draw_line(p, p + Vector2(-4, flap), STREET_PAINT, 1.75, true)
+			c.draw_line(p, p + Vector2(4, flap), STREET_PAINT, 1.75, true)
+		elif night < 0.18:
+			var spread := 0.8 + absf(cos(t * 7))
+			c.draw_circle(p + Vector2(-spread, 0), 1.55, STREET_LAMP, true, -1, true)
+			c.draw_circle(p + Vector2(spread, 0), 1.55, STREET_LAMP, true, -1, true)
+
+
 # Riflessi dell'acqua v2: tratti chiari che derivano lentamente lungo il
 # fiume (cosmetico, deterministico dal clock di camminata) + tessere del
 # foglio acqua_moderno (4 frame) che scorrono in orizzontale.
 func _draw_water_shimmer(c: CanvasItem) -> void:
 	var river := _tile_rect(_layout.get("river"))
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 50000 + int(game.seed)
 	var col := Color(0.62, 0.78, 0.92, 0.35)
 	for i in range(14):
-		var phase := rng.randf()
-		var yy := rng.randf_range(river.position.y + 8.0, river.end.y - 12.0)
+		var sample := _water_seeds[i]
+		var phase := sample.x
+		var yy := lerpf(river.position.y + 8.0, river.end.y - 12.0, sample.y)
 		var speed := 20.0 + phase * 24.0
-		var xx := fmod(rng.randf() * river.size.x + _walk_clock * speed, river.size.x - 16.0)
+		var xx := fmod(sample.z * river.size.x + _walk_clock * speed, river.size.x - 16.0)
 		c.draw_rect(Rect2(river.position.x + xx, yy, 10.0 + phase * 8.0, 2.0), col)
 	# Tessere animate del foglio acqua (issue #18): posizioni deterministiche
 	# dal seme di partita, frame che scorrono col clock, deriva lenta in X.
 	var frame := int(_walk_clock * 5.0) % 4
-	var rng2 := RandomNumberGenerator.new()
-	rng2.seed = 60000 + int(game.seed)
 	for i in range(36):
-		var ph := rng2.randf()
-		var yy := rng2.randf_range(river.position.y, maxf(river.position.y, river.end.y - 16.0))
+		var sample := _water_seeds[14 + i]
+		var ph := sample.x
+		var yy := lerpf(river.position.y, maxf(river.position.y, river.end.y - 16.0), sample.y)
 		var spd := 14.0 + ph * 18.0
-		var xx := fmod(rng2.randf() * maxf(1.0, river.size.x - 16.0) + _anim_time * spd, maxf(1.0, river.size.x - 16.0))
+		var xx := fmod(sample.z * maxf(1.0, river.size.x - 16.0) + _anim_time * spd, maxf(1.0, river.size.x - 16.0))
 		var src := Rect2(Vector2(((frame + i) % 4) * WATER_FRAME_SIZE.x, 0), WATER_FRAME_SIZE)
 		c.draw_texture_rect_region(WATER_SHEET, Rect2(Vector2(river.position.x + xx, yy), WATER_FRAME_SIZE), src, Color(1, 1, 1, 0.85))
 
@@ -1520,18 +1904,27 @@ func _draw_cloud_shadows(c: CanvasItem) -> void:
 # obliqui dentro la vista corrente, posizioni stabili per drop e caduta in
 # loop con _anim_time. Cosmetica: nessun effetto sulla simulazione.
 func _draw_rain(c: CanvasItem) -> void:
-	if not rain_on_day(int(game.seed), int(game.day)):
+	var day := int(game.day)
+	if day != _rain_day:
+		_rain_day = day
+		_rain_enabled = rain_on_day(_layout_seed, day)
+	if not _rain_enabled:
 		return
-	var vp := get_viewport().get_visible_rect().size
-	var z := maxf(camera.zoom.x, 0.01) if camera != null else 1.0
-	var view := Rect2(camera.position - vp / (2.0 * z), vp / z).grow(20.0)
+	var view := camera_world_view().grow(20.0)
+	for wet in _street_wet:
+		var p := Vector2(wet.x, wet.y)
+		if not view.has_point(p):
+			continue
+		var ripple := fposmod(_anim_time * 1.3 + wet.z, 1.0)
+		c.draw_line(p - Vector2(4, 0), p + Vector2(4, 0), Color(0.45, 0.64, 0.80, 0.36), 3.0, true)
+		c.draw_circle(p, 0.8 + ripple * 3.3, Color(0.71, 0.85, 0.96, 0.56 * (1.0 - ripple)), false, 1.0, true)
+		if ripple < 0.22:
+			c.draw_line(p, p + Vector2(1.0, -ripple * 18.0), Color(0.71, 0.85, 0.96, 0.46), 1.0, true)
 	var col := Color(0.68, 0.80, 0.95, 0.28)
-	for i in range(70):
-		var h1 := float(absi(hash("rain_x_%d" % i)) % 1000) / 1000.0
-		var h2 := float(absi(hash("rain_y_%d" % i)) % 1000) / 1000.0
-		var speed := 260.0 + 120.0 * h1
-		var x := view.position.x + fposmod(h1 * view.size.x + _anim_time * 60.0, view.size.x)
-		var y := view.position.y + fposmod(h2 * view.size.y + _anim_time * speed, view.size.y)
+	for drop in _rain_seeds:
+		var speed := 260.0 + 120.0 * drop.x
+		var x := view.position.x + fposmod(drop.x * view.size.x + _anim_time * 60.0, view.size.x)
+		var y := view.position.y + fposmod(drop.y * view.size.y + _anim_time * speed, view.size.y)
 		c.draw_line(Vector2(x, y), Vector2(x - 3.0, y + 9.0), col, 1.0)
 
 
@@ -1580,7 +1973,8 @@ func _draw_stop_van(c: CanvasItem) -> void:
 
 
 func _draw_pad_and_machine(c: CanvasItem, d: Dictionary) -> void:
-	var loc: Dictionary = _location_of(String(d["id"]))
+	var id := String(d["id"])
+	var loc: Dictionary = _location_of(id)
 	if loc.is_empty():
 		return  # locazione non nell'economia attiva: nessun pad da mostrare
 	if not bool(loc["unlocked"]):
@@ -1589,10 +1983,13 @@ func _draw_pad_and_machine(c: CanvasItem, d: Dictionary) -> void:
 	var max_machines: int = _max_machines_of(loc, machines)
 	var pads: Array = MapData.pads_for_in(_layout, d, max_machines)
 	var slots := mini(max_machines, pads.size())
+	var glints: Variant = _restock_glints.get(id)
 	for i in range(slots):
 		var pad := _tile_rect(pads[i])
 		if i < machines.size():
 			_draw_machine(c, pad, machines[i])
+			if glints != null and i < glints.size():
+				_draw_restock_glint(c, pad.get_center() + Vector2(19, 9), glints[i] - _anim_time)
 		else:
 			_draw_free_slot(c, pad)
 
@@ -1620,6 +2017,11 @@ func _draw_machine(c: CanvasItem, pad: Rect2, m: Dictionary) -> void:
 	var sh_m: Color = MapData.COL["shadow"]
 	c.draw_rect(Rect2(top_left + Vector2(1, 25), Vector2(30, 12)), Color(sh_m.r, sh_m.g, sh_m.b, 0.45))
 	c.draw_texture_rect_region(MACHINE_SHEET, Rect2(top_left, MACHINE_FRAME_SIZE), source)
+	var shelf := top_left + Vector2(34, 20)
+	c.draw_line(shelf + Vector2(-1, 2), shelf + Vector2(7, 2), SOFT_SHADOW, 5.0, true)
+	c.draw_rect(Rect2(shelf + Vector2(-1, 2), Vector2(8, 3)), Color8(123, 92, 67))
+	c.draw_rect(Rect2(shelf + Vector2(0, -4), Vector2(6, 6)), Color8(188, 144, 99))
+	c.draw_line(shelf + Vector2(1, -3), shelf + Vector2(5, -3), Color8(226, 190, 141), 1.0, true)
 
 	# Chip di identità prodotto (v0.7.0, audit P2-2): a scala di gioco lo
 	# sprite 32×32 non rende distinguibile il prodotto e la barra scorte
@@ -1637,7 +2039,7 @@ func _draw_machine(c: CanvasItem, pad: Rect2, m: Dictionary) -> void:
 	# prodotto occupa l'angolo alto-destro).
 	var led := machine_led_frame(m)
 	var lcol: Color = LED_COLS[led]
-	var led_rect := Rect2(top_left + Vector2(5.0, 4.0), LED_DRAW_SIZE)
+	var led_rect := Rect2(top_left + Vector2(4.0, 3.0), LED_DRAW_SIZE + Vector2.ONE)
 	var blink := fmod(_walk_clock * 2.0, 1.0) < 0.6
 	var pulse := 0.5 + 0.5 * sin(_walk_clock * TAU)
 	var glow_a := 0.20
@@ -1648,7 +2050,8 @@ func _draw_machine(c: CanvasItem, pad: Rect2, m: Dictionary) -> void:
 	elif led == 2:
 		glow_a = 0.28 if blink else 0.08
 		led_alpha = 1.0 if blink else 0.35
-	c.draw_rect(led_rect.grow(2.5), Color(lcol.r, lcol.g, lcol.b, glow_a))
+	c.draw_circle(led_rect.get_center(), 7.0, Color(lcol, glow_a * 0.58), true, -1, true)
+	c.draw_circle(led_rect.get_center(), 5.0, Color(lcol, glow_a), true, -1, true)
 	var led_src := Rect2(Vector2(led * LED_FRAME_SIZE.x, 0), LED_FRAME_SIZE)
 	c.draw_texture_rect_region(LED_SHEET, led_rect, led_src, Color(1, 1, 1, led_alpha))
 
@@ -1658,6 +2061,16 @@ func _draw_machine(c: CanvasItem, pad: Rect2, m: Dictionary) -> void:
 	if frac > 0.0:
 		bar.size.x = maxf(1.0, floorf(bar.size.x * frac))
 		c.draw_rect(bar, pcol.lightened(0.28))
+
+
+func _draw_restock_glint(c: CanvasItem, center: Vector2, remaining: float) -> void:
+	if remaining <= 0.0:
+		return
+	var p := center + Vector2(0, -(2.2 - remaining) * 7.0)
+	var ink := Color(Color8(170, 239, 177), minf(1.0, remaining))
+	c.draw_line(p + Vector2(-3, 0), p + Vector2(0, -3), ink, 2.0, true)
+	c.draw_line(p + Vector2(0, -3), p + Vector2(3, 0), ink, 2.0, true)
+	c.draw_line(p, p + Vector2(0, 3), ink, 2.0, true)
 
 
 # Rettangolo del badge avviso (coordinate mondo in px) ancorato al PROPRIO
@@ -1787,7 +2200,9 @@ func _draw_district_label(c: CanvasItem, d: Dictionary) -> void:
 	var label := str(d["name"])
 	var locked := loc.is_empty() or not bool(loc["unlocked"])
 	var expired := not locked and bool(loc["concessione"]["scaduta"])
-	if locked:
+	# Il parco non ha più un corpo a cui applicare l'overlay rettangolare;
+	# conserva comunque il lucchetto nel badge.
+	if locked and d["id"] != "park":
 		# Overlay scuro + lucchetto
 		if _layout_wv == 2:
 			c.draw_rect(_fit_building(compact_footprint(lot, String(d["id"]))), Color8(26, 30, 40, 56))
@@ -1922,28 +2337,89 @@ func _draw_district_marker(c: CanvasItem, p: Vector2, locked: bool) -> void:
 # qualsiasi momento e non ricostruisce il layer statico (stesso seme e
 # world_version → _rebuild_layout esce subito). Lettura dello stato null-safe:
 # la mappa può vivere prima del game (test) o con uno stato senza la chiave.
-func _draw_hq_sites(c: CanvasItem) -> void:
-	var owned := String(game.get("hq_site_id"))
-	for site in _layout.get("hq_sites", []):
-		_draw_hq_site(c, site, owned == String(site["id"]))
+func _update_hq_details() -> void:
+	_decor_hq_id = String(game.get("hq_site_id"))
+	_decor_hq_lot = Rect2()
+	_decor_hq_parking.clear()
+	for site: Dictionary in _layout.get("hq_sites", []):
+		if site["id"] != _decor_hq_id:
+			continue
+		_decor_hq_lot = _tile_rect(site["rect"])
+		_decor_hq_face = _road_face(_decor_hq_lot, _tile_rect(MapData.pad_for_in(_layout, site)))
+		_decor_hq_accent = HQ_COLS.get(_decor_hq_id, MapData.COL["highlight"])
+		var parking_x := _decor_hq_lot.position.x + 23.0
+		if _decor_hq_face == Vector2.LEFT:
+			parking_x = _decor_hq_lot.end.x - 23.0
+		var offer: Dictionary = GameData.HQ_SITES.get(_decor_hq_id, {})
+		for i in range(clampi(int(offer.get("vehicles", 0)), 0, 3)):
+			_decor_hq_parking.append(Vector2(parking_x, _decor_hq_lot.position.y + 43.0 + i * 18.0))
+		break
 
 
-# Singolo lotto sede: disponibile = terreno scuro, bordo giallo tratteggiato
-# e cartello con furgone; posseduto = capannone con porta sulla strada.
-func _draw_hq_site(c: CanvasItem, site: Dictionary, owned: bool) -> void:
-	var lot := _tile_rect(site["rect"])
-	var sid := String(site["id"])
-	var accent: Color = HQ_COLS.get(sid, MapData.COL["highlight"])
-	if owned:
-		_draw_hq_building(c, lot, sid, accent)
-	else:
-		_draw_hq_available(c, lot, accent)
-	_draw_hq_label(c, lot, sid, accent, owned)
-	# Insegne della sede illuminate di notte (issue #18): alone dell'accento
-	# del lotto, stesso linguaggio delle insegne dei quartieri.
-	if time_tint_alpha(_day_minute) > 0.1:
+func _draw_hq_ground(c: CanvasItem) -> void:
+	for site: Dictionary in _layout.get("hq_sites", []):
+		var lot := _tile_rect(site["rect"])
+		var id := String(site["id"])
+		var accent: Color = HQ_COLS.get(id, MapData.COL["highlight"])
+		if id == _decor_hq_id:
+			_draw_hq_building(c, lot, id, accent)
+			for p in _decor_hq_parking:
+				var stall := Rect2(p - Vector2(14, 8), Vector2(28, 16))
+				c.draw_style_box(_rounded_box(MapData.COL["road_light"], 3, STREET_PAINT.darkened(0.26), 1), stall)
+			_draw_hq_fence(c, lot.grow(-5.0), _decor_hq_face)
+			var sign := _hq_company_sign(lot)
+			c.draw_style_box(_rounded_box(STREET_METAL, 4), Rect2(sign - Vector2(12, 6), Vector2(24, 12)))
+			c.draw_line(sign - Vector2(8, 0), sign + Vector2(8, 0), accent, 4, true)
+		else:
+			_draw_hq_available(c, lot, accent)
+
+
+func _draw_hq_fence(c: CanvasItem, r: Rect2, face: Vector2) -> void:
+	var center := r.get_center()
+	for i in range(4):
+		var normal := Vector2.UP.rotated(float(i) * PI * 0.5).round()
+		var along := Vector2(-normal.y, normal.x)
+		var edge := center + r.size * normal * 0.5
+		var half := absf(r.size.dot(along)) * 0.5
+		var a := edge - along * half
+		var b := edge + along * half
+		if normal == face:
+			var gate_a := edge - along * 15.0
+			var gate_b := edge + along * 15.0
+			c.draw_line(a, gate_a, STREET_METAL, 2.5, true)
+			c.draw_line(gate_b, b, STREET_METAL, 2.5, true)
+			c.draw_circle(gate_a, 3.5, _decor_hq_accent, true, -1, true)
+			c.draw_circle(gate_b, 3.5, _decor_hq_accent, true, -1, true)
+			c.draw_line(gate_a, gate_a - normal * 9.0, _decor_hq_accent, 2.0, true)
+			c.draw_line(gate_b, gate_b - normal * 9.0, _decor_hq_accent, 2.0, true)
+		else:
+			c.draw_line(a, b, STREET_METAL, 2.5, true)
+		c.draw_circle(a, 2.75, STREET_METAL, true, -1, true)
+
+
+func _hq_company_sign(lot: Rect2) -> Vector2:
+	return Vector2(lot.get_center().x, lot.end.y - 14.0) if _decor_hq_face != Vector2.DOWN \
+			else Vector2(lot.end.x - 27.0, lot.end.y - 14.0)
+
+
+func _draw_hq_fx(c: CanvasItem) -> void:
+	if _decor_hq_lot.has_area():
+		var count := hq_van_count(int(game.hq_vehicles), _decor_hq_parking.size())
+		for i in range(count):
+			var p := _decor_hq_parking[i]
+			c.draw_line(p + Vector2(-8, 2), p + Vector2(9, 2), SOFT_SHADOW, 9.0, true)
+			c.draw_line(p + Vector2(-7, 0), p + Vector2(7, 0), Color8(237, 239, 242), 9.0, true)
+			c.draw_line(p + Vector2(5, 0), p + Vector2(8, 0), _decor_hq_accent, 7.0, true)
+			c.draw_line(p + Vector2(8, -2.5), p + Vector2(8, 2.5), Color8(78, 111, 134), 2.0, true)
 		var night := time_tint_alpha(_day_minute) / 0.42
-		c.draw_rect(lot.grow(2.0), Color(accent.r, accent.g, accent.b, 0.22 * night))
+		if night >= 0.08:
+			var sign := _hq_company_sign(_decor_hq_lot)
+			_draw_warm_light(c, sign - Vector2(20, 0), night)
+			_draw_warm_light(c, sign + Vector2(20, 0), night)
+			c.draw_line(sign - Vector2(8, 0), sign + Vector2(8, 0), Color(_decor_hq_accent.lightened(0.50), night), 4, true)
+	for site: Dictionary in _layout.get("hq_sites", []):
+		var id := String(site["id"])
+		_draw_hq_label(c, _tile_rect(site["rect"]), id, id == _decor_hq_id)
 
 
 # Lotto libero: terreno compatto scuro + bordo tratteggiato giallo (stesso
@@ -2009,7 +2485,7 @@ func _draw_hq_building(c: CanvasItem, lot: Rect2, id: String, accent: Color) -> 
 
 # Etichetta del lotto: nome sopra il lotto (font adattivo allo zoom come le
 # insegne dei quartieri) + tag "Disponibile" se il lotto non è posseduto.
-func _draw_hq_label(c: CanvasItem, lot: Rect2, sid: String, accent: Color, owned: bool) -> void:
+func _draw_hq_label(c: CanvasItem, lot: Rect2, sid: String, owned: bool) -> void:
 	var font: Font = ThemeDB.fallback_font
 	var font_size := clampi(ceili(12.0 / camera.zoom.x), 12, 42)
 	var label := str(_hq_site_name(sid))

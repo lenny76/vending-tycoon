@@ -81,11 +81,58 @@ func _init() -> void:
 	_test_geometria_snapshot()
 	_test_v1_nuovi_id_assenti()
 	_test_citta_viva_helpers()
+	_test_city_details()
 	print("=== Fine test: %d fallimenti ===" % _failures)
 	quit(1 if _failures > 0 else 0)
 
 
 # --- Scenari ----------------------------------------------------------------
+
+func _test_city_details() -> void:
+	print("-- Dettagli città (issue #46) --")
+	for wv in [1, 2]:
+		var layout := MapData.layout_for_seed(46, wv)
+		var p := CityMapScript.street_detail_plan(layout, 46)
+		_check(p == CityMapScript.street_detail_plan(layout, 46), "dettagli v%d: piano identico a parità di seme" % wv)
+		_check(p["props"] != CityMapScript.street_detail_plan(layout, 47)["props"], "dettagli v%d: cambia l'arredo, a parità di strade" % wv)
+		_check(p["traffic"].size() <= 28 and p["wet"].size() <= 24, "dettagli v%d: limiti traffico/pioggia" % wv)
+		_check(not p["crossings"].is_empty() and not p["zebras"].is_empty(), "dettagli v%d: incroci e attraversamenti" % wv)
+		var valid := true
+		var kinds := {}
+		for prop: Vector4 in p["props"]:
+			var point := Vector2(prop.x, prop.y) / float(MapData.TILE)
+			var on_street := false
+			for road: Rect2 in layout["roads"]:
+				on_street = on_street or road.has_point(point)
+			for cross: Rect2 in p["crossings"]:
+				valid = valid and not cross.grow(10).has_point(Vector2(prop.x, prop.y))
+			var river: Rect2 = layout.get("river", Rect2())
+			valid = valid and on_street and not river.has_point(point)
+			kinds[int(prop.w)] = true
+		_check(valid and kinds.size() == 4, "dettagli v%d: quattro famiglie sul marciapiede, fuori da incroci e acqua" % wv)
+		var directions := {}
+		var bikes := 0
+		for vehicle: Vector4 in p["traffic"]:
+			directions[vehicle.y] = true
+			if vehicle.w < 0:
+				bikes += 1
+		_check(directions.size() == 2 and bikes >= 1, "dettagli v%d: traffico bidirezionale e bici" % wv)
+	_check(CityMapScript.signal_green(0.0, 0.0) and not CityMapScript.signal_green(4.5, 0.0)
+			and CityMapScript.signal_green(10.0, 0.0), "semaforo: verde, finestra rossa, loop")
+	var safe := true
+	for tick in range(100):
+		var t := float(tick) / 10.0
+		safe = safe and not (CityMapScript.signal_green(t, 1.25) and CityMapScript.signal_green(t, 6.25))
+	_check(safe, "semaforo: le teste ortogonali non sono entrambe verdi")
+	var colors := {}
+	for i in range(5):
+		colors[CityMapScript.street_vehicle_color(i)] = true
+	_check(colors.size() == 5 and CityMapScript.street_vehicle_color(5) == CityMapScript.street_vehicle_color(0),
+			"traffico: cinque colori e indice ciclico")
+	_check(CityMapScript.hq_van_count(0, 3) == 0 and CityMapScript.hq_van_count(2, 3) == 2
+			and CityMapScript.hq_van_count(4, 3) == 3 and CityMapScript.hq_van_count(-1, 3) == 0
+			and CityMapScript.hq_van_count(3, 0) == 0, "HQ: numero furgoni limitato ai posti disponibili")
+
 
 func _test_seme_zero_legacy() -> void:
 	print("-- Seme 0: layout legacy esatto --")

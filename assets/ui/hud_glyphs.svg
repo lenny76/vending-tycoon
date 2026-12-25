@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="72" height="18" viewBox="0 0 72 18">
+  <title>Untitled-3</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <circle id="Moneta" cx="9" cy="9" r="8" fill="#e4c560"/>
+    <circle id="Rilievo" cx="9" cy="9" r="6" fill="#f6de8b"/>
+    <path id="Glifo_euro" data-name="Glifo euro" d="M12 5.7 C7 3.4 6.3 14.6 12 12.2 M5.4 8.1 L10.4 8.1 M5.4 10 L9.5 10" fill="none" stroke="#735127" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+    <path id="Agenda" d="M22 3 L32 3 C33.657 3 35 4.343 35 6 L35 14 C35 15.657 33.657 17 32 17 L22 17 C20.343 17 19 15.657 19 14 L19 6 C19 4.343 20.343 3 22 3 Z" fill="#c9d9e7"/>
+    <path id="Testata" d="M21 3 L33 3 C34.105 3 35 3.895 35 5 L35 6 C35 7.105 34.105 8 33 8 L21 8 C19.895 8 19 7.105 19 6 L19 5 C19 3.895 19.895 3 21 3 Z" fill="#6d92c0"/>
+    <path id="Anello_sinistro" data-name="Anello sinistro" d="M23 1 L23 1 C23.552 1 24 1.448 24 2 L24 5 C24 5.552 23.552 6 23 6 L23 6 C22.448 6 22 5.552 22 5 L22 2 C22 1.448 22.448 1 23 1 Z" fill="#edeff2"/>
+    <path id="Anello_destro" data-name="Anello destro" d="M31 1 L31 1 C31.552 1 32 1.448 32 2 L32 5 C32 5.552 31.552 6 31 6 L31 6 C30.448 6 30 5.552 30 5 L30 2 C30 1.448 30.448 1 31 1 Z" fill="#edeff2"/>
+    <path id="Casella_1" data-name="Casella 1" d="M23 10 L24 10 C24.552 10 25 10.448 25 11 L25 12 C25 12.552 24.552 13 24 13 L23 13 C22.448 13 22 12.552 22 12 L22 11 C22 10.448 22.448 10 23 10 Z" fill="#50627a"/>
+    <path id="Casella_2" data-name="Casella 2" d="M29 10 L30 10 C30.552 10 31 10.448 31 11 L31 12 C31 12.552 30.552 13 30 13 L29 13 C28.448 13 28 12.552 28 12 L28 11 C28 10.448 28.448 10 29 10 Z" fill="#50627a"/>
+    <polygon id="Reputazione" points="45,0.5 47.527,5.521 53.084,6.373 49.09,10.329 49.996,15.877 45,13.3 40.004,15.877 40.91,10.329 36.916,6.373 42.473,5.521" fill="#e4c560"/>
+    <circle id="Luce_reputazione" data-name="Luce reputazione" cx="45" cy="8" r="2" fill="#f6de8b"/>
+    <circle id="Sfondo_stato" data-name="Sfondo stato" cx="63" cy="9" r="8" fill="#354258"/>
+    <circle id="Indicatore_stato" data-name="Indicatore stato" cx="63" cy="9" r="4" fill="#3ecf6e"/>
+  </g>
+</svg>

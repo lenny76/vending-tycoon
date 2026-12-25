@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="64" height="64" viewBox="0 0 64 64">
+  <title>Untitled-2</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <path id="Ombra" d="M17 5 L48 5 C55.732 5 62 11.268 62 19 L62 49 C62 56.732 55.732 63 48 63 L17 63 C9.268 63 3 56.732 3 49 L3 19 C3 11.268 9.268 5 17 5 Z" fill="#0a0e16"/>
+    <path id="Piastra" d="M16 2 L47 2 C54.732 2 61 8.268 61 16 L61 46 C61 53.732 54.732 60 47 60 L16 60 C8.268 60 2 53.732 2 46 L2 16 C2 8.268 8.268 2 16 2 Z" fill="#263343"/>
+    <path id="Profondità_distributore" data-name="Profondità distributore" d="M21 11 L37 11 C40.866 11 44 14.134 44 18 L44 48 C44 51.866 40.866 55 37 55 L21 55 C17.134 55 14 51.866 14 48 L14 18 C14 14.134 17.134 11 21 11 Z" fill="#a83131"/>
+    <path id="Corpo_distributore" data-name="Corpo distributore" d="M21 9 L37 9 C40.866 9 44 12.134 44 16 L44 44 C44 47.866 40.866 51 37 51 L21 51 C17.134 51 14 47.866 14 44 L14 16 C14 12.134 17.134 9 21 9 Z" fill="#de4e48"/>
+    <path id="Vetro" d="M21 16 L32 16 C33.657 16 35 17.343 35 19 L35 34 C35 35.657 33.657 37 32 37 L21 37 C19.343 37 18 35.657 18 34 L18 19 C18 17.343 19.343 16 21 16 Z" fill="#2e3947"/>
+    <path id="Ripiano_alto" data-name="Ripiano alto" d="M21 23 L32 23 C32.552 23 33 23.448 33 24 L33 24 C33 24.552 32.552 25 32 25 L21 25 C20.448 25 20 24.552 20 24 L20 24 C20 23.448 20.448 23 21 23 Z" fill="#9db1c1"/>
+    <path id="Ripiano_basso" data-name="Ripiano basso" d="M21 31 L32 31 C32.552 31 33 31.448 33 32 L33 32 C33 32.552 32.552 33 32 33 L21 33 C20.448 33 20 32.552 20 32 L20 32 C20 31.448 20.448 31 21 31 Z" fill="#9db1c1"/>
+    <path id="Prodotto_menta" data-name="Prodotto menta" d="M22 18 L24 18 C24.552 18 25 18.448 25 19 L25 22 C25 22.552 24.552 23 24 23 L22 23 C21.448 23 21 22.552 21 22 L21 19 C21 18.448 21.448 18 22 18 Z" fill="#8fae86"/>
+    <path id="Prodotto_oro" data-name="Prodotto oro" d="M28 26 L30 26 C30.552 26 31 26.448 31 27 L31 30 C31 30.552 30.552 31 30 31 L28 31 C27.448 31 27 30.552 27 30 L27 27 C27 26.448 27.448 26 28 26 Z" fill="#fadd60"/>
+    <path id="Vano_ritiro" data-name="Vano ritiro" d="M21 41 L37 41 C38.105 41 39 41.895 39 43 L39 44 C39 45.105 38.105 46 37 46 L21 46 C19.895 46 19 45.105 19 44 L19 43 C19 41.895 19.895 41 21 41 Z" fill="#a83131"/>
+    <circle id="LED" cx="39" cy="19" r="2" fill="#3ecf6e"/>
+    <circle id="Ombra_moneta" data-name="Ombra moneta" cx="46" cy="45" r="11" fill="#8f6330"/>
+    <circle id="Moneta" cx="46" cy="43" r="11" fill="#e4c560"/>
+    <circle id="Rilievo_moneta" data-name="Rilievo moneta" cx="46" cy="43" r="7" fill="#f6de8b"/>
+    <path id="Incisione_moneta" data-name="Incisione moneta" d="M46 39 L46 39 C46.552 39 47 39.448 47 40 L47 46 C47 46.552 46.552 47 46 47 L46 47 C45.448 47 45 46.552 45 46 L45 40 C45 39.448 45.448 39 46 39 Z" fill="#b58a44"/>
+  </g>
+</svg>

@@ -4,6 +4,7 @@ Le novità e le correzioni rilevanti per chi gioca vengono raccolte sotto **In s
 
 ## In sviluppo
 
+- **Altri elementi grafici per la città (issue #46):** arredo urbano (lampioni accesi di sera, strisce pedonali, frecce di corsia, pensiline con panchine e cestini, semafori animati, fioriere, cartelli senza testo e 3 tipi di alberi), vita in città (auto in transito in 5 colori e due sensi, biciclette, uccelli e farfalle, pozzanghere e schizzi nella pioggia), dettagli su tetti e parchi con laghetto, insegne luminose serali, parcheggio della sede con furgoni pari ai furgoni posseduti, dettagli dei distributori (scatole, indicatore di rifornimento, LED più evidente), icone HUD (€, giorno, reputazione), badge di stato e logo/sfondo del menu.
 - **Vista Rete a schede (issue #43):** il riepilogo della rete si divide in schede (Panoramica con i numeri chiave colorati, Concessioni con il dettaglio per luogo e «Rinnova…», Sede con i costi fissi), con etichette più chiare e voci a zero omesse.
 - **Tasto Indietro Android (issue #42):** il tasto Indietro/gesture non esce più dall'app a ogni pressione: annulla i popup di conferma, chiude il pannello o il modale aperto, dalle impostazioni torna al menu e in partita senza sovrapposizioni apre il menu di gioco; esce dall'app solo dal menu principale.
 - **Passanti senza lampeggio (issue #41):** ogni passante mantiene la sua variante del foglio 4×2 (8 look distinti) invece di alternare due celle ogni frame (prima sembrava lampeggiare tra due colori d'abito).
