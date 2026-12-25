@@ -187,3 +187,26 @@ in stile Mini Motorways invece del flat 8-bit.
 Python/PIL: `gen_flat_moderno.py` (temp di sessione). Verifiche: PNG RGBA validi, alpha
 negli angoli, LED per stato campionati (hue 140/45/358°), anteprime a 32/24/16/8 px
 controllate visivamente.*
+
+## Stato integrazione (25/12/2026)
+
+Atlanti mappa flat-moderno prodotti (PNG RGBA, griglie esatte per l'integrazione Godot;
+tiles_moderno opaco RGB/RGBA):
+
+| File | Dimensioni | Griglia | Contenuto |
+|---|---|---|---|
+| `assets/mappa/tiles_moderno.png` | 64×16 | 1×4, celle 16×16 | frame 0 erba, 1 asfalto (gradiente nord chiaro→sud scuro), 2 marciapiede (giunti `#A9A496`), 3 acqua (banda `#2E6386` + shine); lati opposti combacianti, tileable |
+| `assets/ui/edifici_citta_moderno.png` | 288×288 | 4×4, celle 72×72 | frame 0-14 stesso ordine di `edifici_citta.svg` (station, office, park, school, hospital, gym, supermarket, stadium, university, factory, mall, bus_terminal, hq_centro, hq_quartiere, hq_periferia); frame 15 trasparente |
+| `assets/ui/edifici_quartiere_moderno.png` | 288×216 | 4×3, celle 72×72 | frame 0-11 stesso ordine di `edifici_quartiere.svg` (market, clinic, library, museum, sports_center, bakery, cinema, workshop, swimming_pool, post_office, hotel, coworking) |
+| `assets/mappa/tessuto_quartieri_moderno.png` | 144×144 | 3×3, celle 48×48 | frame 0-2 case residenziali (falde, camino, ingresso/giardino), 3-5 commerciali (vetrine/tende), 6-8 capannoni (nervature, baie); stesso ordine di `tessuto_quartieri.svg` |
+
+Regole applicate a tutti gli asset: luce da NW con ombra morbida SE `#0A0E16` (~27%,
+blur), facciata sud 12-18% più scura, 2-3 toni per superficie, angoli arrotondati 10-14%,
+nessun outline nero/testo/emoji; margine trasparente ≥2 px per cella (≥1-2 px sul tessuto),
+verificato via script PIL (dimensioni esatte, bounding box alpha per cella, campionamento
+palette). Tools: PhotoCraft (tiles), VectorCraft (atlanti edifici/tessuto), export raster
+scale 1:1 con artboard trasparente.
+
+Gli atlas SVG 8-bit `assets/ui/edifici_citta.svg`, `assets/ui/edifici_quartiere.svg` e
+`assets/mappa/tessuto_quartieri.svg` restano nel repo come **legacy non più usato dalla
+mappa** (sostituiti dagli PNG sopra).

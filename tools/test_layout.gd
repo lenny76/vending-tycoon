@@ -284,9 +284,11 @@ func _test_v2_geometria() -> void:
 		if not eco_ids.has(id):
 			mismatch += 1
 	_check(mismatch == 0, "tutti gli id dei quartieri esistono in GameData (%d sconosciuti)" % mismatch)
-	# Nomi e colori identici al catalogo DISTRICTS_V2.
+	# Nomi e colori identici al catalogo DISTRICTS_V2 (per la v2 la fonte è
+	# DISTRICTS_V2 con la palette flat moderno evoluta; i 6 id legacy in v1
+	# mantengono i colori storici di DISTRICTS via district_by_id).
 	for d in districts:
-		var ref := MapData.district_by_id(String(d["id"]))
+		var ref := MapData._district_v2_ref(String(d["id"]))
 		_check(String(d["name"]) == String(ref["name"]), "'%s': nome == DISTRICTS_V2" % String(d["id"]))
 		_check(d["color"] == ref["color"], "'%s': colore == DISTRICTS_V2" % String(d["id"]))
 	# I sei legacy rispondono alle voci DISTRICTS (percorsi v1 invariati).

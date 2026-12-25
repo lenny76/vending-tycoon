@@ -52,9 +52,14 @@ const MACHINE_SHEET := preload("res://assets/prototipi/distributore_moderno.png"
 const MACHINE_FRAME_SIZE := Vector2(32, 32)
 const MACHINE_CELL_SIZE := Vector2(256, 256)
 const DISTRICT_SIGN_SHEET := preload("res://assets/prototipi/insegne_moderno.png")
-const BUILDING_ATLAS := preload("res://assets/ui/edifici_citta.svg")
-const NEIGHBORHOOD_ATLAS := preload("res://assets/ui/edifici_quartiere.svg")
-const URBAN_ATLAS := preload("res://assets/mappa/tessuto_quartieri.svg")
+# Grafica flat moderno con profondità (guida assets/style/style_guide_flat_moderno.md):
+# atlas moderni degli edifici (stessi frame/griglie degli SVG 8-bit, ora legacy)
+# e tasselli di superficie (64×16: 0 erba, 1 asfalto, 2 marciapiede, 3 acqua).
+const BUILDING_ATLAS := preload("res://assets/ui/edifici_citta_moderno.png")
+const NEIGHBORHOOD_ATLAS := preload("res://assets/ui/edifici_quartiere_moderno.png")
+const URBAN_ATLAS := preload("res://assets/mappa/tessuto_quartieri_moderno.png")
+const TILES_MODERN := preload("res://assets/mappa/tiles_moderno.png")
+const TILE_CELL := 16
 const URBAN_CELL := Vector2(48, 48)
 const BUILDING_CELL := Vector2(72, 72)
 const BUILDING_FRAMES := {
@@ -114,9 +119,9 @@ const CAR_COLS := [
 # capannoni). I nomi dei lotti stanno in MapData.HQ_SITES_V2 /
 # GameData.HQ_SITES (id e nomi combaciano).
 const HQ_COLS := {
-	"hq_centro": Color8(214, 158, 74),
-	"hq_quartiere": Color8(110, 148, 202),
-	"hq_periferia": Color8(148, 172, 116),
+	"hq_centro": Color8(216, 158, 84),      # #D89E54 ambra
+	"hq_quartiere": Color8(110, 147, 200),  # #6E93C8 azzurro
+	"hq_periferia": Color8(143, 174, 110),  # #8FAE6E verde
 }
 
 # --- Helper puri di adattamento (v0.6.0) -------------------------------------
@@ -210,6 +215,9 @@ static func crowd_visible(crowd_seed: float, share: float) -> bool:
 # (rilasciati a ogni frame da _process e dagli hover).
 var _static: Node2D
 var _fx: Node2D
+# Tasselli di superficie 16×16 (ImageTexture ritagliate da TILES_MODERN):
+# 0 erba, 1 asfalto, 2 marciapiede, 3 acqua base. Create al primo uso.
+var _tile_tex: Array = []
 
 var _citizens: Array = []
 var _lanes: Array = []
@@ -272,6 +280,8 @@ func _ready() -> void:
 	_static.owner_map = self
 	_static.method = &"_draw_static_content"
 	add_child(_static)
+	# Tasselli di superficie ripetuti (draw_texture_rect con tile = true).
+	_static.texture_repeat = CanvasItem.TEXTURE_REPEAT_ENABLED
 	_fx = MapLayerScript.new()
 	_fx.owner_map = self
 	_fx.method = &"_draw_fx_content"
@@ -390,6 +400,45 @@ func _clear_delivery_state() -> void:
 func _request_fx_redraw() -> void:
 	if _fx != null and is_instance_valid(_fx):
 		_fx.queue_redraw()
+
+
+# --- Tasselli e forme flat moderno (guida grafica) ---------------------------
+# Ritaglia i 4 tasselli 16×16 da TILES_MODERN in ImageTexture (una volta sola).
+# Null-safe: se l'immagine non è disponibile i chiamanti ripiegano sui colori
+# pieni di MapData.COL.
+func _ensure_tiles() -> void:
+	if not _tile_tex.is_empty():
+		return
+	var img := TILES_MODERN.get_image()
+	if img == null:
+		return
+	for i in range(4):
+		var sub := img.get_region(Rect2i(i * TILE_CELL, 0, TILE_CELL, TILE_CELL))
+		_tile_tex.append(ImageTexture.create_from_image(sub))
+
+
+func _tile(index: int) -> Texture2D:
+	_ensure_tiles()
+	if index < 0 or index >= _tile_tex.size():
+		return null
+	return _tile_tex[index]
+
+
+# StyleBoxFlat arrotondato per le forme flat moderno (angoli morbidi, ombra
+# blu-notte opzionale verso sud-est, bordo tonale opzionale — mai nero).
+func _rounded_box(col: Color, radius := 6.0, border_col := Color(0, 0, 0, 0), border_w := 0,
+		shadow_size := 0, shadow_col := Color(0, 0, 0, 0)) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = col
+	sb.set_corner_radius_all(int(radius))
+	if border_w > 0:
+		sb.set_border_width_all(border_w)
+		sb.border_color = border_col
+	if shadow_size > 0:
+		sb.shadow_size = shadow_size
+		sb.shadow_color = shadow_col
+		sb.shadow_offset = Vector2(1.5, 2.0)
+	return sb
 
 
 # --- API «città viva» (issue #18) ---------------------------------------------
@@ -1005,7 +1054,13 @@ func _update_hover(s: Vector2) -> void:
 # i ponti). Il layer viene passato come CanvasItem: le draw_* colpiscono il
 # layer, non CityMap.
 func _draw_static_content(c: CanvasItem) -> void:
-	c.draw_rect(Rect2(0, 0, _layout_world_w(), _layout_world_h()), MapData.COL["ground"])
+	var world := Rect2(0, 0, _layout_world_w(), _layout_world_h())
+	# Terreno: tassello d'erba moderno ripetuto (fallback colore pieno).
+	var grass := _tile(0)
+	if grass != null:
+		c.draw_texture_rect(grass, world, true)
+	else:
+		c.draw_rect(world, MapData.COL["ground"])
 	if _layout_wv == 2:
 		_draw_river(c)
 		_draw_urban_blocks(c)
@@ -1019,12 +1074,13 @@ func _draw_static_content(c: CanvasItem) -> void:
 
 # Fiume v2 (sola v0.8.0): acqua con banda profonda e sponde "masticate"
 # deterministiche dal seme (cosmetico): dentelli d'acqua che mordono la
-# terra su entrambi i bordi, 8-bit e irregolari ma stabili per seme.
+# terra su entrambi i bordi, stabili per seme. Palette flat moderno (guida
+# §1: acqua #3E7CA0, profondo #2E6386, sponda sul cordolo #A9A496).
 func _draw_river(c: CanvasItem) -> void:
 	var river := _tile_rect(_layout.get("river"))
-	var water := Color8(51, 109, 133)
-	var deep := Color8(42, 94, 121)
-	c.draw_rect(Rect2(river.position - Vector2(0, 7), river.size + Vector2(0, 14)), Color8(104, 121, 113))
+	var water: Color = MapData.COL["water"]
+	var deep: Color = MapData.COL["water_deep"]
+	c.draw_rect(Rect2(river.position - Vector2(0, 7), river.size + Vector2(0, 14)), MapData.COL["curb"])
 	c.draw_rect(river, water)
 	c.draw_rect(Rect2(river.position.x, river.position.y + river.size.y * 0.35,
 			river.size.x, river.size.y * 0.30), deep)
@@ -1049,7 +1105,7 @@ func _draw_urban_blocks(c: CanvasItem) -> void:
 	for block: Rect2 in _layout.get("blocks", []):
 		var lot := _tile_rect(block)
 		rng.seed = 70000 + int(game.seed) + int(block.position.x) * 157 + int(block.position.y) * 997
-		c.draw_rect(lot, MapData.COL["ground"].darkened(0.05))
+		c.draw_rect(lot, MapData.COL["ground"].darkened(0.04))
 		match MapData.block_zone_v2(block):
 			"residential":
 				_block_residential(c, lot, rng)
@@ -1066,16 +1122,16 @@ func _block_residential(c: CanvasItem, lot: Rect2, rng: RandomNumberGenerator) -
 	var cols := maxi(2, floori(inner.size.x / 59.0))
 	var rows := maxi(1, floori(inner.size.y / 74.0))
 	var cell := inner.size / Vector2(cols, rows)
-	c.draw_rect(inner, Color8(63, 83, 68))
+	c.draw_rect(inner, Color8(99, 128, 80))
 	for ry in range(rows):
 		var y := inner.position.y + (ry + 1) * cell.y - 5.0
-		c.draw_rect(Rect2(inner.position.x, y, inner.size.x, 3.0), Color8(125, 119, 96))
+		c.draw_rect(Rect2(inner.position.x, y, inner.size.x, 3.0), Color8(166, 161, 148))
 		for rx in range(cols):
 			var yard := Rect2(inner.position + Vector2(rx, ry) * cell, cell).grow(-3.0)
-			c.draw_rect(yard, Color8(72, 94, 72) if (rx + ry) % 2 == 0 else Color8(67, 89, 72))
-			c.draw_rect(yard, Color8(89, 106, 79), false, 1.0)
-			var house := yard.position + Vector2(yard.size.x * 0.46, minf(yard.size.y * 0.47, 42.0))
-			c.draw_line(house, Vector2(house.x, y), Color8(121, 119, 100), 4.0)
+			c.draw_rect(yard, Color8(111, 145, 89) if (rx + ry) % 2 == 0 else Color8(103, 137, 84))
+			c.draw_rect(yard, Color8(133, 167, 110), false, 1.0)
+			var house := yard.position + Vector2(yard.size.x * 0.46, minf(yard.size.y * 47.0 / 100.0, 42.0))
+			c.draw_line(house, Vector2(house.x, y), Color8(186, 181, 167), 4.0)
 			_draw_urban_tile(c, house, minf(59.0, yard.size.x * 0.92), rng.randi_range(0, 2))
 			_draw_tree(c, yard.position + Vector2(yard.size.x - 16.0, 8.0), 1.05)
 
@@ -1085,12 +1141,12 @@ func _block_commercial(c: CanvasItem, lot: Rect2, rng: RandomNumberGenerator) ->
 	var cols := maxi(2, floori(inner.size.x / 62.0))
 	var rows := 2 if inner.size.y >= 176.0 else 1
 	var cell := inner.size / Vector2(cols, rows)
-	c.draw_rect(inner, Color8(94, 96, 91))
+	c.draw_rect(inner, Color8(150, 146, 136))
 	for row in range(rows):
 		var top := inner.position.y + row * cell.y
 		var walk_y := top + cell.y - 28.0
-		c.draw_rect(Rect2(inner.position.x, walk_y, inner.size.x, 22.0), Color8(153, 145, 123))
-		c.draw_rect(Rect2(inner.position.x, walk_y + 20.0, inner.size.x, 2.0), Color8(200, 187, 156))
+		c.draw_rect(Rect2(inner.position.x, walk_y, inner.size.x, 22.0), Color8(201, 196, 182))
+		c.draw_rect(Rect2(inner.position.x, walk_y + 20.0, inner.size.x, 2.0), Color8(169, 164, 150))
 		for col in range(cols):
 			var x := inner.position.x + (col + 0.5) * cell.x
 			var side := minf(82.0, minf(cell.x * 1.04, cell.y - 30.0))
@@ -1100,7 +1156,7 @@ func _block_commercial(c: CanvasItem, lot: Rect2, rng: RandomNumberGenerator) ->
 				_draw_tree(c, Vector2(x + cell.x * 0.26, walk_y + 4.0), 1.05)
 			if col + 1 < cols:
 				c.draw_line(Vector2(x + cell.x * 0.5, walk_y),
-						Vector2(x + cell.x * 0.5, walk_y + 20.0), Color8(119, 116, 105))
+						Vector2(x + cell.x * 0.5, walk_y + 20.0), Color8(150, 146, 136).darkened(0.15))
 
 
 func _block_industrial(c: CanvasItem, lot: Rect2, rng: RandomNumberGenerator) -> void:
@@ -1108,20 +1164,20 @@ func _block_industrial(c: CanvasItem, lot: Rect2, rng: RandomNumberGenerator) ->
 	var cols := maxi(1, floori(inner.size.x / 106.0))
 	var rows := 2 if inner.size.y >= 210.0 else 1
 	var cell := inner.size / Vector2(cols, rows)
-	c.draw_rect(inner, Color8(68, 77, 78))
-	c.draw_rect(inner, Color8(126, 128, 104), false, 2.0)
+	c.draw_rect(inner, Color8(94, 101, 108))
+	c.draw_rect(inner, Color8(120, 126, 132), false, 2.0)
 	for ry in range(rows):
 		for rx in range(cols):
 			var bay := Rect2(inner.position + Vector2(rx, ry) * cell, cell).grow(-5.0)
 			var lane_y := bay.end.y - 19.0
-			c.draw_rect(Rect2(bay.position.x, lane_y, bay.size.x, 17.0), Color8(48, 57, 63))
+			c.draw_rect(Rect2(bay.position.x, lane_y, bay.size.x, 17.0), MapData.COL["road"])
 			var side := minf(110.0, minf(bay.size.x, bay.size.y - 22.0))
 			_draw_urban_tile(c, Vector2(bay.get_center().x, lane_y - side * 0.40), side, rng.randi_range(6, 8))
 			for stall in range(2):
 				var x := bay.position.x + bay.size.x * float(stall + 1) / 3.0
-				c.draw_rect(Rect2(x - 8.0, lane_y, 16.0, 14.0), Color8(176, 154, 108), false, 1.0)
+				c.draw_rect(Rect2(x - 8.0, lane_y, 16.0, 14.0), Color8(186, 181, 167), false, 1.0)
 				if rng.randf() < 0.58:
-					_draw_car(c, Vector2(x - 4.0, lane_y + 1.0), Color8(155, 161, 145))
+					_draw_car(c, Vector2(x - 4.0, lane_y + 1.0), Color8(160, 166, 160))
 
 
 func _draw_urban_tile(c: CanvasItem, center: Vector2, side: float, frame: int) -> void:
@@ -1135,14 +1191,14 @@ func _draw_urban_tile(c: CanvasItem, center: Vector2, side: float, frame: int) -
 func _block_plaza(c: CanvasItem, lot: Rect2, rng: RandomNumberGenerator) -> void:
 	var center := lot.get_center()
 	var border := lot.grow(-8.0)
-	c.draw_rect(border, Color8(67, 91, 73))
+	c.draw_rect(border, MapData.COL["ground"])
 	# Percorso perimetrale e viale centrale: una piazza, non un rettangolo vuoto.
-	c.draw_rect(border.grow(-12.0), Color8(124, 122, 102), false, 5.0)
-	c.draw_rect(Rect2(center.x - 4.0, border.position.y, 8.0, border.size.y), Color8(133, 129, 106))
-	c.draw_rect(Rect2(border.position.x, center.y - 4.0, border.size.x, 8.0), Color8(133, 129, 106))
-	c.draw_rect(Rect2(center - Vector2(18, 14), Vector2(36, 28)), Color8(157, 151, 123))
-	c.draw_rect(Rect2(center - Vector2(12, 8), Vector2(24, 16)), Color8(56, 117, 137))
-	c.draw_rect(Rect2(center - Vector2(6, 3), Vector2(12, 2)), Color8(147, 201, 202))
+	c.draw_rect(border.grow(-12.0), Color8(201, 196, 182), false, 5.0)
+	c.draw_rect(Rect2(center.x - 4.0, border.position.y, 8.0, border.size.y), Color8(186, 181, 167))
+	c.draw_rect(Rect2(border.position.x, center.y - 4.0, border.size.x, 8.0), Color8(186, 181, 167))
+	c.draw_rect(Rect2(center - Vector2(18, 14), Vector2(36, 28)), Color8(201, 196, 182))
+	c.draw_rect(Rect2(center - Vector2(12, 8), Vector2(24, 16)), MapData.COL["water"])
+	c.draw_rect(Rect2(center - Vector2(6, 3), Vector2(12, 2)), MapData.COL["water_shine"])
 	for row in [0.26, 0.70]:
 		for i in range(1, maxi(3, floori(border.size.x / 54.0))):
 			var columns := maxi(3, floori(border.size.x / 54.0))
@@ -1152,21 +1208,27 @@ func _block_plaza(c: CanvasItem, lot: Rect2, rng: RandomNumberGenerator) -> void
 			_draw_tree(c, p - Vector2(7, 7), rng.randf_range(1.6, 2.3))
 
 
+# Albero flat moderno: ombra morbida blu-notte a sud-est, tronco corto, chioma
+# a due toni (base più scura a sud, luce a nord-ovest).
 func _draw_tree(c: CanvasItem, p: Vector2, scale := 1.0) -> void:
-	c.draw_rect(Rect2(p + Vector2(2, 5) * scale, Vector2(10, 5) * scale), Color8(26, 48, 47, 150))
-	c.draw_rect(Rect2(p + Vector2(3, 5) * scale, Vector2(2, 5) * scale), Color8(119, 101, 73))
-	c.draw_colored_polygon(PackedVector2Array([
-		p + Vector2(0, 3) * scale, p + Vector2(2, 0) * scale, p + Vector2(6, 0) * scale,
-		p + Vector2(9, 3) * scale, p + Vector2(8, 7) * scale, p + Vector2(4, 8) * scale,
-		p + Vector2(0, 6) * scale,
-	]), Color8(55, 104, 78))
-	c.draw_rect(Rect2(p + Vector2(2, 2) * scale, Vector2(4, 3) * scale), Color8(110, 151, 92))
+	var s := maxf(scale, 0.2)
+	var sh: Color = MapData.COL["shadow"]
+	c.draw_circle(p + Vector2(4.8, 5.2) * s, 6.0 * s, Color(sh.r, sh.g, sh.b, 0.24))
+	c.draw_rect(Rect2(p + Vector2(3.2, 5.0) * s, Vector2(2.4, 4.0) * s), Color8(138, 107, 75))
+	c.draw_circle(p + Vector2(4.5, 4.0) * s, 5.6 * s, Color8(63, 124, 88))
+	c.draw_circle(p + Vector2(3.9, 3.3) * s, 4.5 * s, Color8(85, 168, 99))
+	c.draw_circle(p + Vector2(3.3, 2.7) * s, 2.7 * s, Color8(133, 167, 110))
 
 
+# Auto decorativa flat: corpo arrotondato con ombra morbida e due fasce
+# (fronte/retro) più scure, niente pixel grid.
 func _draw_car(c: CanvasItem, p: Vector2, col: Color) -> void:
-	c.draw_rect(Rect2(p, Vector2(8.0, 12.0)), col)
-	c.draw_rect(Rect2(p + Vector2(1.0, 2.0), Vector2(6.0, 3.0)), col.darkened(0.35))
-	c.draw_rect(Rect2(p + Vector2(1.0, 7.0), Vector2(6.0, 3.0)), col.darkened(0.20))
+	var sh: Color = MapData.COL["shadow"]
+	c.draw_style_box(_rounded_box(Color(sh.r, sh.g, sh.b, 0.22), 2.0),
+			Rect2(p + Vector2(1.5, 2.0), Vector2(8.0, 12.0)))
+	c.draw_style_box(_rounded_box(col, 2.0), Rect2(p, Vector2(8.0, 12.0)))
+	c.draw_rect(Rect2(p + Vector2(1.4, 2.2), Vector2(5.2, 2.6)), col.darkened(0.35))
+	c.draw_rect(Rect2(p + Vector2(1.4, 7.2), Vector2(5.2, 2.6)), col.darkened(0.20))
 
 
 # Quartiere: lotto + edificio. v1 = corpo storico invariato (lotto scuro,
@@ -1190,8 +1252,9 @@ func _draw_district(c: CanvasItem, d: Dictionary) -> void:
 	c.draw_rect(lot, col.darkened(0.62))
 	c.draw_rect(lot, col.darkened(0.30), false, 2.0)
 	if _layout_wv == 2:
-		# Ombra proiettata coerente (offset 4 px in basso a destra).
-		c.draw_rect(Rect2(bld.position + Vector2(4.0, 4.0), bld.size), Color(0, 0, 0, 0.22))
+		# Ombra proiettata morbida (blu-notte, offset 4 px in basso a destra).
+		var sh_d: Color = MapData.COL["shadow"]
+		c.draw_rect(Rect2(bld.position + Vector2(4.0, 4.0), bld.size), Color(sh_d.r, sh_d.g, sh_d.b, 0.24))
 	c.draw_rect(bld, col.darkened(0.18))
 	c.draw_rect(bld, col.darkened(0.55), false, 2.0)
 	# Finestre (punti spenti/accesi deterministici). v0.7.0 (audit P2-3):
@@ -1211,8 +1274,9 @@ func _draw_district(c: CanvasItem, d: Dictionary) -> void:
 			c.draw_rect(Rect2(x, y, 4.0, 4.0), wc)
 			x += step
 		y += step
-	if _layout_wv == 2:
-		_draw_district_facade(c, d, lot, bld, col)
+	# v2 con atlas moderno: l'identità dell'edificio è già nell'atlas
+	# (`edifici_citta_moderno.png` / `edifici_quartiere_moderno.png`), niente
+	# dettagli procedurali 8-bit sopra.
 
 
 # Coordinate in pixel mondo: area quasi quadrata, su pochi tile. I lotti
@@ -1245,13 +1309,18 @@ func _draw_building_frame(c: CanvasItem, bounds: Rect2, frame: int, tint := Colo
 func _draw_site_yard(c: CanvasItem, body: Rect2, access: Vector2) -> void:
 	var center := body.get_center().floor()
 	var half := floorf(body.size.x * 0.43)
-	var walk := Color8(119, 124, 106, 170)
+	var walk: Color = MapData.COL["sidewalk"]
+	var curb: Color = MapData.COL["curb"]
 	var bend := Vector2(center.x, access.y)
-	c.draw_line(center, bend, walk, 7.0)
-	c.draw_line(bend, access, walk, 7.0)
+	# Vialetto d'accesso: cordolo tenue + camminamento chiaro, estremità tonde.
+	c.draw_line(center, bend, curb, 9.0, true)
+	c.draw_line(bend, access, curb, 9.0, true)
+	c.draw_line(center, bend, walk, 7.0, true)
+	c.draw_line(bend, access, walk, 7.0, true)
 	var yard := Rect2(center - Vector2(half, half), Vector2(half, half) * 2.0)
-	c.draw_rect(yard, Color8(80, 99, 82))
-	c.draw_rect(yard, walk, false, 1.0)
+	var sh: Color = MapData.COL["shadow"]
+	c.draw_style_box(_rounded_box(MapData.COL["ground"], 6.0, MapData.COL["ground_light"], 1,
+			4, Color(sh.r, sh.g, sh.b, 0.25)), yard)
 	_draw_tree(c, yard.position + Vector2(3, 3))
 	_draw_tree(c, yard.end - Vector2(12, 12))
 
@@ -1266,133 +1335,35 @@ func _road_face(lot: Rect2, pad: Rect2) -> Vector2:
 	return Vector2.DOWN if delta.y > 0.0 else Vector2.UP
 
 
-# Facciate v2: dettagli di tetto/ingressi per id dei dodici quartieri, stile
-# 8-bit top-down coerente con gli edifici esistenti (pochi rettangoli,
-# palette del quartiere).
-func _draw_district_facade(c: CanvasItem, d: Dictionary, lot: Rect2, bld: Rect2, col: Color) -> void:
-	var pad := _tile_rect(MapData.pad_for_in(_layout, d))
-	var face := _road_face(lot, pad)
-	var light := col.lightened(0.25)
-	match String(d["id"]):
-		"station":
-			# Pensiline lungo il bordo rivolto alla strada + travi.
-			var can := Rect2(bld.position.x, bld.position.y - 6.0, bld.size.x, 6.0)
-			if face == Vector2.DOWN:
-				can = Rect2(bld.position.x, bld.end.y, bld.size.x, 6.0)
-			c.draw_rect(can, light)
-			c.draw_rect(Rect2(can.position.x + 4.0, can.position.y + 2.0, 2.0, 2.0), col.darkened(0.4))
-			c.draw_rect(Rect2(can.end.x - 6.0, can.position.y + 2.0, 2.0, 2.0), col.darkened(0.4))
-		"office":
-			# Antenna sul tetto con puntino rosso.
-			var cx := bld.get_center().x
-			c.draw_rect(Rect2(cx - 1.0, bld.position.y - 8.0, 2.0, 8.0), Color8(176, 180, 188))
-			c.draw_rect(Rect2(cx - 2.0, bld.position.y - 10.0, 4.0, 3.0), Color8(220, 80, 70))
-		"hospital":
-			# Croce su piastra chiara (stile insegna ospedale).
-			var cc := bld.get_center()
-			c.draw_rect(Rect2(cc + Vector2(-9.0, -9.0), Vector2(18.0, 18.0)), Color8(232, 236, 238))
-			c.draw_rect(Rect2(cc + Vector2(-2.0, -7.0), Vector2(4.0, 14.0)), Color8(210, 70, 60))
-			c.draw_rect(Rect2(cc + Vector2(-7.0, -2.0), Vector2(14.0, 4.0)), Color8(210, 70, 60))
-		"park":
-			# Alberi nel margine del lotto + stagno.
-			var rng := RandomNumberGenerator.new()
-			rng.seed = 31000 + int(game.seed)
-			for i in range(6):
-				var p := Vector2(
-						rng.randf_range(lot.position.x + 4.0, lot.end.x - 12.0),
-						rng.randf_range(lot.position.y + 4.0, lot.end.y - 12.0))
-				if bld.grow(2.0).has_point(p + Vector2(4.0, 4.0)):
-					continue
-				_draw_tree(c, p)
-			c.draw_rect(Rect2(lot.position + Vector2(6.0, lot.size.y - 14.0), Vector2(14.0, 8.0)),
-					Color8(58, 110, 160))
-		"school":
-			# Campanile + bandierina.
-			var tc := bld.position + Vector2(6.0, 6.0)
-			c.draw_rect(Rect2(tc, Vector2(12.0, 12.0)), light)
-			c.draw_rect(Rect2(tc + Vector2(4.0, 4.0), Vector2(4.0, 4.0)), col.darkened(0.4))
-			c.draw_rect(Rect2(bld.end.x - 10.0, bld.position.y - 6.0, 2.0, 6.0), Color8(176, 180, 188))
-			c.draw_rect(Rect2(bld.end.x - 8.0, bld.position.y - 6.0, 6.0, 4.0), col.lightened(0.35))
-		"gym":
-			# Striscia chiara sul tetto + due "anelli" bianchi.
-			var cy := bld.get_center().y
-			c.draw_rect(Rect2(bld.position.x, cy - 3.0, bld.size.x, 6.0), light)
-			c.draw_rect(Rect2(bld.position.x + 4.0, cy - 2.0, 4.0, 4.0), Color8(240, 240, 235), false, 1.0)
-			c.draw_rect(Rect2(bld.end.x - 8.0, cy - 2.0, 4.0, 4.0), Color8(240, 240, 235), false, 1.0)
-		"supermarket":
-			# Ingresso largo + pensile sul bordo strada.
-			var can := Rect2(bld.position.x, bld.position.y - 5.0, bld.size.x, 5.0)
-			if face == Vector2.DOWN:
-				can = Rect2(bld.position.x, bld.end.y, bld.size.x, 5.0)
-			c.draw_rect(can, light)
-			var door := Vector2(bld.get_center().x - 6.0, 0.0)
-			if face == Vector2.UP:
-				door.y = bld.position.y - 1.0
-			else:
-				door.y = bld.end.y - 3.0
-			c.draw_rect(Rect2(door, Vector2(12.0, 4.0)), Color8(240, 240, 235))
-		"stadium":
-			# Spazio verde interno con linea mediana e due porte.
-			var pitch := bld.grow(-8.0)
-			c.draw_rect(pitch, Color8(58, 140, 90))
-			c.draw_rect(pitch, Color8(240, 240, 235), false, 1.0)
-			var pc := pitch.get_center()
-			c.draw_rect(Rect2(pc + Vector2(-1.0, -pitch.size.y / 2.0), Vector2(2.0, pitch.size.y)),
-					Color8(240, 240, 235))
-			c.draw_rect(Rect2(pitch.position + Vector2(2.0, pc.y - 6.0), Vector2(6.0, 12.0)),
-					Color8(240, 240, 235), false, 1.0)
-			c.draw_rect(Rect2(pitch.end.x - 8.0, pc.y - 6.0, 6.0, 12.0),
-					Color8(240, 240, 235), false, 1.0)
-		"university":
-			# Torre del campanile con orologio.
-			var tc := bld.position + Vector2(bld.size.x - 20.0, 6.0)
-			c.draw_rect(Rect2(tc, Vector2(14.0, 14.0)), light)
-			c.draw_rect(Rect2(tc + Vector2(4.0, 4.0), Vector2(6.0, 6.0)), Color8(240, 240, 235))
-			c.draw_rect(Rect2(tc + Vector2(6.0, 6.0), Vector2(2.0, 2.0)), col.darkened(0.5))
-		"factory":
-			# Tetto a dente di sega + ciminiera con fumo statico.
-			var x := bld.position.x + 4.0
-			while x < bld.end.x - 10.0:
-				c.draw_rect(Rect2(x, bld.position.y + 2.0, 8.0, 5.0),
-						col.lightened(0.15) if int(x / 8.0) % 2 == 0 else col.darkened(0.10))
-				x += 8.0
-			var ch := Rect2(bld.end.x - 12.0, bld.position.y - 8.0, 7.0, 10.0)
-			c.draw_rect(ch, Color8(120, 122, 128))
-			c.draw_rect(Rect2(ch.position + Vector2(0.0, 0.0), Vector2(7.0, 2.0)), Color8(80, 82, 88))
-			c.draw_rect(Rect2(ch.position + Vector2(8.0, -2.0), Vector2(3.0, 3.0)), Color8(176, 180, 188))
-			c.draw_rect(Rect2(ch.position + Vector2(12.0, -5.0), Vector2(3.0, 3.0)), Color8(176, 180, 188))
-		"mall":
-			# Lucernari sul tetto + ingresso con pensilina.
-			var x2 := bld.position.x + 8.0
-			while x2 < bld.end.x - 8.0:
-				c.draw_rect(Rect2(x2, bld.position.y + 4.0, 6.0, bld.size.y - 8.0), col.lightened(0.30))
-				x2 += 14.0
-			var can := Rect2(bld.position.x, bld.position.y - 5.0, bld.size.x, 5.0)
-			if face == Vector2.DOWN:
-				can = Rect2(bld.position.x, bld.end.y, bld.size.x, 5.0)
-			c.draw_rect(can, light)
-		"bus_terminal":
-			# Pensilina + banchine + un bus in fermata.
-			var can := Rect2(bld.position.x, bld.position.y - 5.0, bld.size.x, 5.0)
-			if face == Vector2.DOWN:
-				can = Rect2(bld.position.x, bld.end.y, bld.size.x, 5.0)
-			c.draw_rect(can, light)
-			var bx := bld.position.x + 8.0
-			while bx < bld.end.x - 16.0:
-				c.draw_rect(Rect2(bx, can.position.y + (6.0 if face == Vector2.UP else -14.0), 2.0, 8.0),
-						Color8(240, 240, 235, 140))
-				bx += 14.0
-			var bus := Rect2(bld.position.x + 10.0, bld.get_center().y - 4.0, 16.0, 8.0)
-			c.draw_rect(bus, Color8(226, 230, 232))
-			c.draw_rect(Rect2(bus.position + Vector2(2.0, 1.0), Vector2(12.0, 3.0)), col.darkened(0.1))
-
-
-# Strade: asfalto + linea centrale tratteggiata (invariato). v2: i ponti
-# (rettangoli in layout["bridges"]) ricevono also i guard-rail ai bordi.
+# Strade (flat moderno): asfalto tiled, marciapiedi sui lati lunghi esterni
+# con cordolo, corsia centrale tratteggiata (triglia evoluta). I ponti
+# (layout["bridges"]) ricevono la ringhiera ai bordi.
 func _draw_road(c: CanvasItem, r: Rect2) -> void:
 	var rect := _tile_rect(r)
-	c.draw_rect(rect, MapData.COL["road"])
-	if rect.size.x > rect.size.y:
+	var horizontal := rect.size.x > rect.size.y
+	var asp := _tile(1)
+	if asp != null:
+		c.draw_texture_rect(asp, rect, true)
+	else:
+		c.draw_rect(rect, MapData.COL["road"])
+	if _is_bridge(r):
+		_draw_bridge_rails(c, rect)
+	else:
+		if horizontal:
+			c.draw_rect(Rect2(rect.position.x, rect.position.y, rect.size.x, 4.0),
+					MapData.COL["sidewalk_light"])
+			c.draw_rect(Rect2(rect.position.x, rect.end.y - 4.0, rect.size.x, 4.0),
+					MapData.COL["sidewalk"])
+			c.draw_rect(Rect2(rect.position.x, rect.end.y - 1.0, rect.size.x, 1.0),
+					MapData.COL["curb"])
+		else:
+			c.draw_rect(Rect2(rect.position.x, rect.position.y, 4.0, rect.size.y),
+					MapData.COL["sidewalk_light"])
+			c.draw_rect(Rect2(rect.end.x - 4.0, rect.position.y, 4.0, rect.size.y),
+					MapData.COL["sidewalk"])
+			c.draw_rect(Rect2(rect.end.x - 1.0, rect.position.y, 1.0, rect.size.y),
+					MapData.COL["curb"])
+	if horizontal:
 		var y := rect.position.y + rect.size.y / 2.0
 		var x := rect.position.x + 6.0
 		while x < rect.end.x - 12.0:
@@ -1404,8 +1375,6 @@ func _draw_road(c: CanvasItem, r: Rect2) -> void:
 		while y2 < rect.end.y - 12.0:
 			c.draw_rect(Rect2(x2 - 1.0, y2, 2.0, 12.0), MapData.COL["road_line"])
 			y2 += 26.0
-	if _is_bridge(r):
-		_draw_bridge_rails(c, rect)
 
 
 # Un strada del layout è un ponte? (confronto esatto coi rettangoli bridges)
@@ -1422,17 +1391,20 @@ func _is_bridge(road: Rect2) -> bool:
 	return false
 
 
-# Guard-rail dei ponti: due fasce chiare ai bordi della sede stradale con
-# montanti periodicamente più scuri (8-bit, simmetrico).
+# Guard-rail dei ponti (flat moderno): ringhiere chiare ai bordi della sede
+# stradale con montanti tonali, ombra morbida a sud-est per la profondità.
 func _draw_bridge_rails(c: CanvasItem, rect: Rect2) -> void:
-	var rail := Color8(148, 152, 160)
-	var post := Color8(96, 100, 108)
-	c.draw_rect(Rect2(rect.position.x, rect.position.y, 2.0, rect.size.y), rail)
-	c.draw_rect(Rect2(rect.end.x - 2.0, rect.position.y, 2.0, rect.size.y), rail)
+	var rail: Color = MapData.COL["sidewalk_light"]
+	var post: Color = MapData.COL["curb"]
+	var sh: Color = MapData.COL["shadow"]
+	c.draw_rect(Rect2(rect.end.x + 1.5, rect.position.y + 1.5, 2.0, rect.size.y),
+			Color(sh.r, sh.g, sh.b, 0.20))
+	c.draw_rect(Rect2(rect.position.x, rect.position.y, 3.0, rect.size.y), rail)
+	c.draw_rect(Rect2(rect.end.x - 3.0, rect.position.y, 3.0, rect.size.y), rail)
 	var y := rect.position.y + 6.0
 	while y < rect.end.y - 6.0:
-		c.draw_rect(Rect2(rect.position.x, y, 2.0, 3.0), post)
-		c.draw_rect(Rect2(rect.end.x - 2.0, y, 2.0, 3.0), post)
+		c.draw_rect(Rect2(rect.position.x, y, 3.0, 3.0), post)
+		c.draw_rect(Rect2(rect.end.x - 3.0, y, 3.0, 3.0), post)
 		y += 24.0
 
 
@@ -1587,7 +1559,8 @@ func _draw_stop_van(c: CanvasItem) -> void:
 		var pads: Array = MapData.pads_for_in(_layout, d, _max_machines_of(loc, machines))
 		var pad: Rect2 = _tile_rect(pads[0] if not pads.is_empty() else MapData.pad_for_in(_layout, d))
 		var pos := pad.position + Vector2(-14.0, pad.size.y * 0.5)
-		c.draw_rect(Rect2(pos + Vector2(2.0, 3.0), Vector2(16.0, 8.0)), Color(0.05, 0.08, 0.12, 0.55))
+		var sh_v: Color = MapData.COL["shadow"]
+		c.draw_rect(Rect2(pos + Vector2(2.0, 3.0), Vector2(16.0, 8.0)), Color(sh_v.r, sh_v.g, sh_v.b, 0.38))
 		_draw_van(c, pos, _delivery_accent(), 1.0)
 		return
 
@@ -1610,15 +1583,16 @@ func _draw_pad_and_machine(c: CanvasItem, d: Dictionary) -> void:
 			_draw_free_slot(c, pad)
 
 
-# Slot libero "piazza qui": fondo scuro, bordo highlight e croce gialla
-# centrata (stesso stile del vecchio pad singolo, adattato al pad 3×2).
+# Slot libero "piazza qui": fondo scuro arrotondato, bordo highlight e croce
+# gialla centrata (flat moderno, adattato al pad 3×2).
 func _draw_free_slot(c: CanvasItem, pad: Rect2) -> void:
-	c.draw_rect(pad, Color(0.08, 0.10, 0.15, 0.80))
-	c.draw_rect(pad, MapData.COL["highlight"], false, 2.0)
+	var sh: Color = MapData.COL["shadow"]
+	var hl: Color = MapData.COL["highlight"]
+	c.draw_style_box(_rounded_box(Color(sh.r, sh.g, sh.b, 0.72), 4.0, hl, 2), pad)
 	var cc := pad.get_center()
 	var arm := minf(6.0, minf(pad.size.x, pad.size.y) * 0.25)
-	c.draw_line(cc + Vector2(-arm, 0), cc + Vector2(arm, 0), MapData.COL["highlight"], 2.0)
-	c.draw_line(cc + Vector2(0, -arm), cc + Vector2(0, arm), MapData.COL["highlight"], 2.0)
+	c.draw_line(cc + Vector2(-arm, 0), cc + Vector2(arm, 0), hl, 2.0)
+	c.draw_line(cc + Vector2(0, -arm), cc + Vector2(0, arm), hl, 2.0)
 
 
 func _draw_machine(c: CanvasItem, pad: Rect2, m: Dictionary) -> void:
@@ -1629,7 +1603,8 @@ func _draw_machine(c: CanvasItem, pad: Rect2, m: Dictionary) -> void:
 		frame = 1
 	var top_left := pad.get_center() - MACHINE_FRAME_SIZE / 2.0
 	var source := Rect2(Vector2(frame * MACHINE_CELL_SIZE.x, 0), MACHINE_CELL_SIZE)
-	c.draw_rect(Rect2(top_left + Vector2(1, 25), Vector2(30, 12)), Color(0.05, 0.08, 0.12, 0.85))
+	var sh_m: Color = MapData.COL["shadow"]
+	c.draw_rect(Rect2(top_left + Vector2(1, 25), Vector2(30, 12)), Color(sh_m.r, sh_m.g, sh_m.b, 0.45))
 	c.draw_texture_rect_region(MACHINE_SHEET, Rect2(top_left, MACHINE_FRAME_SIZE), source)
 
 	# Chip di identità prodotto (v0.7.0, audit P2-2): a scala di gioco lo
@@ -1761,8 +1736,8 @@ func _draw_machine_alert(c: CanvasItem, d: Dictionary) -> void:
 	var pad := _tile_rect(pad_tiles)
 	var text_size := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 12)
 	var badge := machine_alert_rect(pad, lot, text_size)
-	c.draw_rect(Rect2(badge.position + Vector2(1, 2), badge.size), Color(0, 0, 0, 0.45))
-	c.draw_rect(badge, Color8(24, 30, 43))
+	c.draw_rect(Rect2(badge.position + Vector2(1, 2), badge.size), Color(0.039, 0.055, 0.086, 0.45))
+	c.draw_rect(badge, MapData.COL["bg"])
 	c.draw_rect(badge, accent, false, 1.0)
 	c.draw_rect(Rect2(badge.position + Vector2(6, 4), Vector2(2, 6)), accent)
 	c.draw_rect(Rect2(badge.position + Vector2(6, 11), Vector2(2, 2)), accent)
@@ -1833,7 +1808,7 @@ func _draw_district_label(c: CanvasItem, d: Dictionary) -> void:
 		var badge := Rect2(lot.get_center().x - badge_w / 2.0,
 				minf(label_y + 2.0, label_baseline - font.get_ascent(label_font) - 2.0),
 				badge_w, badge_h)
-		c.draw_rect(badge, Color8(23, 39, 49, 225))
+		c.draw_rect(badge, Color(0.086, 0.102, 0.133, 0.88))
 		c.draw_rect(Rect2(badge.position.x, badge.position.y, 3.0, badge_h), col.lightened(0.20))
 	# Insegna del quartiere: sheet per i sei legacy, disegnata in codice per
 	# i sei nuovi della città espansa (stesso stile: tabellone scuro, bordo
@@ -1858,14 +1833,14 @@ func _draw_district_label(c: CanvasItem, d: Dictionary) -> void:
 		_draw_district_marker(c, (pos + Vector2(0, -11)).floor(), locked)
 		pos.x += marker_width
 	# ombra del testo
-	c.draw_string(font, pos + Vector2(1.0, 1.0), label, HORIZONTAL_ALIGNMENT_CENTER, -1, label_font, Color(0, 0, 0, 0.6))
+	c.draw_string(font, pos + Vector2(1.0, 1.0), label, HORIZONTAL_ALIGNMENT_CENTER, -1, label_font, Color(0.039, 0.055, 0.086, 0.6))
 	c.draw_string(font, pos, label, HORIZONTAL_ALIGNMENT_CENTER, -1, label_font, MapData.COL["text"])
 	# Tag canone: concessioni pubbliche attive
 	if not locked and not expired and String(loc["tipo"]) == "pubblico":
 		var tag := "€%.0f/giorno" % float(loc["concessione"]["canone"])
 		var tsize: Vector2 = font.get_string_size(tag, HORIZONTAL_ALIGNMENT_CENTER, -1, 10)
 		var tpos := Vector2(pos.x + (size.x - tsize.x) / 2.0, label_baseline + 16.0)
-		c.draw_string(font, tpos + Vector2(1.0, 1.0), tag, HORIZONTAL_ALIGNMENT_CENTER, -1, 10, Color(0, 0, 0, 0.6))
+		c.draw_string(font, tpos + Vector2(1.0, 1.0), tag, HORIZONTAL_ALIGNMENT_CENTER, -1, 10, Color(0.039, 0.055, 0.086, 0.6))
 		c.draw_string(font, tpos, tag, HORIZONTAL_ALIGNMENT_CENTER, -1, 10, MapData.COL["highlight"])
 
 
@@ -1959,8 +1934,11 @@ func _draw_hq_site(c: CanvasItem, site: Dictionary, owned: bool) -> void:
 # linguaggio del pad "piazza qui" dei quartieri) + punteruoli agli angoli +
 # cartello 24×24 con furgone, pronto a costruire.
 func _draw_hq_available(c: CanvasItem, lot: Rect2, accent: Color) -> void:
-	c.draw_rect(lot, Color8(30, 32, 38))
-	c.draw_rect(lot.grow(-3.0), Color8(40, 42, 50))
+	# Piastra di calcestruzzo «pronta a costruire» (guida §1: #A7ADB6) con
+	# ombra morbida blu-notte e bordo arrotondato dell'accento del lotto.
+	var sh: Color = MapData.COL["shadow"]
+	c.draw_style_box(_rounded_box(Color8(167, 173, 182).darkened(0.10), 4.0, accent.darkened(0.45), 1,
+			4, Color(sh.r, sh.g, sh.b, 0.22)), lot)
 	_draw_dashed_border(c, lot.grow(-2.0), MapData.COL["highlight"], 8.0, 6.0, 2.0)
 	# Punteruoli 5×5 agli angoli: marcano il lotto come edificabile.
 	var stake := MapData.COL["highlight"]
@@ -1968,18 +1946,18 @@ func _draw_hq_available(c: CanvasItem, lot: Rect2, accent: Color) -> void:
 	c.draw_rect(Rect2(lot.position + Vector2(lot.size.x - 5, 0), Vector2(5, 5)), stake)
 	c.draw_rect(Rect2(lot.position + Vector2(0, lot.size.y - 5), Vector2(5, 5)), stake)
 	c.draw_rect(Rect2(lot.end - Vector2(5, 5), Vector2(5, 5)), stake)
-	# Cartello con furgone al centro del lotto.
+	# Cartello con furgone al centro del lotto (piatto arrotondato moderno).
 	var sign_pos := lot.get_center() + Vector2(-12.0, -18.0)
-	c.draw_rect(Rect2(sign_pos, Vector2(24, 24)), Color8(24, 30, 44))
-	c.draw_rect(Rect2(sign_pos, Vector2(24, 24)), accent.darkened(0.25), false, 1.0)
+	c.draw_style_box(_rounded_box(MapData.COL["bg"], 3.0, accent.darkened(0.10), 1,
+			3, Color(sh.r, sh.g, sh.b, 0.25)), Rect2(sign_pos, Vector2(24, 24)))
 	_draw_van(c, sign_pos + Vector2(12, 12), accent)
 
 
 # Capannone posseduto: ombra 4px, corpo grigio con nervature verticali ogni
 # 12px e porta garage 24×4 sul lato rivolto alla strada di servizio.
 func _draw_hq_building(c: CanvasItem, lot: Rect2, id: String, accent: Color) -> void:
-	c.draw_rect(lot.grow(-2.0), Color8(47, 53, 56))
-	c.draw_rect(lot.grow(-2.0), accent.darkened(0.65), false, 1.0)
+	var sh: Color = MapData.COL["shadow"]
+	c.draw_style_box(_rounded_box(Color8(167, 173, 182).darkened(0.22), 3.0, accent.darkened(0.40), 1), lot.grow(-2.0))
 	var body := compact_footprint(lot, id)
 	var frame := int(BUILDING_FRAMES.get(id, -1))
 	if frame >= 0:
@@ -1987,12 +1965,12 @@ func _draw_hq_building(c: CanvasItem, lot: Rect2, id: String, accent: Color) -> 
 		_draw_site_yard(c, body, _tile_rect(MapData.pad_for_in(_layout, {"rect": tiles})).get_center())
 		_draw_building_frame(c, _fit_building(body), frame)
 		return
-	c.draw_rect(Rect2(body.position + Vector2(4, 4), body.size), Color(0.05, 0.08, 0.12, 0.22))
-	c.draw_rect(body, Color8(96, 100, 110))
-	c.draw_rect(body, Color8(70, 74, 84), false, 1.0)
+	c.draw_rect(Rect2(body.position + Vector2(4, 4), body.size), Color(sh.r, sh.g, sh.b, 0.24))
+	c.draw_rect(body, Color8(122, 128, 136))
+	c.draw_rect(body, accent.darkened(0.55), false, 1.0)
 	var rx := body.position.x + 8.0
 	while rx < body.end.x - 4.0:
-		c.draw_line(Vector2(rx, body.position.y + 3.0), Vector2(rx, body.end.y - 3.0), Color8(84, 88, 98), 1.0)
+		c.draw_line(Vector2(rx, body.position.y + 3.0), Vector2(rx, body.end.y - 3.0), Color8(108, 114, 122), 1.0)
 		rx += 12.0
 	# Porta garage sul lato strada (come i dettagli dei quartieri v2).
 	var lot_tiles := Rect2(lot.position / float(MapData.TILE), lot.size / float(MapData.TILE))
@@ -2009,8 +1987,8 @@ func _draw_hq_building(c: CanvasItem, lot: Rect2, id: String, accent: Color) -> 
 			door.position.y = body.position.y + 2.0
 		Vector2.DOWN:
 			door.position.y = body.end.y - 6.0
-	c.draw_rect(door, accent.darkened(0.35))
-	c.draw_rect(door, Color8(40, 42, 48), false, 1.0)
+	c.draw_rect(door, accent.darkened(0.25))
+	c.draw_rect(door, Color8(48, 52, 60), false, 1.0)
 
 
 # Etichetta del lotto: nome sopra il lotto (font adattivo allo zoom come le
@@ -2027,13 +2005,13 @@ func _draw_hq_label(c: CanvasItem, lot: Rect2, sid: String, accent: Color, owned
 	var label_baseline := lot.position.y + 22.0 + maxf(float(font_size - 13), 0.0) * 0.45
 	var label_width := font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
 	var pos := Vector2(lot.get_center().x - label_width / 2.0, label_baseline)
-	c.draw_string(font, pos + Vector2(1.0, 1.0), label, HORIZONTAL_ALIGNMENT_CENTER, -1, font_size, Color(0, 0, 0, 0.6))
+	c.draw_string(font, pos + Vector2(1.0, 1.0), label, HORIZONTAL_ALIGNMENT_CENTER, -1, font_size, Color(0.039, 0.055, 0.086, 0.6))
 	c.draw_string(font, pos, label, HORIZONTAL_ALIGNMENT_CENTER, -1, font_size, MapData.COL["text"])
 	if not owned:
 		var tag := "Disponibile"
 		var tsize: Vector2 = font.get_string_size(tag, HORIZONTAL_ALIGNMENT_CENTER, -1, 10)
 		var tpos := Vector2(lot.get_center().x, label_baseline + 15.0)
-		c.draw_string(font, tpos + Vector2(1.0, 1.0), tag, HORIZONTAL_ALIGNMENT_CENTER, -1, 10, Color(0, 0, 0, 0.6))
+		c.draw_string(font, tpos + Vector2(1.0, 1.0), tag, HORIZONTAL_ALIGNMENT_CENTER, -1, 10, Color(0.039, 0.055, 0.086, 0.6))
 		c.draw_string(font, tpos, tag, HORIZONTAL_ALIGNMENT_CENTER, -1, 10, MapData.COL["highlight"])
 
 
@@ -2093,7 +2071,7 @@ func _draw_delivery(c: CanvasItem) -> void:
 	_draw_dashed_polyline(c, 0.0, done, passed, dash, gap, width)
 	# Tratto restante: ombra scura + giallo vivo, ben distinguibile sull'asfalto.
 	if done < _delivery_total_len:
-		_draw_dashed_polyline(c, done, _delivery_total_len, Color(0.05, 0.08, 0.12, 0.45),
+		_draw_dashed_polyline(c, done, _delivery_total_len, Color(0.039, 0.055, 0.086, 0.45),
 				dash, gap, width + 2.0)
 		_draw_dashed_polyline(c, done, _delivery_total_len, MapData.COL["highlight"],
 				dash, gap, width)
@@ -2101,8 +2079,9 @@ func _draw_delivery(c: CanvasItem) -> void:
 	var pos := _delivery_point_at(done)
 	var vs := clampf(1.0 / zoom, 1.0, 1.6)
 	var accent := _delivery_accent()
+	var sh_d: Color = MapData.COL["shadow"]
 	c.draw_rect(Rect2(pos + Vector2(2.0, 3.0) * vs, Vector2(16.0, 8.0) * vs),
-			Color(0.05, 0.08, 0.12, 0.55))
+			Color(sh_d.r, sh_d.g, sh_d.b, 0.42))
 	_draw_van(c, pos, accent, vs)
 
 

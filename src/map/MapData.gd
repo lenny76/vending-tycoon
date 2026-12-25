@@ -68,19 +68,30 @@ const GRID_H := 40                  # mappa in tile — altezza
 const WORLD_W := TILE * GRID_W      # 1024
 const WORLD_H := TILE * GRID_H      # 640
 
-# Palette retrò 8-bit (piatta, pochi colori, niente gradienti).
+# Palette flat moderno (guida assets/style/style_guide_flat_moderno.md §1):
+# 2-3 toni per superficie, ombre morbide blu-notte #0A0E16 verso sud-est,
+# nessun outline nero. Gli idi restano quelli della palette precedente.
 const COL := {
-	"bg":        Color8(22, 26, 34),
-	"ground":    Color8(56, 72, 64),
-	"road":      Color8(46, 48, 54),
-	"road_line": Color8(212, 188, 92),
-	"machine":   Color8(206, 64, 64),
-	"machine_d": Color8(132, 38, 38),
-	"machine_g": Color8(226, 230, 232),
-	"highlight": Color8(250, 222, 96),
-	"locked":    Color8(26, 30, 40, 160),
-	"text":      Color8(240, 240, 235),
-	"text_dim":  Color8(176, 180, 188),
+	"bg":            Color8(22, 26, 34),      # #161A22
+	"ground":        Color8(111, 145, 89),    # #6F9159 erba base
+	"ground_light":  Color8(133, 167, 110),   # #85A76E erba chiara (luce nord)
+	"road":          Color8(71, 76, 86),      # #474C56 asfalto (sud/base)
+	"road_light":    Color8(86, 91, 102),     # #565B66 asfalto (nord/luce)
+	"sidewalk":      Color8(186, 181, 167),   # #BAB5A7 marciapiede (sud)
+	"sidewalk_light": Color8(201, 196, 182),  # #C9C4B6 marciapiede (nord)
+	"curb":          Color8(169, 164, 150),   # #A9A496 cordolo / bordo sud
+	"road_line":     Color8(228, 197, 96),    # #E4C560 triglia centrale
+	"water":         Color8(62, 124, 160),    # #3E7CA0 fiume base
+	"water_deep":    Color8(46, 99, 134),     # #2E6386 fiume profondo
+	"water_shine":   Color8(127, 183, 207),   # #7FB7CF riflesso / shine
+	"shadow":        Color8(10, 14, 22),      # #0A0E16 ombra morbida (mai nero puro)
+	"machine":       Color8(222, 78, 72),     # #DE4E48 corpo distributore (nord/luce)
+	"machine_d":     Color8(168, 49, 49),     # #A83131 facciata sud
+	"machine_g":     Color8(237, 239, 242),   # #EDEFF2 trim / dettagli chiari
+	"highlight":     Color8(250, 221, 96),    # #FADD60
+	"locked":        Color8(26, 30, 40, 160),
+	"text":          Color8(240, 240, 235),
+	"text_dim":      Color8(176, 180, 188),
 }
 
 # Strade del layout predefinito/legacy (rettangoli in tile): la griglia che
@@ -199,7 +210,9 @@ const BLOCKS_V2 := [
 const BLOCK_ZONES_V2 := ["residential", "commercial", "industrial", "green"]
 
 # I ventiquattro quartieri della città espansa: i sei legacy PER PRIM
-# (id/nome/colore identici a DISTRICTS, geometria v2), seguíti dai sei di
+# (id/nome identici a DISTRICTS, geometria v2; i colori sono la versione
+# evoluta della palette flat moderno, guida §6 — la palette legacy v1 resta
+# invariata in DISTRICTS), seguíti dai sei di
 # GameData.EXPANDED_LOCATIONS (v0.8.0) e dai dodici lotti "quartiere" v0.8.4
 # (id e nomi combaciano con l'economia). Densità v0.8.4: ogni lotto v0.8.0 è
 # stato diviso a metà — la metà OVEST tiene il vecchio id, un vicolo di 1 tile
@@ -211,32 +224,32 @@ const BLOCK_ZONES_V2 := ["residential", "commercial", "industrial", "green"]
 # cliccabili si restringono. Tutte le x e le larghezze sono invariate rispetto
 # alla v2 128×80: con la mappa più alta cambia solo la y.
 const DISTRICTS_V2 := [
-	{"id": "station",       "name": "Stazione",           "rect": Rect2(16, 32, 6, 8),  "color": Color8(92, 122, 162)},
-	{"id": "office",        "name": "Ufficio",            "rect": Rect2(32, 32, 12, 8), "color": Color8(152, 132, 102)},
-	{"id": "hospital",      "name": "Ospedale",           "rect": Rect2(60, 32, 12, 8), "color": Color8(150, 190, 212)},
-	{"id": "park",          "name": "Parco",              "rect": Rect2(0, 32, 6, 8),   "color": Color8(72, 152, 82)},
-	{"id": "school",        "name": "Scuola",             "rect": Rect2(88, 32, 8, 8),  "color": Color8(202, 122, 72)},
-	{"id": "gym",           "name": "Palestra",           "rect": Rect2(108, 32, 9, 8), "color": Color8(162, 112, 182)},
-	{"id": "supermarket",   "name": "Supermercato",       "rect": Rect2(0, 64, 6, 8),   "color": Color8(228, 180, 72)},
-	{"id": "stadium",       "name": "Stadio",             "rect": Rect2(16, 64, 6, 8),  "color": Color8(84, 190, 140)},
-	{"id": "university",    "name": "Università",         "rect": Rect2(32, 64, 12, 8), "color": Color8(92, 92, 168)},
-	{"id": "factory",       "name": "Fabbrica",           "rect": Rect2(60, 64, 12, 8), "color": Color8(150, 152, 160)},
-	{"id": "mall",          "name": "Centro commerciale", "rect": Rect2(88, 64, 8, 8),  "color": Color8(88, 180, 190)},
-	{"id": "bus_terminal",  "name": "Autostazione",       "rect": Rect2(108, 64, 9, 8), "color": Color8(210, 110, 90)},
+	{"id": "station",       "name": "Stazione",           "rect": Rect2(16, 32, 6, 8),  "color": Color8(109, 146, 192)}, # #6D92C0
+	{"id": "office",        "name": "Ufficio",            "rect": Rect2(32, 32, 12, 8), "color": Color8(180, 151, 103)}, # #B49767
+	{"id": "hospital",      "name": "Ospedale",           "rect": Rect2(60, 32, 12, 8), "color": Color8(143, 196, 226)}, # #8FC4E2
+	{"id": "park",          "name": "Parco",              "rect": Rect2(0, 32, 6, 8),   "color": Color8(85, 168, 99)},   # #55A863
+	{"id": "school",        "name": "Scuola",             "rect": Rect2(88, 32, 8, 8),  "color": Color8(208, 130, 78)},  # #D0824E
+	{"id": "gym",           "name": "Palestra",           "rect": Rect2(108, 32, 9, 8), "color": Color8(168, 124, 196)}, # #A87CC4
+	{"id": "supermarket",   "name": "Supermercato",       "rect": Rect2(0, 64, 6, 8),   "color": Color8(232, 188, 85)},  # #E8BC55
+	{"id": "stadium",       "name": "Stadio",             "rect": Rect2(16, 64, 6, 8),  "color": Color8(95, 196, 146)},  # #5FC492
+	{"id": "university",    "name": "Università",         "rect": Rect2(32, 64, 12, 8), "color": Color8(106, 106, 192)}, # #6A6AC0
+	{"id": "factory",       "name": "Fabbrica",           "rect": Rect2(60, 64, 12, 8), "color": Color8(155, 160, 170)}, # #9BA0AA
+	{"id": "mall",          "name": "Centro commerciale", "rect": Rect2(88, 64, 8, 8),  "color": Color8(88, 188, 200)},  # #58BCC8
+	{"id": "bus_terminal",  "name": "Autostazione",       "rect": Rect2(108, 64, 9, 8), "color": Color8(217, 126, 98)},  # #D97E62
 	# Lotti "quartiere" — metà est della divisione (nord, ovest→est).
-	{"id": "market",        "name": "Mercato",            "rect": Rect2(7, 32, 7, 8),   "color": Color8(224, 148, 88)},
-	{"id": "clinic",        "name": "Clinica",            "rect": Rect2(23, 32, 7, 8),  "color": Color8(200, 224, 236)},
-	{"id": "library",       "name": "Biblioteca",         "rect": Rect2(45, 32, 13, 8), "color": Color8(108, 96, 172)},
-	{"id": "museum",        "name": "Museo",              "rect": Rect2(73, 32, 13, 8), "color": Color8(200, 176, 116)},
-	{"id": "sports_center", "name": "Palazzetto",         "rect": Rect2(97, 32, 9, 8),  "color": Color8(96, 172, 222)},
-	{"id": "bakery",        "name": "Panificio",          "rect": Rect2(118, 32, 10, 8), "color": Color8(236, 204, 148)},
+	{"id": "market",        "name": "Mercato",            "rect": Rect2(7, 32, 7, 8),   "color": Color8(224, 154, 94)},  # #E09A5E
+	{"id": "clinic",        "name": "Clinica",            "rect": Rect2(23, 32, 7, 8),  "color": Color8(191, 221, 234)}, # #BFDDEA
+	{"id": "library",       "name": "Biblioteca",         "rect": Rect2(45, 32, 13, 8), "color": Color8(126, 111, 190)}, # #7E6FBE
+	{"id": "museum",        "name": "Museo",              "rect": Rect2(73, 32, 13, 8), "color": Color8(201, 174, 110)}, # #C9AE6E
+	{"id": "sports_center", "name": "Palazzetto",         "rect": Rect2(97, 32, 9, 8),  "color": Color8(98, 180, 228)},  # #62B4E4
+	{"id": "bakery",        "name": "Panificio",          "rect": Rect2(118, 32, 10, 8), "color": Color8(239, 208, 154)}, # #EFD09A
 	# Lotti "quartiere" — metà est della divisione (sud, ovest→est).
-	{"id": "cinema",        "name": "Cinema",             "rect": Rect2(7, 64, 7, 8),   "color": Color8(124, 84, 156)},
-	{"id": "workshop",      "name": "Officina",           "rect": Rect2(23, 64, 7, 8),  "color": Color8(104, 112, 124)},
-	{"id": "swimming_pool", "name": "Piscina",            "rect": Rect2(45, 64, 13, 8), "color": Color8(108, 216, 236)},
-	{"id": "post_office",   "name": "Posta",              "rect": Rect2(73, 64, 13, 8), "color": Color8(198, 88, 96)},
-	{"id": "hotel",         "name": "Albergo",            "rect": Rect2(97, 64, 9, 8),  "color": Color8(216, 148, 176)},
-	{"id": "coworking",     "name": "Coworking",          "rect": Rect2(118, 64, 10, 8), "color": Color8(148, 196, 108)},
+	{"id": "cinema",        "name": "Cinema",             "rect": Rect2(7, 64, 7, 8),   "color": Color8(146, 98, 184)},  # #9262B8
+	{"id": "workshop",      "name": "Officina",           "rect": Rect2(23, 64, 7, 8),  "color": Color8(120, 130, 143)}, # #78828F
+	{"id": "swimming_pool", "name": "Piscina",            "rect": Rect2(45, 64, 13, 8), "color": Color8(98, 220, 236)},  # #62DCEC
+	{"id": "post_office",   "name": "Posta",              "rect": Rect2(73, 64, 13, 8), "color": Color8(212, 96, 106)},  # #D4606A
+	{"id": "hotel",         "name": "Albergo",            "rect": Rect2(97, 64, 9, 8),  "color": Color8(224, 156, 189)}, # #E09CBD
+	{"id": "coworking",     "name": "Coworking",          "rect": Rect2(118, 64, 10, 8), "color": Color8(156, 196, 112)}, # #9CC470
 ]
 
 # I tre lotti sede della città espansa: lotti edificabili cliccabili, in

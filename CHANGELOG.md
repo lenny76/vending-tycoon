@@ -32,8 +32,7 @@ Le novità e le correzioni rilevanti per chi gioca vengono raccolte sotto **In s
 
 ## In sviluppo
 
-- **Integrazione grafica flat moderno (parziale):** i fogli moderni `distributore_moderno.png` (3 stati), `insegne_moderno.png` (24) e `passanti_moderno.png` (8 varianti) sostituiscono gli asset 8-bit nei draw di macchine, insegne e cittadini (le celle 256x256/128x128/64x64 vengono scalate alle dimensioni di gioco); il resto (tiles, guida palette) resta da integrare.
-- **Grafica flat moderno (in arrivo):** guida palette, tiles e resto dell'integrazione della mappa; la città diventa "flat con profondità" (ombrature morbide, palette moderna armonizzata).
+- **Grafica flat moderno completata:** la città usa gli atlas moderni per edifici dei quartieri, lotti sede e tessuto urbano (`edifici_citta_moderno.png`, `edifici_quartiere_moderno.png`, `tessuto_quartieri_moderno.png`), i tasselli di superficie (`tiles_moderno.png`: erba, asfalto, marciapiede, acqua), la palette evoluta (terreno, strade, fiume, 24 quartieri, sedi), strade con marciapiedi e corsia, ombre morbide blu-notte e facciate sud più scure; il layer animato (LED, pop-up, acqua, folla, meteo) resta sopra. Gli SVG 8-bit precedenti restano nel repo come legacy.
 
 ## 0.9 - 2026-12-24
 
