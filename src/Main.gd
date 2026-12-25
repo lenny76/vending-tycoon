@@ -2643,6 +2643,8 @@ func _on_network_tab_pressed(tab: int) -> void:
 # imminenti, vuote, scorte basse, non coperte, attive, magazzino.
 # A parità (o in modalità cliente): nome, poi slot; il magazzino resta in fondo.
 func _build_network_machines(contents: VBoxContainer) -> void:
+	# Issue #47: rinnovi sempre visibili in cima, fuori dallo scroll delle righe.
+	_build_network_renewals(contents, false)
 	var order := Button.new()
 	order.text = "Ordine: per cliente" if _machines_by_client else "Ordine: per urgenza"
 	order.tooltip_text = "Cambia ordine. Per cliente: nome e slot; per urgenza: guasti, scadenze, scorte e copertura. Magazzino in fondo."
@@ -2924,37 +2926,46 @@ func _build_network_overview(contents: VBoxContainer) -> void:
 		kpi.add_child(upkeep_label)
 
 
-# Avvisi comuni (Panoramica): suggerimento rinnovi con «Rinnova…» per ogni
-# concessione scaduta e avviso stallo (testi/colori di prima, issue #43).
-func _build_network_alerts(contents: VBoxContainer) -> void:
+# Blocco rinnovi (issue #47): ogni concessione scaduta con il pulsante
+# «Rinnova…» resta SEMPRE in cima alla scheda, fuori dagli elenchi con scroll
+# (prima in Concessioni, con molte locazioni, il pulsante finiva in fondo allo
+# scroll e non si vedeva più). Stesso flusso del lotto rosso sulla mappa; il
+# testo «Rinnova…» è distinto dal «Rinnova (€...)» del modal di rinnovo.
+func _build_network_renewals(contents: VBoxContainer, with_hint := true) -> void:
 	var expired_locs: Array = []
 	for loc in game.locations:
 		if bool(loc["unlocked"]) and bool(loc["concessione"]["scaduta"]):
 			expired_locs.append(loc)
-	if not expired_locs.is_empty():
+	if expired_locs.is_empty():
+		return
+	if with_hint:
 		var expired_hint := _label("Concessioni scadute: premi «Rinnova…» sulla riga o tocca il suo lotto sulla mappa.", MODAL_BODY_SIZE)
 		expired_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		expired_hint.modulate = COL_ALERT
 		contents.add_child(expired_hint)
-		for loc in expired_locs:
-			var row := HBoxContainer.new()
-			row.add_theme_constant_override("separation", 8)
-			var expired_name := _label("Scaduta: %s" % String(loc["name"]), MODAL_BODY_SIZE)
-			expired_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			expired_name.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-			expired_name.modulate = COL_ALERT
-			row.add_child(expired_name)
-			# Concessione scaduta: rinnovo diretto dalla Panoramica (stessa
-			# finestra del lotto rosso sulla mappa). Il testo «Rinnova…» è
-			# distinto dal «Rinnova (€...)» del modal di rinnovo.
-			var renew_btn := Button.new()
-			renew_btn.text = "Rinnova…"
-			renew_btn.size_flags_horizontal = Control.SIZE_SHRINK_END
-			var lid: String = String(loc["id"])
-			renew_btn.pressed.connect(_on_district_clicked.bind(lid))
-			_style_secondary(renew_btn)
-			row.add_child(renew_btn)
-			contents.add_child(row)
+	for loc in expired_locs:
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		var expired_name := _label("Scaduta: %s" % String(loc["name"]), MODAL_BODY_SIZE)
+		expired_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		expired_name.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		expired_name.modulate = COL_ALERT
+		row.add_child(expired_name)
+		var renew_btn := Button.new()
+		renew_btn.text = "Rinnova…"
+		renew_btn.size_flags_horizontal = Control.SIZE_SHRINK_END
+		var lid: String = String(loc["id"])
+		renew_btn.pressed.connect(_on_district_clicked.bind(lid))
+		# Stile d'accento (giallo, testo scuro): sul modal scuro lo stile
+		# secondario trasparente sembrava nero e poco visibile (issue #47).
+		_style_top_cta(renew_btn)
+		row.add_child(renew_btn)
+		contents.add_child(row)
+
+
+# Avvisi comuni (Panoramica): rinnovi in cima e avviso stallo.
+func _build_network_alerts(contents: VBoxContainer) -> void:
+	_build_network_renewals(contents)
 	var stall: Dictionary = game.stall_indicator()
 	if stall["stuck"]:
 		var warning := _label("Nelle concessioni attive nessun distributore può vendere: servono almeno %.2f € per ripartire." % stall["needed"], MODAL_BODY_SIZE)
@@ -2970,6 +2981,9 @@ func _build_network_concessions(contents: VBoxContainer) -> void:
 	var intro := _label("Margine per concessione: incassi − scorte − canoni − riparazioni (7 gg).", MODAL_BODY_SIZE)
 	intro.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	contents.add_child(intro)
+	# Issue #47: le scadute hanno il blocco «Rinnova…» in cima, fuori dallo
+	# scroll, e compaiono per prime anche nell'elenco (evidenza).
+	_build_network_renewals(contents)
 	# Righe direttamente nel modal nei casi tipici (0-2 concessioni attive);
 	# scroll di sicurezza solo con molte locazioni sbloccate (issue #7).
 	var rows := VBoxContainer.new()
@@ -2977,45 +2991,40 @@ func _build_network_concessions(contents: VBoxContainer) -> void:
 	rows.add_theme_constant_override("separation", 6)
 	var unlocked_count := 0
 	var has_locations := false
-	for loc in game.locations:
-		if not bool(loc["unlocked"]):
-			continue
-		has_locations = true
-		unlocked_count += 1
-		var finances: Dictionary = game.location_finances(loc["id"])
-		var net := float(finances["net"])
-		var margin_line := _label("%s · Margine %+.2f €" % [loc["name"], net], MODAL_BODY_SIZE)
-		margin_line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		margin_line.modulate = COL_ALERT if net < 0.0 else COL_OK
-		rows.add_child(margin_line)
-		# Dettaglio compatto: solo le voci non nulle (issue #7).
-		var parts := PackedStringArray()
-		if not is_zero_approx(float(finances["revenue"])):
-			parts.append("Incassi €%.2f" % float(finances["revenue"]))
-		if not is_zero_approx(float(finances["stock_cost"])):
-			parts.append("Scorte €%.2f" % float(finances["stock_cost"]))
-		if not is_zero_approx(float(finances["rent"])):
-			parts.append("Canoni €%.2f" % float(finances["rent"]))
-		if not is_zero_approx(float(finances["maintenance"])):
-			parts.append("Riparazioni €%.2f" % float(finances["maintenance"]))
-		var breakdown_text := " · ".join(parts) if not parts.is_empty() else "Nessun movimento nel periodo."
-		var breakdown := _label(breakdown_text, MODAL_SMALL_SIZE)
-		breakdown.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		rows.add_child(breakdown)
-		var alerts := _network_alerts(loc)
-		if not alerts.is_empty():
-			var alert := _label(alerts, MODAL_SMALL_SIZE)
-			alert.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-			alert.modulate = COL_ALERT
-			rows.add_child(alert)
-		if bool(loc["concessione"]["scaduta"]):
-			var renew_btn := Button.new()
-			renew_btn.text = "Rinnova…"
-			renew_btn.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-			var lid: String = String(loc["id"])
-			renew_btn.pressed.connect(_on_district_clicked.bind(lid))
-			_style_secondary(renew_btn)
-			rows.add_child(renew_btn)
+	for scadute_prima in [true, false]:
+		for loc in game.locations:
+			if not bool(loc["unlocked"]):
+				continue
+			if bool(loc["concessione"]["scaduta"]) != scadute_prima:
+				continue
+			has_locations = true
+			unlocked_count += 1
+			var finances: Dictionary = game.location_finances(loc["id"])
+			var net := float(finances["net"])
+			var margin_line := _label("%s · Margine %+.2f €" % [loc["name"], net], MODAL_BODY_SIZE)
+			margin_line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			margin_line.modulate = COL_ALERT if net < 0.0 else COL_OK
+			rows.add_child(margin_line)
+			# Dettaglio compatto: solo le voci non nulle (issue #7).
+			var parts := PackedStringArray()
+			if not is_zero_approx(float(finances["revenue"])):
+				parts.append("Incassi €%.2f" % float(finances["revenue"]))
+			if not is_zero_approx(float(finances["stock_cost"])):
+				parts.append("Scorte €%.2f" % float(finances["stock_cost"]))
+			if not is_zero_approx(float(finances["rent"])):
+				parts.append("Canoni €%.2f" % float(finances["rent"]))
+			if not is_zero_approx(float(finances["maintenance"])):
+				parts.append("Riparazioni €%.2f" % float(finances["maintenance"]))
+			var breakdown_text := " · ".join(parts) if not parts.is_empty() else "Nessun movimento nel periodo."
+			var breakdown := _label(breakdown_text, MODAL_SMALL_SIZE)
+			breakdown.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			rows.add_child(breakdown)
+			var alerts := _network_alerts(loc)
+			if not alerts.is_empty():
+				var alert := _label(alerts, MODAL_SMALL_SIZE)
+				alert.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+				alert.modulate = COL_ALERT
+				rows.add_child(alert)
 	if not has_locations:
 		rows.add_child(_label("Nessuna concessione attiva o da rinnovare.", MODAL_BODY_SIZE))
 	_add_rows_block(contents, rows, unlocked_count > 3, 190.0)

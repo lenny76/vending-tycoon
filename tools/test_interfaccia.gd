@@ -1730,7 +1730,11 @@ func _run() -> void:
 	if not ui_error.is_empty():
 		_finish(ui_error)
 		return
-	_finish(await _test_bancarotta(app, game))
+	var bank_error: String = await _test_bancarotta(app, game)
+	if not bank_error.is_empty():
+		_finish(bank_error)
+		return
+	_finish(await _test_rinnova_visibile(app, game))
 
 
 # --- Helper -------------------------------------------------------------------
@@ -1987,6 +1991,69 @@ func _test_bancarotta(app, game) -> String:
 	for key in ["income_total", "expenses_total", "result", "investments", "machines", "active_concessions"]:
 		if not is_zero_approx(float(summary[key])):
 			return "#39: contatore non azzerato in Nuova partita: " + key
+	return ""
+
+
+# Issue #47: con molte concessioni sbloccate il pulsante «Rinnova…» delle
+# scadute deve restare visibile dentro il modal (non nascosto dallo scroll
+# delle righe) in Panoramica, Concessioni e Distributori, a 1280×720 e
+# 430×930; il click apre il modal di rinnovo della concessione scaduta.
+func _test_rinnova_visibile(app, game) -> String:
+	root.size = Vector2i(1280, 720)
+	await process_frame
+	await process_frame
+	app.seed_input.text = "12345"
+	app._start_new_game()
+	await process_frame
+	for loc in game.locations:
+		loc["unlocked"] = true
+	var scaduta_id := String(game.locations[game.locations.size() - 1]["id"])
+	var scaduta_name := String(game.locations[game.locations.size() - 1]["name"])
+	game._location(scaduta_id)["concessione"]["scaduta"] = true
+	for sz in [Vector2i(1280, 720), Vector2i(430, 930)]:
+		root.size = sz
+		await process_frame
+		await process_frame
+		app._layout_responsive(Vector2(sz))
+		for tab_name in ["Panoramica", "Concessioni", "Distributori"]:
+			app._show_network()
+			await process_frame
+			if tab_name != "Panoramica":
+				if not _press_network_tab(app, tab_name):
+					return "#47: la vista Rete non espone la scheda «%s»." % tab_name
+				await process_frame
+			await process_frame
+			await process_frame
+			var renew_btn := _find_button(app.modal_panel, "Rinnova…")
+			if renew_btn == null or not renew_btn.is_visible_in_tree():
+				return "#47: pulsante Rinnova… assente nella scheda %s (%s)." % [tab_name, str(sz)]
+			var panel_rect: Rect2 = app.modal_panel.get_global_rect()
+			var btn_rect := renew_btn.get_global_rect()
+			if not panel_rect.encloses(btn_rect):
+				return "#47: Rinnova… fuori dal modal in %s (%s): %s fuori da %s." \
+						% [tab_name, str(sz), str(btn_rect), str(panel_rect)]
+			var renew_sb := renew_btn.get_theme_stylebox("normal")
+			if not (renew_sb is StyleBoxFlat) \
+					or (renew_sb as StyleBoxFlat).bg_color != MapData.COL["highlight"]:
+				return "#47: Rinnova… deve avere sfondo d'accento visibile (non nero/trasparente)."
+			for node in app.modal_panel.find_children("*", "ScrollContainer", true, false):
+				var sc := node as ScrollContainer
+				if not sc.is_visible_in_tree() or not sc.is_ancestor_of(renew_btn):
+					continue
+				var sr := sc.get_global_rect()
+				if btn_rect.position.y < sr.position.y or btn_rect.end.y > sr.end.y \
+						or btn_rect.position.x < sr.position.x or btn_rect.end.x > sr.end.x:
+					return "#47: Rinnova… nascosto dallo scroll in %s (%s): %s fuori da %s." \
+							% [tab_name, str(sz), str(btn_rect), str(sr)]
+			if sz == Vector2i(1280, 720) and tab_name == "Concessioni":
+				renew_btn.pressed.emit()
+				await process_frame
+				if not app.modal_panel.visible \
+						or not _modal_has_text(app, "Concessione scaduta — %s" % scaduta_name):
+					return "#47: Rinnova… non apre il modal di rinnovo della concessione scaduta."
+			app._hide_modal()
+	root.size = Vector2i(1280, 720)
+	await process_frame
 	return ""
 
 

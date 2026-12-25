@@ -4,6 +4,7 @@ Le novità e le correzioni rilevanti per chi gioca vengono raccolte sotto **In s
 
 ## In sviluppo
 
+- **«Rinnova…» sempre visibile (issue #47):** nella vista Rete le concessioni scadute mostrano il pulsante «Rinnova…» in cima alla scheda (Panoramica, Concessioni e Distributori), fuori dagli elenchi con scroll e con sfondo d'accento ben visibile (prima sembrava nero), e compaiono per prime nell'elenco Concessioni; prima con molte locazioni il pulsante finiva sotto lo scroll.
 - **Fine partita per bancarotta (issue #39):** quando la cassa resta a zero a fine giornata compare la schermata non chiudibile «Bancarotta — fine dell'impresa» con i dati dell'impresa (giorni, cassa, reputazione, concessioni, distributori, sede; incassi e spese totali con dettaglio per categoria, risultato, picco di cassa e valore residuo). Da lì si riparte con «Nuova partita» o si torna al menu; la partita fallita non prosegue. La bancarotta viene salvata e ricaricata correttamente.
 - **Scheda «Contabilità» (issue #40):** nella vista Rete una nuova scheda riassume entrate e uscite dall'inizio della partita, con dettaglio per categoria (scorte, canoni, riparazioni, sede e stipendi, investimenti), risultato, cassa, picco e media giornaliera.
 - **Lista «Distributori» (issue #36):** nella vista Rete una scheda elenca tutti i distributori con prodotto, scorte, stato a colpo d'occhio (attivo, scorte basse, guasto, vuoto, scadenza, in magazzino), margine e domanda; ordinamento per urgenza o per cliente e click diretto per aprire il distributore o il rinnovo.
