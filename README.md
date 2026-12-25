@@ -70,7 +70,7 @@ Per eseguire i test headless (la stessa suite della CI): `godot --headless --pat
 
 ## 🗺️ Roadmap
 
-**Stato attuale: v0.10.** La città distingue visivamente quartieri residenziali, commerciali e industriali; ogni locazione può avere più distributori (slot multipli sulla mappa, pannello con la domanda stimata per prodotto e installazione/rimozione). Usa la minimappa per spostare l’inquadratura e i pulsanti +/−, la rotellina o il gesto a due dita per zoomare. In verticale le schede occupano quasi tutta l’altezza disponibile e sul Web conservano testi leggibili anche a densità 3×. Dalla sede puoi comporre squadre, acquistare distributori da tenere in magazzino e consultare il consuntivo delle consegne. I salvataggi della città 64×40 conservano il layout originale.
+**Stato attuale: v0.11.** La città è più alta (128×104) e viva: LED di stato sui distributori, pop-up delle vendite, acqua animata, ciclo giorno/notte, folla a ritmo, nuvole e pioggia. Ogni locazione può avere più distributori: si installano solo dal magazzino della sede (acquisto €250, rimozione che torna in magazzino), con guasti legati all’usura e un tecnico che ripara automaticamente. Dalla sede puoi comporre squadre e consultare il consuntivo delle consegne. Usa la minimappa per spostare l’inquadratura e i pulsanti +/−, la rotellina o il gesto a due dita per zoomare. In verticale le schede occupano quasi tutta l’altezza disponibile e i modali restano leggibili anche su mobile. I salvataggi della città 64×40 conservano il layout originale.
 
 **Obiettivo v1.0:** una partita completa su Windows e web, in cui il giocatore parte con una sola macchina, costruisce una rete redditizia e raggiunge un traguardo chiaro. Durata di riferimento: 45–90 minuti, da confermare con i playtest.
 
@@ -88,4 +88,4 @@ Per eseguire i test headless (la stessa suite della CI): `godot --headless --pat
 | **v0.10 e successive · Crescita della sede** | Valutare trasferimento della sede e manutenzione della flotta senza reintrodurre la gestione degli itinerari. | Si può aumentare la capacità mantenendo la squadra e capire quanto costa un fermo. |
 | **v1.0 · Flotta e rilascio** | Autisti, più mezzi, contabilità completa, finale e playtest su Windows e web. | Sono sostenibili sia una rete centrale compatta sia una rete con deposito periferico. |
 
-**Aperture:** si parte con €1.200 e reputazione 50. Il budget copre Garage centrale, furgone, operatore e un distributore alla Palestra, comprese le scorte d’acqua e le spese del primo giorno. Restano €166 prima delle vendite. Puoi anche partire manualmente e investire nella sede più avanti.
+**Aperture:** si parte con €1.200 e reputazione 50. Il budget copre Garage centrale (€180), furgone (€180), operatore (€25), patto della Palestra (€210) e un distributore al magazzino (€250): restano €355 prima delle vendite (€318 dopo scorte e costi del primo giorno, senza incassi). Puoi anche partire manualmente e investire nella sede più avanti.
