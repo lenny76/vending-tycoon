@@ -155,12 +155,22 @@ static func economic_cycle_id(seed_value: int, on_day: int) -> String:
 # Imprevisti: molto rari e mai ravvicinati. Ogni blocco di
 # SURPRISE_BLOCK_DAYS giorni può ospitare al massimo un imprevisto, scelto
 # dentro i primi SURPRISE_WINDOW_DAYS giorni del blocco con probabilità
-# SURPRISE_CHANCE_PCT: frequenza attesa ~1,6% dei giorni (≈1 ogni 64) e
+# SURPRISE_CHANCE_PCT: frequenza attesa ~1% dei giorni (≈1 ogni 100) e
 # distanza minima garantita di (SURPRISE_BLOCK_DAYS - SURPRISE_WINDOW_DAYS + 1)
-# = 31 giorni tra due imprevisti consecutivi.
-const SURPRISE_BLOCK_DAYS := 45
+# = 46 giorni tra due imprevisti consecutivi.
+const SURPRISE_BLOCK_DAYS := 60
 const SURPRISE_WINDOW_DAYS := 15
-const SURPRISE_CHANCE_PCT := 70
+const SURPRISE_CHANCE_PCT := 60
+
+# Magnitudine legata alla rarità: più un imprevisto è raro, più è grosso.
+# Livello 1 «Minore» (60% degli imprevisti), 2 «Maggiore» (30%),
+# 3 «Eccezionale» (10%). Gli effetti numerici si scalano di `scale`; i
+# moltiplicatori di traffico scalano la distanza da 1 (con un minimo 0,35).
+const SURPRISE_TIERS := {
+	1: {"name": "Minore", "scale": 1.0},
+	2: {"name": "Maggiore", "scale": 1.6},
+	3: {"name": "Eccezionale", "scale": 2.4},
+}
 
 # Il giorno 1 è di apertura: il primo giorno simulato da advance_day è il 2.
 static func surprise_id(seed_value: int, on_day: int) -> String:
@@ -181,6 +191,84 @@ static func surprise_id(seed_value: int, on_day: int) -> String:
 	var pool := _LUCKY_SURPRISES if kind % 2 == 0 else _UNLUCKY_SURPRISES
 	@warning_ignore("integer_division")
 	return pool[(kind / 2) % pool.size()]
+
+
+# Livello di magnitudine dell'imprevisto del giorno (1 Minore, 2 Maggiore,
+# 3 Eccezionale): dipende dal blocco, quindi è stabile per tutto il blocco.
+static func surprise_tier(seed_value: int, on_day: int) -> int:
+	if on_day < 2:
+		return 1
+	var offset := on_day - 2
+	@warning_ignore("integer_division")
+	var block := offset / SURPRISE_BLOCK_DAYS
+	var roll := _calendar_roll(seed_value, block, "imprevisti-livello") % 100
+	if roll < 60:
+		return 1
+	if roll < 90:
+		return 2
+	return 3
+
+
+static func surprise_tier_name(tier: int) -> String:
+	var entry: Dictionary = SURPRISE_TIERS.get(clampi(tier, 1, 3), SURPRISE_TIERS[1])
+	return String(entry["name"])
+
+
+# Effetti dell'imprevisto scalati per il livello di magnitudine.
+static func surprise_effects(id: String, tier: int) -> Dictionary:
+	var base: Dictionary = {}
+	if SURPRISES.has(id):
+		base = (SURPRISES[id].get("effects", {}) as Dictionary).duplicate(true)
+	var level := clampi(tier, 1, 3)
+	var scale := float((SURPRISE_TIERS[level] as Dictionary)["scale"])
+	if base.has("break_machine"):
+		base.erase("break_machine")
+		base["break_count"] = level
+	if is_equal_approx(scale, 1.0):
+		return base
+	if base.has("traffic_mult"):
+		var t := float(base["traffic_mult"])
+		if t > 1.0:
+			base["traffic_mult"] = snappedf(1.0 + (t - 1.0) * scale, 0.01)
+		else:
+			base["traffic_mult"] = snappedf(maxf(0.35, 1.0 - (1.0 - t) * scale), 0.01)
+	if base.has("stock_delta"):
+		var sd := int(base["stock_delta"])
+		base["stock_delta"] = (1 if sd >= 0 else -1) * roundi(absi(sd) * scale)
+	if base.has("cash_delta"):
+		var cd := float(base["cash_delta"])
+		base["cash_delta"] = (1.0 if cd >= 0.0 else -1.0) * float(roundi(absf(cd) * scale))
+	if base.has("reputation_delta"):
+		var rd := float(base["reputation_delta"])
+		base["reputation_delta"] = (1.0 if rd >= 0.0 else -1.0) * float(roundi(absf(rd) * scale))
+	return base
+
+
+# Descrizione coerente con gli effetti effettivi (numeri scalati inclusi).
+static func surprise_description(id: String, fx: Dictionary) -> String:
+	match id:
+		"viral_post":
+			return "Più passanti in zona per un giorno (traffico ×%.2f)." % float(fx.get("traffic_mult", 1.5))
+		"supplier_gift":
+			return "Fino a %d unità gratis in un distributore." % int(fx.get("stock_delta", 20))
+		"tax_refund":
+			return "Il Comune versa €%d in cassa." % int(fx.get("cash_delta", 60.0))
+		"good_press":
+			return "La reputazione può salire di %d punti." % int(fx.get("reputation_delta", 3.0))
+		"vandalism":
+			var n := int(fx.get("break_count", 1))
+			if n <= 1:
+				return "Un distributore funzionante viene danneggiato."
+			return "Fino a %d distributori funzionanti vengono danneggiati." % n
+		"spoilage":
+			return "Fino a %d unità da scartare in un distributore." % int(absf(float(fx.get("stock_delta", -20))))
+		"cash_theft":
+			return "Spariscono fino a €%d dalla cassa." % int(absf(float(fx.get("cash_delta", -40.0))))
+		"bad_press":
+			return "La reputazione può scendere di %d punti." % int(absf(float(fx.get("reputation_delta", -3.0))))
+		"roadworks":
+			return "Meno passanti in zona per un giorno (traffico ×%.2f)." % float(fx.get("traffic_mult", 0.75))
+	return String(SURPRISES.get(id, {}).get("description", ""))
 
 
 static func surprise_target_index(seed_value: int, on_day: int, count: int) -> int:

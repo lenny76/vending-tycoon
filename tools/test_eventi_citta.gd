@@ -4,6 +4,7 @@ const State = preload("res://src/core/GameState.gd")
 const MapData := preload("res://src/map/MapData.gd")
 const TEST_SEED := 347
 const SURPRISE_HORIZON := 10000
+const SURPRISE_SEARCH := 30000
 var _failures := 0
 var _games: Array[State] = []
 
@@ -19,6 +20,7 @@ func _init() -> void:
 	_test_surprise_traffic()
 	_test_surprise_machines()
 	_test_surprise_cash_and_reputation()
+	_test_surprise_tiers()
 	for game in _games:
 		game.free()
 	print("=== Fine test: %d fallimenti ===" % _failures)
@@ -299,6 +301,7 @@ func _test_surprise_calendar() -> void:
 	var min_gap := 1000000
 	var per_block := {}
 	var max_per_block := 0
+	var tier_counts := {1: 0, 2: 0, 3: 0}
 	for date in range(2, 2 + SURPRISE_HORIZON):
 		a.day = date - 1
 		twin.day = date + 1  # stessa data consultata anche dal futuro
@@ -326,18 +329,32 @@ func _test_surprise_calendar() -> void:
 			hits += 1
 			lucky += int(row["lucky"])
 			together = together or active.size() == 3
+			var tier := int(row.get("tier", 0))
+			var tier_name := String(row.get("tier_name", ""))
+			var base_name := String(GameData.SURPRISES[row["id"]]["name"])
+			tier_counts[tier] = int(tier_counts.get(tier, 0)) + 1
+			var name_ok: bool = String(row["name"]) == base_name if tier == 1 \
+					else String(row["name"]) == "%s (%s)" % [base_name, tier_name]
 			stable = stable and row["lucky"] is bool and row["days_left"] == 1 \
+					and tier >= 1 and tier <= 3 and tier == GameData.surprise_tier(a.seed, date) \
+					and tier_name == GameData.surprise_tier_name(tier) and name_ok \
 					and not row["name"].is_empty() and not row["description"].is_empty() \
 					and not row["effects"].is_empty()
-	_check(stable and differences > 200, "imprevisti: al massimo uno, determinismo e calendari diversi per seme")
-	# Molto rari: ~1,6% dei giorni (≈1 ogni 64) e mai ravvicinati.
+	_check(stable and differences > 100, "imprevisti: al massimo uno, determinismo e calendari diversi per seme")
+	# Ancora più rari: ~1% dei giorni (≈1 ogni 100) e mai ravvicinati.
 	var rate := float(hits) / float(SURPRISE_HORIZON)
-	_check(hits >= 100 and hits <= 210 and lucky >= hits * 0.40 and lucky <= hits * 0.60,
-			"imprevisti: molto rari ~1,6%% dei giorni (%d/%d, %.2f%%), circa metà fortunati (%d/%d)" \
+	_check(hits >= 60 and hits <= 150 and lucky >= hits * 0.40 and lucky <= hits * 0.60,
+			"imprevisti: molto rari ~1%% dei giorni (%d/%d, %.2f%%), circa metà fortunati (%d/%d)" \
 			% [hits, SURPRISE_HORIZON, rate * 100.0, lucky, hits])
 	_check(min_gap >= GameData.SURPRISE_BLOCK_DAYS - GameData.SURPRISE_WINDOW_DAYS + 1 and max_per_block <= 1,
 			"imprevisti: distanza minima %d giorni (≥ %d) e al massimo uno per blocco" \
 			% [min_gap, GameData.SURPRISE_BLOCK_DAYS - GameData.SURPRISE_WINDOW_DAYS + 1])
+	# Magnitudine legata alla rarità: Minore più frequente, Eccezionale rarissimo.
+	_check(int(tier_counts[1]) > int(tier_counts[2]) and int(tier_counts[2]) > int(tier_counts[3]) \
+			and int(tier_counts[3]) >= 1 and int(tier_counts[1]) >= hits * 0.42 \
+			and int(tier_counts[3]) <= hits * 0.22,
+			"imprevisti: magnitudine legata alla rarità — Minore %d, Maggiore %d, Eccezionale %d" \
+			% [int(tier_counts[1]), int(tier_counts[2]), int(tier_counts[3])])
 	_check(seen.size() == GameData.SURPRISES.size() and seen.size() == 9 and together,
 			"imprevisti: tutti e nove raggiungibili, anche insieme a evento e ciclo")
 	_check(secret, "nessuno spoiler nelle date future o in upcoming_events (anche con data esplicita)")
@@ -345,16 +362,16 @@ func _test_surprise_calendar() -> void:
 
 # Isola l'imprevisto dagli eventi/cicli e lo confronta con una simulazione
 # identica, stessa data, il cui seme cambia solo il calendario non annunciato.
-func _surprise_game(id: String) -> State:
+func _surprise_game(id: String, tier: int = 1) -> State:
 	var game := _game()
-	for date in range(2, 2 + SURPRISE_HORIZON):
+	for date in range(2, 2 + SURPRISE_SEARCH):
 		if GameData.surprise_id(game.seed, date) == id \
-				and GameData.surprise_id(game.seed, date + 1) != id \
+				and GameData.surprise_tier(game.seed, date) == tier \
 				and GameData.city_event_id(game.seed, date).is_empty() \
 				and GameData.economic_cycle_id(game.seed, date).is_empty():
 			game.day = date - 1
 			return game
-	_check(false, "data neutra per l'imprevisto %s" % id)
+	_check(false, "data neutra per l'imprevisto %s (livello %d)" % [id, tier])
 	return game
 
 
@@ -482,6 +499,64 @@ func _test_surprise_machines() -> void:
 	_check(first._location("office")["machines"] == twin._location("office")["machines"]
 			and first.machine_at("office", 0)["broken"] != first.machine_at("office", 1)["broken"],
 			"vandalismo: scelta ripetibile fra due macchine idonee, una sola colpita")
+
+
+# Magnitudine legata alla rarità: più l'imprevisto è raro (Minore 60%,
+# Maggiore 30%, Eccezionale 10%), più è grosso l'effetto.
+func _test_surprise_tiers() -> void:
+	print("-- Imprevisti: magnitudine legata alla rarità --")
+	var t1 := GameData.surprise_effects("tax_refund", 1)
+	var t2 := GameData.surprise_effects("tax_refund", 2)
+	var t3 := GameData.surprise_effects("tax_refund", 3)
+	_check(is_equal_approx(float(t1["cash_delta"]), 60.0) and is_equal_approx(float(t2["cash_delta"]), 96.0) \
+			and is_equal_approx(float(t3["cash_delta"]), 144.0),
+			"magnitudine: rimborso 60 → 96 → 144 €")
+	_check(is_equal_approx(float(GameData.surprise_effects("cash_theft", 2)["cash_delta"]), -64.0) \
+			and is_equal_approx(float(GameData.surprise_effects("cash_theft", 3)["cash_delta"]), -96.0),
+			"magnitudine: furto -64 / -96 €")
+	_check(int(GameData.surprise_effects("supplier_gift", 2)["stock_delta"]) == 32 \
+			and int(GameData.surprise_effects("supplier_gift", 3)["stock_delta"]) == 48 \
+			and int(GameData.surprise_effects("spoilage", 3)["stock_delta"]) == -48,
+			"magnitudine: omaggio/scorte ±32 / ±48 unità")
+	_check(is_equal_approx(float(GameData.surprise_effects("good_press", 2)["reputation_delta"]), 5.0) \
+			and is_equal_approx(float(GameData.surprise_effects("bad_press", 3)["reputation_delta"]), -7.0),
+			"magnitudine: reputazione ±5 / ±7")
+	_check(is_equal_approx(float(GameData.surprise_effects("viral_post", 2)["traffic_mult"]), 1.80) \
+			and is_equal_approx(float(GameData.surprise_effects("viral_post", 3)["traffic_mult"]), 2.20) \
+			and is_equal_approx(float(GameData.surprise_effects("roadworks", 2)["traffic_mult"]), 0.60) \
+			and is_equal_approx(float(GameData.surprise_effects("roadworks", 3)["traffic_mult"]), 0.40),
+			"magnitudine: traffico ×1,8/×2,2 e ×0,6/×0,4")
+	_check(int(GameData.surprise_effects("vandalism", 1)["break_count"]) == 1 \
+			and int(GameData.surprise_effects("vandalism", 2)["break_count"]) == 2 \
+			and int(GameData.surprise_effects("vandalism", 3)["break_count"]) == 3,
+			"magnitudine: atto vandalico colpisce 1 / 2 / 3 distributori")
+	var refund := _surprise_game("tax_refund", 2)
+	var date := refund.day + 1
+	var probe := _game(date, refund.seed)
+	var row := _contains(probe.active_events(date), "tax_refund", "surprise")
+	_check(int(row.get("tier", 0)) == 2 and String(row.get("tier_name", "")) == "Maggiore" \
+			and String(row.get("name", "")).ends_with(" (Maggiore)") \
+			and String(row.get("description", "")).contains("96"),
+			"magnitudine: nome, livello e descrizione coerenti (Maggiore, €96)")
+	refund.cash = GameData.STARTING_CASH
+	refund.advance_day()
+	_check(is_equal_approx(refund.cash, GameData.STARTING_CASH + 96.0) \
+			and is_equal_approx(refund.accounting_summary()["resale"], 96.0),
+			"magnitudine: rimborso Maggiore applica +96 €")
+	var big := _surprise_game("vandalism", 3)
+	var big_date := big.day + 1
+	var big_probe := _game(big_date, big.seed)
+	var big_row := _contains(big_probe.active_events(big_date), "vandalism", "surprise")
+	for product in ["water", "coffee", "water"]:
+		_machine(big, "office", product, 20)
+	big.advance_day()
+	var broken_count := 0
+	for m in big._location("office")["machines"]:
+		if bool(m["broken"]):
+			broken_count += 1
+	_check(int(big_row.get("tier", 0)) == 3 and String(big_row.get("description", "")).contains("3 distributori") \
+			and broken_count == 3 and _surprise_logged(big, "Atto vandalico (Eccezionale)", "guasti"),
+			"magnitudine: Atto vandalico Eccezionale danneggia 3 distributori")
 
 
 func _test_surprise_cash_and_reputation() -> void:

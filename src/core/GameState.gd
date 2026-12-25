@@ -2021,15 +2021,25 @@ func _surprise_for_day(date: int) -> Dictionary:
 	var id := GameData.surprise_id(seed, date)
 	if id.is_empty():
 		return {}
-	var row := _calendar_entry(id, "surprise", GameData.SURPRISES[id], 1)
-	var fx: Dictionary = row["effects"]
+	# Magnitudine legata alla rarità: livello del blocco (Minore/Maggiore/
+	# Eccezionale), effetti e descrizione scalati di conseguenza.
+	var tier := GameData.surprise_tier(seed, date)
+	var definition: Dictionary = GameData.SURPRISES[id]
+	var fx := GameData.surprise_effects(id, tier)
+	var row := _calendar_entry(id, "surprise", definition, 1)
+	row["effects"] = fx
+	row["tier"] = tier
+	row["tier_name"] = GameData.surprise_tier_name(tier)
+	if tier > 1:
+		row["name"] = "%s (%s)" % [definition["name"], row["tier_name"]]
+	row["description"] = GameData.surprise_description(id, fx)
 	if fx.has("traffic_mult"):
 		# La meta non cambia comprando/vendendo una macchina o dopo un load.
 		# La città legacy sceglie fra le sole locazioni disponibili.
 		var defs := GameData.EXPANDED_LOCATIONS if world_version == GameData.CURRENT_WORLD else GameData.LOCATIONS
 		var loc: Dictionary = defs[GameData.surprise_target_index(seed, date, defs.size())]
 		row["loc_ids"] = [loc["id"]]
-		row["description"] += " %s: traffico ×%.2f." % [loc["name"], fx["traffic_mult"]]
+		row["description"] += " Zona: %s." % loc["name"]
 	return row
 
 
@@ -2105,7 +2115,7 @@ func _apply_surprise(row: Dictionary) -> String:
 		var before := reputation
 		reputation = clampf(reputation + float(fx["reputation_delta"]), 0.0, 100.0)
 		outcome = "Reputazione: %+.1f punti." % (reputation - before)
-	elif fx.has("stock_delta") or fx.has("break_machine"):
+	elif fx.has("stock_delta") or fx.has("break_count"):
 		outcome = _apply_machine_surprise(fx)
 	var text := "Imprevisto: %s — %s" % [row["name"], row["description"]]
 	if not outcome.is_empty():
@@ -2115,6 +2125,7 @@ func _apply_surprise(row: Dictionary) -> String:
 
 func _apply_machine_surprise(fx: Dictionary) -> String:
 	var stock_delta := int(fx.get("stock_delta", 0))
+	var break_count := int(fx.get("break_count", 0))
 	var installed: Array = []
 	var eligible: Array = []
 	# Ordine stabile delle definizioni di città, poi per slot installato.
@@ -2127,17 +2138,33 @@ func _apply_machine_surprise(fx: Dictionary) -> String:
 			var stock := int(machine["stock"])
 			if (stock_delta > 0 and stock < GameData.MACHINE_CAPACITY) \
 					or (stock_delta < 0 and stock > 0) \
-					or (fx.has("break_machine") and not bool(machine["broken"])):
+					or (break_count > 0 and not bool(machine["broken"])):
 				eligible.append(target)
 	if eligible.is_empty():
-		if stock_delta <= 0 or installed.is_empty():
+		if break_count > 0 or stock_delta <= 0 or installed.is_empty():
 			return "Nessun distributore idoneo: nessun effetto."
 		eligible = installed  # Omaggio: anche a capienza raggiunta (zero unità).
+	if break_count > 0:
+		# Imprevisto di magnitudine: colpisce fino a `break_count` distributori
+		# funzionanti, scelti in modo deterministico a partire dall'indice
+		# estratto (posizioni distinte, ciclo sull'elenco degli idonei).
+		var count := mini(break_count, eligible.size())
+		var start_idx := GameData.surprise_target_index(seed, day, eligible.size())
+		var labels := PackedStringArray()
+		for k in range(count):
+			var target_break: Dictionary = eligible[(start_idx + k) % eligible.size()]
+			var machine_break: Dictionary = target_break["machine"]
+			if bool(machine_break["broken"]):
+				continue
+			machine_break["broken"] = true
+			labels.append(String(target_break["label"]))
+		if labels.is_empty():
+			return "Nessun distributore idoneo: nessun effetto."
+		if labels.size() == 1:
+			return "%s: guasto." % labels[0]
+		return "%s: guasti." % " ; ".join(labels)
 	var target: Dictionary = eligible[GameData.surprise_target_index(seed, day, eligible.size())]
 	var machine: Dictionary = target["machine"]
-	if fx.has("break_machine"):
-		machine["broken"] = true
-		return "%s: guasto." % target["label"]
 	var before := int(machine["stock"])
 	machine["stock"] = clampi(before + stock_delta, 0, GameData.MACHINE_CAPACITY)
 	var product := GameData.product_by_id(String(machine["product_id"]))

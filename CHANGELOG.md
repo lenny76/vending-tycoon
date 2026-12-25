@@ -4,7 +4,7 @@ Le novità e le correzioni rilevanti per chi gioca vengono raccolte sotto **In s
 
 ## In sviluppo
 
-- **Imprevisti molto più rari e mai ravvicinati (issue #53):** gli eventi imprevisti fortunati/sfortunati passano da ~1 ogni 25 giorni a circa **1,6% dei giorni (≈1 ogni 64)**, con **distanza minima garantita di 31 giorni** tra due imprevisti e al massimo uno per blocco di 45 giorni: niente più imprevisti “uno dietro l'altro”.
+- **Imprevisti molto più rari e legati alla magnitudine (issue #53, #54):** gli eventi imprevisti fortunati/sfortunati passano a circa **1% dei giorni (≈1 ogni 100)**, con **distanza minima garantita di 46 giorni** e al massimo uno per blocco di 60 giorni. La magnitudine cresce con la rarità: **Minore** (60% degli imprevisti) effetti base, **Maggiore** (30%) ×1,6, **Eccezionale** (10%) ×2,4 — rimborsi/furti, scorte, reputazione e traffico scalati, fino a 3 distributori danneggiati nell'Atto vandalico eccezionale, con nome e descrizione aggiornati.
 
 ## 0.17 - 2026-12-25
 
