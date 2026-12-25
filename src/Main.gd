@@ -127,6 +127,10 @@ var _remove_slot := -1
 var modal_backdrop: ColorRect
 var modal_panel: PanelContainer
 var modal_loc_id := ""
+# Vista Rete a schede (issue #43): 0 = Panoramica, 1 = Concessioni, 2 = Sede.
+# Azzerato a ogni apertura di _show_network(); il cambio tab ricostruisce il
+# contenuto del modal.
+var _network_tab := 0
 
 var menu_root: ColorRect
 var menu_resume: Button
@@ -232,6 +236,8 @@ const MODAL_TITLE_SIZE := 16
 const MODAL_BODY_SIZE := 13
 const MODAL_SMALL_SIZE := 12
 const MODAL_CTA_SIZE := 15
+# Schede della vista Rete (issue #43), nell'ordine dei pulsanti.
+const NETWORK_TABS := ["Panoramica", "Concessioni", "Sede"]
 
 
 # --- Target touch portrait (v0.7.0, audit P1-5; testo #27) -------------------
@@ -2389,65 +2395,219 @@ func _install_warehouse_machine(loc_id: String, site_id: String) -> void:
 
 
 func _show_network() -> void:
+	# Ogni apertura riparte dalla Panoramica (issue #43).
+	_network_tab = 0
+	_render_network()
+
+
+# Ricostruisce la vista Rete sul tab attivo (usata all'apertura e al cambio
+# scheda). Riusa _new_modal_contents(), che svuota e ricrea il contenuto del
+# modal lasciandolo visibile; mostra backdrop/panel e riapplica i target
+# touch come gli altri builder.
+func _render_network() -> void:
 	var contents := _new_modal_contents()
 	contents.add_child(_label("La tua rete · ultimi 7 giorni", MODAL_TITLE_SIZE))
-	# Descrizione ridotta a una riga (issue #7), mantenendo la definizione
-	# di margine usata anche dai test/UI.
-	var description := _label("Margine: incassi meno scorte, canoni, riparazioni e sede.", MODAL_BODY_SIZE)
+	_build_network_tabs(contents)
+	match _network_tab:
+		1:
+			_build_network_concessions(contents)
+		2:
+			_build_network_hq(contents)
+		_:
+			_build_network_overview(contents)
+	var close := Button.new()
+	close.text = "Chiudi"
+	close.pressed.connect(_hide_modal)
+	_style_secondary(close)
+	contents.add_child(close)
+	modal_loc_id = ""
+	modal_backdrop.show()
+	modal_panel.show()
+	_refresh_touch_heights()
+
+
+# Barra delle schede (issue #43): tre pulsanti distinti, quello attivo con
+# bordo e testo d'accento ben visibili. Meta «network_tab» = indice.
+func _build_network_tabs(contents: VBoxContainer) -> void:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 6)
+	for i in range(NETWORK_TABS.size()):
+		var btn := Button.new()
+		btn.text = String(NETWORK_TABS[i])
+		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		btn.tooltip_text = "Scheda %s" % NETWORK_TABS[i]
+		btn.set_meta("network_tab", i)
+		if i == _network_tab:
+			_style_network_tab_active(btn)
+		else:
+			_style_secondary(btn)
+			# Font dopo lo stile: le schede restano a 13 px in entrambi gli
+			# stati (come i tab degli slot, issue #12).
+			btn.add_theme_font_size_override("font_size", MODAL_BODY_SIZE)
+		btn.pressed.connect(_on_network_tab_pressed.bind(i))
+		row.add_child(btn)
+	contents.add_child(row)
+
+
+# Scheda attiva evidenziata: bordo e testo nel giallo d'accento, sfondo tenue.
+func _style_network_tab_active(btn: Button) -> void:
+	btn.add_theme_font_size_override("font_size", MODAL_BODY_SIZE)
+	var accent: Color = MapData.COL["highlight"]
+	btn.add_theme_color_override("font_color", accent)
+	btn.add_theme_color_override("font_hover_color", accent)
+	btn.add_theme_color_override("font_pressed_color", accent)
+	btn.add_theme_color_override("font_focus_color", accent)
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(accent.r, accent.g, accent.b, 0.18)
+	sb.set_border_width_all(2)
+	sb.border_color = accent
+	sb.set_corner_radius_all(3)
+	sb.content_margin_left = 14.0
+	sb.content_margin_right = 14.0
+	sb.content_margin_top = 6.0
+	sb.content_margin_bottom = 6.0
+	btn.add_theme_stylebox_override("normal", sb)
+	var hover_sb := sb.duplicate()
+	hover_sb.bg_color = Color(accent.r, accent.g, accent.b, 0.24)
+	btn.add_theme_stylebox_override("hover", hover_sb)
+	var press_sb := sb.duplicate()
+	press_sb.bg_color = Color(accent.r, accent.g, accent.b, 0.30)
+	btn.add_theme_stylebox_override("pressed", press_sb)
+	var focus_sb := sb.duplicate()
+	btn.add_theme_stylebox_override("focus", focus_sb)
+
+
+func _on_network_tab_pressed(tab: int) -> void:
+	_network_tab = clampi(tab, 0, NETWORK_TABS.size() - 1)
+	_render_network()
+
+
+# Aggregati degli ultimi 7 giorni per la Panoramica (issue #43): stesse fonti
+# della vista (location_finances + hq_cost_7d), così i numeri coincidono con le
+# righe delle Concessioni e della Sede. Concessione attiva = sbloccata e non
+# scaduta (stessa definizione di stall_indicator).
+func _network_totals() -> Dictionary:
+	var total_machines := 0
+	var active := 0
+	var revenue := 0.0
+	var expenses := 0.0
+	for loc in game.locations:
+		var lid := String(loc["id"])
+		# Conteggio totale della flotta (issue #12): somma degli slot occupati
+		# su tutte le locazioni, non delle sole macchine «principali».
+		total_machines += game.machine_count(lid)
+		if not bool(loc["unlocked"]):
+			continue
+		if not bool(loc["concessione"]["scaduta"]):
+			active += 1
+		var finances: Dictionary = game.location_finances(lid)
+		revenue += float(finances["revenue"])
+		expenses += float(finances["stock_cost"]) + float(finances["rent"]) \
+				+ float(finances["maintenance"])
+	return {
+		"machines": total_machines,
+		"active": active,
+		"revenue": revenue,
+		"expenses": expenses,
+		"margin": revenue - expenses,
+		"upkeep": float(game.hq_cost_7d()),
+	}
+
+
+func _build_network_overview(contents: VBoxContainer) -> void:
+	# Descrizione breve (issue #7) con linguaggio esplicito (issue #43).
+	var description := _label("Margine = incassi − spese (scorte, canoni, riparazioni); la sede è a parte.", MODAL_BODY_SIZE)
 	description.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	contents.add_child(description)
-	# Conteggio totale della flotta (issue #12): somma degli slot occupati su
-	# tutte le locazioni, non delle sole macchine «principali».
-	var total_machines := 0
-	for loc_m in game.locations:
-		total_machines += game.machine_count(String(loc_m["id"]))
-	var fleet := _label("Distributori totali: %d" % total_machines, 13)
-	fleet.modulate = COL_DIM
-	contents.add_child(fleet)
-	# Suggerimento rinnovi (v0.9): se una concessione è scaduta, la riga della
-	# rete espone «Rinnova…» e la mappa il lotto rosso — dirlo esplicitamente,
-	# così il rinnovo è raggiungibile anche senza cliccare il lotto.
-	var any_expired := false
+	# Avvisi in cima alla Panoramica: concessioni scadute (con «Rinnova…»
+	# raggiungibile) e stallo.
+	_build_network_alerts(contents)
+	var totals: Dictionary = _network_totals()
+	var kpi := VBoxContainer.new()
+	kpi.add_theme_constant_override("separation", 2)
+	contents.add_child(kpi)
+	# Numeri chiave in evidenza (14 px, sotto il titolo 16 e sopra il corpo 13).
+	kpi.add_child(_label("Distributori totali: %d" % int(totals["machines"]), 14))
+	kpi.add_child(_label("Concessioni attive: %d" % int(totals["active"]), 14))
+	kpi.add_child(_label("Incassi (7 gg): €%.2f" % float(totals["revenue"]), 14))
+	kpi.add_child(_label("Spese (7 gg): €%.2f" % float(totals["expenses"]), 14))
+	var margin := float(totals["margin"])
+	var margin_label := _label("Margine = incassi − spese: %+.2f €" % margin, 14)
+	margin_label.modulate = COL_ALERT if margin < 0.0 else COL_OK
+	kpi.add_child(margin_label)
+	var hq: Dictionary = game.hq_offer(String(game.hq_site_id))
+	var upkeep := float(totals["upkeep"])
+	if not hq.is_empty() or upkeep > 0.0:
+		var title := String(hq.get("name", "Sede venduta"))
+		var upkeep_label := _label("%s · Sede, flotta e stipendi (7 gg): €%.2f" % [title, upkeep], 14)
+		upkeep_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		kpi.add_child(upkeep_label)
+
+
+# Avvisi comuni (Panoramica): suggerimento rinnovi con «Rinnova…» per ogni
+# concessione scaduta e avviso stallo (testi/colori di prima, issue #43).
+func _build_network_alerts(contents: VBoxContainer) -> void:
+	var expired_locs: Array = []
 	for loc in game.locations:
-		if loc["unlocked"] and bool(loc["concessione"]["scaduta"]):
-			any_expired = true
-			break
-	if any_expired:
-		var expired_hint := _label("Concessioni scadute: premi «Rinnova…» sulla riga o tocca il suo lotto sulla mappa.", 13)
+		if bool(loc["unlocked"]) and bool(loc["concessione"]["scaduta"]):
+			expired_locs.append(loc)
+	if not expired_locs.is_empty():
+		var expired_hint := _label("Concessioni scadute: premi «Rinnova…» sulla riga o tocca il suo lotto sulla mappa.", MODAL_BODY_SIZE)
 		expired_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		expired_hint.modulate = Color(1.0, 0.77, 0.46)
+		expired_hint.modulate = COL_ALERT
 		contents.add_child(expired_hint)
+		for loc in expired_locs:
+			var row := HBoxContainer.new()
+			row.add_theme_constant_override("separation", 8)
+			var expired_name := _label("Scaduta: %s" % String(loc["name"]), MODAL_BODY_SIZE)
+			expired_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			expired_name.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			expired_name.modulate = COL_ALERT
+			row.add_child(expired_name)
+			# Concessione scaduta: rinnovo diretto dalla Panoramica (stessa
+			# finestra del lotto rosso sulla mappa). Il testo «Rinnova…» è
+			# distinto dal «Rinnova (€...)» del modal di rinnovo.
+			var renew_btn := Button.new()
+			renew_btn.text = "Rinnova…"
+			renew_btn.size_flags_horizontal = Control.SIZE_SHRINK_END
+			var lid: String = String(loc["id"])
+			renew_btn.pressed.connect(_on_district_clicked.bind(lid))
+			_style_secondary(renew_btn)
+			row.add_child(renew_btn)
+			contents.add_child(row)
 	var stall: Dictionary = game.stall_indicator()
 	if stall["stuck"]:
-		var warning := _label("Nelle concessioni attive nessun distributore può vendere: servono almeno %.2f € per ripartire." % stall["needed"], 13)
+		var warning := _label("Nelle concessioni attive nessun distributore può vendere: servono almeno %.2f € per ripartire." % stall["needed"], MODAL_BODY_SIZE)
 		warning.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		warning.modulate = Color(1.0, 0.77, 0.46)
+		warning.modulate = COL_ALERT
 		contents.add_child(warning)
 
-	# Righe della rete direttamente nel modal nei casi tipici (0-2 concessioni
-	# attive); scroll di sicurezza solo con molte locazioni sbloccate (issue #7).
+
+# Scheda Concessioni: una riga per locazione con margine 7 gg colorato
+# (verde = positivo, rosso/avviso = negativo), dettaglio delle voci non nulle
+# (issue #7), avvisi (_network_alerts) e «Rinnova…» per le scadute.
+func _build_network_concessions(contents: VBoxContainer) -> void:
+	var intro := _label("Margine per concessione: incassi − scorte − canoni − riparazioni (7 gg).", MODAL_BODY_SIZE)
+	intro.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	contents.add_child(intro)
+	# Righe direttamente nel modal nei casi tipici (0-2 concessioni attive);
+	# scroll di sicurezza solo con molte locazioni sbloccate (issue #7).
 	var rows := VBoxContainer.new()
 	rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	rows.add_theme_constant_override("separation", 6)
 	var unlocked_count := 0
-	for loc in game.locations:
-		if bool(loc["unlocked"]):
-			unlocked_count += 1
-	var hq: Dictionary = game.hq_offer(String(game.hq_site_id))
-	var upkeep := float(game.hq_cost_7d())
-	if not hq.is_empty() or upkeep > 0.0:
-		var title := String(hq.get("name", "Sede venduta"))
-		var upkeep_label := _label("%s · Sede, flotta e stipendi 7 gg: €%.2f" % [title, upkeep], 13)
-		upkeep_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		upkeep_label.modulate = COL_DIM
-		rows.add_child(upkeep_label)
 	var has_locations := false
 	for loc in game.locations:
-		if not loc["unlocked"]:
+		if not bool(loc["unlocked"]):
 			continue
 		has_locations = true
+		unlocked_count += 1
 		var finances: Dictionary = game.location_finances(loc["id"])
-		rows.add_child(_label("%s · Margine %+.2f €" % [loc["name"], finances["net"]], MODAL_BODY_SIZE))
+		var net := float(finances["net"])
+		var margin_line := _label("%s · Margine %+.2f €" % [loc["name"], net], MODAL_BODY_SIZE)
+		margin_line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		margin_line.modulate = COL_ALERT if net < 0.0 else COL_OK
+		rows.add_child(margin_line)
 		# Dettaglio compatto: solo le voci non nulle (issue #7).
 		var parts := PackedStringArray()
 		if not is_zero_approx(float(finances["revenue"])):
@@ -2459,37 +2619,64 @@ func _show_network() -> void:
 		if not is_zero_approx(float(finances["maintenance"])):
 			parts.append("Riparazioni €%.2f" % float(finances["maintenance"]))
 		var breakdown_text := " · ".join(parts) if not parts.is_empty() else "Nessun movimento nel periodo."
-		var breakdown := _label(breakdown_text, 12)
+		var breakdown := _label(breakdown_text, MODAL_SMALL_SIZE)
 		breakdown.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		rows.add_child(breakdown)
 		var alerts := _network_alerts(loc)
 		if not alerts.is_empty():
-			var alert := _label(alerts, 12)
+			var alert := _label(alerts, MODAL_SMALL_SIZE)
 			alert.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-			alert.modulate = Color(1.0, 0.77, 0.46)
+			alert.modulate = COL_ALERT
 			rows.add_child(alert)
-		# Concessione scaduta: rinnovo diretto dalla riga (stessa finestra del
-		# lotto rosso sulla mappa), senza uscire dalla vista Rete. Il testo
-		# «Rinnova…» è distinto dal «Rinnova (€...)» del modal di rinnovo.
 		if bool(loc["concessione"]["scaduta"]):
 			var renew_btn := Button.new()
 			renew_btn.text = "Rinnova…"
 			renew_btn.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 			var lid: String = String(loc["id"])
 			renew_btn.pressed.connect(_on_district_clicked.bind(lid))
+			_style_secondary(renew_btn)
 			rows.add_child(renew_btn)
 	if not has_locations:
 		rows.add_child(_label("Nessuna concessione attiva o da rinnovare.", MODAL_BODY_SIZE))
 	_add_rows_block(contents, rows, unlocked_count > 3, 190.0)
 
-	var close := Button.new()
-	close.text = "Chiudi"
-	close.pressed.connect(_hide_modal)
-	contents.add_child(close)
-	modal_loc_id = ""
-	modal_backdrop.show()
-	modal_panel.show()
-	_refresh_touch_heights()
+
+# Conteggio con singolare/plurale italiano corretto («1 furgone», «2 furgoni»).
+static func _it_count(count: int, singular: String, plural: String) -> String:
+	return "%d %s" % [count, singular if count == 1 else plural]
+
+
+# Scheda Sede: sede posseduta, componenti giornaliere (flotta, stipendi,
+# tecnici) e totale dei costi fissi degli ultimi 7 giorni.
+func _build_network_hq(contents: VBoxContainer) -> void:
+	var hq: Dictionary = game.hq_offer(String(game.hq_site_id))
+	var owned := not String(game.hq_site_id).is_empty() and not hq.is_empty()
+	var upkeep := float(game.hq_cost_7d())
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 2)
+	contents.add_child(box)
+	if not owned and upkeep <= 0.0:
+		var none := _label("Nessuna sede posseduta: nessun costo fisso negli ultimi 7 giorni.", MODAL_BODY_SIZE)
+		none.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		box.add_child(none)
+		return
+	if owned:
+		var site_name := String(hq.get("name", "Sede"))
+		var offer_upkeep := float(hq.get("upkeep", 0.0))
+		var vehicles_cost := int(game.hq_vehicles) * GameData.VEHICLE_UPKEEP
+		var staff_cost := int(game.hq_staff) * GameData.STAFF_WAGE
+		var tech_cost := int(game.hq_technicians) * GameData.TECHNICIAN_WAGE
+		box.add_child(_label("Sede posseduta: %s" % site_name, MODAL_BODY_SIZE))
+		box.add_child(_label("Sede: €%.2f/giorno" % offer_upkeep, MODAL_BODY_SIZE))
+		box.add_child(_label("Flotta: %s · €%.2f/giorno" % [_it_count(int(game.hq_vehicles), "furgone", "furgoni"), vehicles_cost], MODAL_BODY_SIZE))
+		box.add_child(_label("Stipendi: %s · €%.2f/giorno" % [_it_count(int(game.hq_staff), "operatore", "operatori"), staff_cost], MODAL_BODY_SIZE))
+		box.add_child(_label("Tecnici: %s · €%.2f/giorno" % [_it_count(int(game.hq_technicians), "tecnico", "tecnici"), tech_cost], MODAL_BODY_SIZE))
+		box.add_child(_label("Totale giornaliero: €%.2f/giorno" % float(game.hq_daily_cost()), MODAL_BODY_SIZE))
+	else:
+		box.add_child(_label("Sede posseduta: nessuna", MODAL_BODY_SIZE))
+	var total_label := _label("Totale 7 gg (sede, flotta e stipendi): €%.2f" % upkeep, MODAL_BODY_SIZE)
+	total_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	box.add_child(total_label)
 
 
 func _network_alerts(loc: Dictionary) -> String:

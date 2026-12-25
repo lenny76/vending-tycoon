@@ -318,6 +318,15 @@ func _run() -> void:
 	if not app.modal_panel.visible:
 		_finish("Il pulsante Rete non apre il riepilogo.")
 		return
+	# Issue #43: la Rete apre la Panoramica (numeri chiave); le righe per
+	# locazione vivono nella scheda Concessioni.
+	if app._network_tab != 0 or not _modal_has_text(app, "Incassi (7 gg)"):
+		_finish("La vista Rete deve aprire la scheda Panoramica con i numeri chiave (issue #43).")
+		return
+	if not _press_network_tab(app, "Concessioni"):
+		_finish("La vista Rete non espone la scheda «Concessioni» (issue #43).")
+		return
+	await process_frame
 	var station_shown := false
 	for label in app.modal_panel.find_children("*", "Label", true, false):
 		if label.text.begins_with("Stazione · Margine"):
@@ -345,12 +354,34 @@ func _run() -> void:
 		_finish("Il pulsante Rete non riapre il riepilogo dopo la scadenza.")
 		return
 	await process_frame  # il layout dei nodi appena costruiti arriva al frame successivo
+	if app._network_tab != 0:
+		_finish("La vista Rete deve riaprirsi dalla Panoramica (issue #43).")
+		return
 	if not _modal_has_text(app, "Concessioni scadute: premi «Rinnova…»"):
 		_finish("La vista Rete non suggerisce come rinnovare le concessioni scadute.")
 		return
 	var rete_renew_btn := _find_button(app.modal_panel, "Rinnova…")
 	if rete_renew_btn == null:
-		_finish("La riga della Stazione scaduta non ha il pulsante «Rinnova…».")
+		_finish("La Panoramica della Rete non ha il pulsante «Rinnova…» per la Stazione scaduta (issue #43).")
+		return
+	# Anche la scheda Concessioni mostra l'avviso di scadenza e «Rinnova…».
+	if not _press_network_tab(app, "Concessioni"):
+		_finish("La vista Rete non espone la scheda «Concessioni» (issue #43).")
+		return
+	await process_frame
+	if not _modal_has_text(app, "Rinnova entro il giorno"):
+		_finish("La scheda Concessioni deve segnalare la concessione scaduta (issue #43).")
+		return
+	if _find_button(app.modal_panel, "Rinnova…") == null:
+		_finish("La scheda Concessioni deve esporre «Rinnova…» per la Stazione scaduta (issue #43).")
+		return
+	if not _press_network_tab(app, "Panoramica"):
+		_finish("La vista Rete non torna alla scheda Panoramica (issue #43).")
+		return
+	await process_frame
+	rete_renew_btn = _find_button(app.modal_panel, "Rinnova…")
+	if rete_renew_btn == null:
+		_finish("La Panoramica della Rete non ha il pulsante «Rinnova…» per la Stazione scaduta (issue #43).")
 		return
 	_click(rete_renew_btn.get_global_rect().get_center())
 	if not (app.modal_panel.visible and _modal_has_text(app, "Concessione scaduta — Stazione")):
@@ -717,7 +748,7 @@ func _run() -> void:
 			_finish("In portrait il titolo dei modali deve restare a %d px (issue #27)." \
 					% MainApp.MODAL_TITLE_SIZE)
 			return
-		var net_desc := _modal_label_with(app, "Margine: incassi meno scorte")
+		var net_desc := _modal_label_with(app, "Margine = incassi − spese")
 		if net_desc == null or net_desc.get_theme_font_size("font_size") != MainApp.MODAL_BODY_SIZE:
 			_finish("In portrait il corpo dei modali deve restare a %d px (issue #27)." \
 					% MainApp.MODAL_BODY_SIZE)
@@ -734,6 +765,32 @@ func _run() -> void:
 			if mb != null and mb.visible and mb.custom_minimum_size.y < 44.0:
 				_finish("In portrait i pulsanti dei modali mantengono l'area touch da 44 px (issue #27).")
 				return
+		# Issue #43: anche le altre schede della Rete mantengono gerarchia e
+		# area touch in portrait.
+		for tab_name in ["Concessioni", "Sede"]:
+			if not _press_network_tab(app, tab_name):
+				_finish("In portrait la vista Rete non espone la scheda «%s» (issue #43)." % tab_name)
+				return
+			await process_frame
+			await process_frame
+			var tab_title := _modal_label_with(app, "La tua rete · ultimi 7 giorni")
+			if tab_title == null or tab_title.get_theme_font_size("font_size") != MainApp.MODAL_TITLE_SIZE:
+				_finish("In portrait il titolo della scheda %s deve restare a %d px (issue #43)." \
+						% [tab_name, MainApp.MODAL_TITLE_SIZE])
+				return
+			for node in app.modal_panel.find_children("*", "Label", true, false):
+				var ml2 := node as Label
+				if ml2 != null and ml2.visible and ml2 != tab_title \
+						and ml2.get_theme_font_size("font_size") > 14:
+					_finish("In portrait nessun testo oltre 14 px nella scheda %s (issue #43): «%s» a %d px." \
+							% [tab_name, ml2.text.left(30), ml2.get_theme_font_size("font_size")])
+					return
+			for node in app.modal_panel.find_children("*", "Button", true, false):
+				var mb2 := node as Button
+				if mb2 != null and mb2.visible and mb2.custom_minimum_size.y < 44.0:
+					_finish("In portrait i pulsanti della scheda %s devono avere area touch ≥ 44 px (issue #43)." \
+							% tab_name)
+					return
 		app._hide_modal()
 	else:
 		print("Nota: il resize headless non ha avuto effetto — verifica coperta dagli helper puri.")
@@ -1030,26 +1087,145 @@ func _run() -> void:
 	await process_frame
 	app._layout_responsive(Vector2(1280, 720))
 
-	# Rete con 1 concessione attiva.
+	# Rete con 1 concessione attiva (issue #7/#43): tre schede (Panoramica,
+	# Concessioni, Sede), tab attivo evidenziato, KPI coerenti con
+	# game.location_finances, voci a zero omesse e fit in 1280×720 su tutte
+	# le schede.
 	app._hide_modal()
 	app._show_network()
 	await process_frame
 	await process_frame
+	if app._network_tab != 0:
+		_finish("La vista Rete deve aprirsi sulla scheda Panoramica (issue #43).")
+		return
+	var net_tabs: Array[Button] = []
+	for node in app.modal_panel.find_children("*", "Button", true, false):
+		var tab_btn := node as Button
+		if tab_btn.visible and tab_btn.has_meta("network_tab"):
+			net_tabs.append(tab_btn)
+	if net_tabs.size() != 3:
+		_finish("La vista Rete deve mostrare 3 schede (trovate %d, issue #43)." % net_tabs.size())
+		return
+	var tab_texts: Array[String] = []
+	for tab_btn in net_tabs:
+		tab_texts.append(tab_btn.text)
+	if not ("Panoramica" in tab_texts) or not ("Concessioni" in tab_texts) \
+			or not ("Sede" in tab_texts):
+		_finish("Le schede della Rete devono essere Panoramica, Concessioni e Sede (trovate %s, issue #43)." % str(tab_texts))
+		return
+	var active_tab_btn := _network_tab_button(app, "Panoramica")
+	if active_tab_btn == null \
+			or active_tab_btn.get_theme_color("font_color") != MapData.COL["highlight"]:
+		_finish("La scheda attiva della Rete deve essere evidenziata (issue #43).")
+		return
 	var fit_err := _modal_fit_error(app)
 	if not fit_err.is_empty():
-		_finish("Vista Rete (issue #7): " + fit_err)
+		_finish("Vista Rete Panoramica (issue #7/#43): " + fit_err)
 		return
 	# Controllo sintetico di compattezza: descrizione breve (niente coda
-	# didattica sugli esclusi) e voci a zero omesse dal dettaglio.
-	var net_desc := _modal_label_with(app, "Margine: incassi meno scorte")
+	# didattica sugli esclusi) e linguaggio esplicito.
+	var net_desc := _modal_label_with(app, "Margine = incassi − spese")
 	if net_desc == null or net_desc.text.length() > 90 \
 			or net_desc.text.contains("Acquisti, vendite"):
 		_finish("La descrizione della Rete non è stata accorciata (issue #7).")
+		return
+	# KPI della Panoramica coerenti con game.location_finances (issue #43).
+	var fin_gym: Dictionary = game.location_finances("gym")
+	var exp_rev := float(fin_gym["revenue"])
+	var exp_spese := float(fin_gym["stock_cost"]) + float(fin_gym["rent"]) \
+			+ float(fin_gym["maintenance"])
+	var exp_margin := exp_rev - exp_spese
+	if not _modal_has_text(app, "Distributori totali: 1"):
+		_finish("La Panoramica deve mostrare i distributori totali (issue #12/#43).")
+		return
+	if not _modal_has_text(app, "Concessioni attive: 1"):
+		_finish("La Panoramica deve mostrare le concessioni attive (issue #43).")
+		return
+	if not _modal_has_text(app, "Incassi (7 gg): €%.2f" % exp_rev) \
+			or not _modal_has_text(app, "Spese (7 gg): €%.2f" % exp_spese) \
+			or not _modal_has_text(app, "Margine = incassi − spese: %+.2f €" % exp_margin):
+		_finish("I KPI della Panoramica devono coincidere con game.location_finances (issue #43).")
+		return
+	var net_margin_lbl := _modal_label_with(app, "Margine = incassi − spese:")
+	var exp_color := MainApp.COL_ALERT if exp_margin < 0.0 else MainApp.COL_OK
+	if net_margin_lbl == null or net_margin_lbl.modulate != exp_color:
+		_finish("Il margine della Panoramica deve avere il colore del segno (issue #43).")
+		return
+	# Scheda Concessioni: righe locazione, margine colorato, voci a zero
+	# omesse (issue #7), fit.
+	if not _press_network_tab(app, "Concessioni"):
+		_finish("La vista Rete non espone la scheda «Concessioni» (issue #43).")
+		return
+	await process_frame
+	await process_frame
+	if app._network_tab != 1:
+		_finish("Premere «Concessioni» deve attivare l'omonima scheda (issue #43).")
+		return
+	if _modal_has_text(app, "Incassi (7 gg):"):
+		_finish("La scheda Concessioni non deve mostrare i KPI della Panoramica (issue #43).")
+		return
+	var gym_margin_lbl := _modal_label_with(app, "Palestra · Margine")
+	if gym_margin_lbl == null:
+		_finish("La scheda Concessioni deve mostrare la riga della Palestra (issue #43).")
+		return
+	var gym_net := float(fin_gym["net"])
+	if gym_margin_lbl.modulate != (MainApp.COL_ALERT if gym_net < 0.0 else MainApp.COL_OK):
+		_finish("Il margine 7 gg della concessione deve essere colorato secondo il segno (issue #43).")
 		return
 	if _modal_has_text(app, "Incassi €0.00") or _modal_has_text(app, "Canoni €0.00") \
 			or _modal_has_text(app, "Riparazioni €0.00"):
 		_finish("La vista Rete deve omettere le voci a zero (issue #7).")
 		return
+	fit_err = _modal_fit_error(app)
+	if not fit_err.is_empty():
+		_finish("Vista Rete Concessioni (issue #7/#43): " + fit_err)
+		return
+	# Scheda Sede: sede posseduta, flotta, stipendi, tecnici e totale 7 gg.
+	if not _press_network_tab(app, "Sede"):
+		_finish("La vista Rete non espone la scheda «Sede» (issue #43).")
+		return
+	await process_frame
+	await process_frame
+	if app._network_tab != 2:
+		_finish("Premere «Sede» deve attivare l'omonima scheda (issue #43).")
+		return
+	if _modal_has_text(app, "Palestra · Margine"):
+		_finish("La scheda Sede non deve mostrare le righe delle concessioni (issue #43).")
+		return
+	if not _modal_has_text(app, "Sede posseduta: Garage centrale") \
+			or not _modal_has_text(app, "Flotta: 1 furgone") \
+			or not _modal_has_text(app, "Stipendi: 1 operatore") \
+			or not _modal_has_text(app, "Tecnici: 0 tecnici") \
+			or not _modal_has_text(app, "Totale 7 gg (sede, flotta e stipendi): €%.2f" % float(game.hq_cost_7d())):
+		_finish("La scheda Sede deve mostrare sede, flotta, stipendi, tecnici e totale 7 gg (issue #43).")
+		return
+	fit_err = _modal_fit_error(app)
+	if not fit_err.is_empty():
+		_finish("Vista Rete Sede (issue #7/#43): " + fit_err)
+		return
+	# Ritorno alla Panoramica: il contenuto cambia di nuovo e i KPI ricompaiono.
+	if not _press_network_tab(app, "Panoramica"):
+		_finish("La vista Rete non torna alla scheda Panoramica (issue #43).")
+		return
+	await process_frame
+	if not _modal_has_text(app, "Incassi (7 gg):"):
+		_finish("Tornando alla Panoramica devono ricomparire i KPI (issue #43).")
+		return
+	# Evidenza del margine positivo (verde COL_OK): fixture temporanea sul
+	# record finanziario, ripristinata subito dopo.
+	var rec_gym: Dictionary = game._finance_record("gym")
+	var rev_before := float(rec_gym["revenue"])
+	rec_gym["revenue"] = exp_spese + 50.0
+	app._show_network()
+	await process_frame
+	var pos_margin_lbl := _modal_label_with(app, "Margine = incassi − spese:")
+	if pos_margin_lbl == null or pos_margin_lbl.modulate != MainApp.COL_OK \
+			or not _modal_has_text(app, "Margine = incassi − spese: +50.00 €"):
+		_finish("Il margine positivo della Panoramica deve essere verde (COL_OK, issue #43).")
+		rec_gym["revenue"] = rev_before
+		return
+	rec_gym["revenue"] = rev_before
+	app._hide_modal()
 
 	# Bando pubblico: righe unite, nessuna frase didattica lunga, child count ridotto.
 	app._hide_modal()
@@ -1629,6 +1805,30 @@ func _panel_has_text(app, text: String) -> bool:
 func _modal_has_text(app, text: String) -> bool:
 	for label in app.modal_panel.find_children("*", "Label", true, false):
 		if text in label.text:
+			return true
+	return false
+
+
+# Pulsante di una scheda della vista Rete (meta network_tab, issue #43).
+func _network_tab_button(app, text: String) -> Button:
+	for node in app.modal_panel.find_children("*", "Button", true, false):
+		var btn := node as Button
+		if btn.visible and btn.has_meta("network_tab") and btn.text == text:
+			return btn
+	return null
+
+
+# Premia il pulsante della scheda Rete indicata: clic reale, con fallback sul
+# segnale press come per gli altri pulsanti del test. Ritorna false se la
+# scheda non esiste.
+func _press_network_tab(app, text: String) -> bool:
+	for node in app.modal_panel.find_children("*", "Button", true, false):
+		var btn := node as Button
+		if btn.visible and btn.has_meta("network_tab") and btn.text == text:
+			var idx := int(btn.get_meta("network_tab"))
+			_click(btn.get_global_rect().get_center())
+			if int(app._network_tab) != idx:
+				btn.pressed.emit()
 			return true
 	return false
 
