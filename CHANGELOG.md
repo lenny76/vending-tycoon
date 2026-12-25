@@ -2,7 +2,7 @@
 
 Le novità e le correzioni rilevanti per chi gioca vengono raccolte sotto **In sviluppo** fino al prossimo rilascio. Al rilascio, le voci passano in una sezione con numero di versione e data.
 
-## In sviluppo
+## 0.13 - 2026-12-25
 
 - **Trasferimento sede (issue #44):** da un lotto libero si può trasferire la sede in un'unica operazione pagando il conguaglio (prezzo della nuova sede − 70% di quella attuale; se il 70% supera il prezzo la differenza entra in cassa) e conservando furgoni, operatori, tecnici, magazzino e priorità di consegna; il vecchio lotto torna libero. Verso una sede più piccola il trasferimento è bloccato finché non si riduce l'eccedenza (il modal dice cosa vendere/congedare).
 - **Altri elementi grafici per la città (issue #46):** arredo urbano (lampioni accesi di sera, strisce pedonali, frecce di corsia, pensiline con panchine e cestini, semafori animati, fioriere, cartelli senza testo e 3 tipi di alberi), vita in città (auto in transito in 5 colori e due sensi, biciclette, uccelli e farfalle, pozzanghere e schizzi nella pioggia), dettagli su tetti e parchi con laghetto, insegne luminose serali, parcheggio della sede con furgoni pari ai furgoni posseduti, dettagli dei distributori (scatole, indicatore di rifornimento, LED più evidente), icone HUD (€, giorno, reputazione), badge di stato e logo/sfondo del menu.
