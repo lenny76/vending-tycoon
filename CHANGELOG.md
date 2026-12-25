@@ -2,7 +2,7 @@
 
 Le novità e le correzioni rilevanti per chi gioca vengono raccolte sotto **In sviluppo** fino al prossimo rilascio. Al rilascio, le voci passano in una sezione con numero di versione e data.
 
-## In sviluppo
+## 0.18 - 2026-12-25
 
 - **Mappa più alta con 24 nuove locazioni (issue #55):** la città passa da 128×104 a **128×152** tile con due nuove fasce di quartieri a sud e **24 nuove concessioni** (Teatro, Pizzeria, Metro, Farmacia, Municipio, Galleria d'arte, Centro ricerche, Planetario, Accademia, Discoteca, Tribunale, Fioraio, Porto, Pescheria, Lido, Negozio bici, Centro congressi, Orto botanico, Birrificio, Osservatorio, Pattinaggio, Polo tecnologico, Deposito tram, Terme), nuovi viali, strade locali e blocchi urbani; camera, minimappa e salvataggi esistenti restano compatibili (i nuovi lotti partono bloccati).
 - **Imprevisti molto più rari e legati alla magnitudine (issue #53, #54):** gli eventi imprevisti fortunati/sfortunati passano a circa **1% dei giorni (≈1 ogni 100)**, con **distanza minima garantita di 46 giorni** e al massimo uno per blocco di 60 giorni. La magnitudine cresce con la rarità: **Minore** (60% degli imprevisti) effetti base, **Maggiore** (30%) ×1,6, **Eccezionale** (10%) ×2,4 — rimborsi/furti, scorte, reputazione e traffico scalati, fino a 3 distributori danneggiati nell'Atto vandalico eccezionale, con nome e descrizione aggiornati.
