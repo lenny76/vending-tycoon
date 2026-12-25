@@ -86,6 +86,28 @@ const ECONOMIC_CYCLES := {
 	"inflation": {"name": "Inflazione", "description": "Scorte più care e domanda più debole a parità di prezzo.",
 		"effects": {"cost_mult": 1.15, "price_factor_mult": 0.93}},
 }
+const SURPRISES := {
+	"viral_post": {"lucky": true, "name": "Post virale", "description": "Più passanti in zona per un giorno.",
+		"effects": {"traffic_mult": 1.50}},
+	"supplier_gift": {"lucky": true, "name": "Omaggio del fornitore", "description": "Fino a 20 unità gratis in un distributore.",
+		"effects": {"stock_delta": 20}},
+	"tax_refund": {"lucky": true, "name": "Rimborso comunale", "description": "Il Comune versa €60 in cassa.",
+		"effects": {"cash_delta": 60.0}},
+	"good_press": {"lucky": true, "name": "Articolo positivo", "description": "La reputazione può salire di 3 punti.",
+		"effects": {"reputation_delta": 3.0}},
+	"vandalism": {"lucky": false, "name": "Atto vandalico", "description": "Un distributore funzionante viene danneggiato.",
+		"effects": {"break_machine": true}},
+	"spoilage": {"lucky": false, "name": "Scorte deteriorate", "description": "Fino a 20 unità da scartare in un distributore.",
+		"effects": {"stock_delta": -20}},
+	"cash_theft": {"lucky": false, "name": "Furto in cassa", "description": "Spariscono fino a €40 dalla cassa.",
+		"effects": {"cash_delta": -40.0}},
+	"bad_press": {"lucky": false, "name": "Recensione negativa", "description": "La reputazione può scendere di 3 punti.",
+		"effects": {"reputation_delta": -3.0}},
+	"roadworks": {"lucky": false, "name": "Lavori stradali", "description": "Meno passanti in zona per un giorno.",
+		"effects": {"traffic_mult": 0.75}},
+}
+const _LUCKY_SURPRISES := ["viral_post", "supplier_gift", "tax_refund", "good_press"]
+const _UNLUCKY_SURPRISES := ["vandalism", "spoilage", "cash_theft", "bad_press", "roadworks"]
 const CYCLE_DAYS := 7
 const _DRY_EVENTS := ["heatwave", "stadium_concert", "university_exams",
 	"blackout", "health_inspection", "van_strike"]
@@ -128,6 +150,25 @@ static func economic_cycle_id(seed_value: int, on_day: int) -> String:
 		if current == _CYCLE_SLOTS[_calendar_roll(seed_value, block - 1, "cycle") % _CYCLE_SLOTS.size()]:
 			return ""
 	return current
+
+
+# Il giorno 1 è di apertura: il primo giorno simulato da advance_day è il 2.
+static func surprise_id(seed_value: int, on_day: int) -> String:
+	if on_day < 2:
+		return ""
+	var roll := _calendar_roll(seed_value, on_day, "imprevisti")
+	if roll % 100 >= 4:
+		return ""
+	# Il resto decide se capita; il quoziente separa polarità e tipo.
+	@warning_ignore("integer_division")
+	var kind := roll / 100
+	var pool := _LUCKY_SURPRISES if kind % 2 == 0 else _UNLUCKY_SURPRISES
+	@warning_ignore("integer_division")
+	return pool[(kind / 2) % pool.size()]
+
+
+static func surprise_target_index(seed_value: int, on_day: int, count: int) -> int:
+	return _calendar_roll(seed_value, on_day, "imprevisti-bersaglio") % count
 
 
 const STARTING_CASH := 1200.0

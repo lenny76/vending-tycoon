@@ -4,6 +4,7 @@ Le novità e le correzioni rilevanti per chi gioca vengono raccolte sotto **In s
 
 ## In sviluppo
 
+- **Eventi imprevisti fortunati e sfortunati (issue #49):** circa il 4% dei giorni (≈1 ogni 25) capita un imprevisto non annunciato: fortunato (post virale, omaggio del fornitore, rimborso comunale, articolo positivo) o sfortunato (atto vandalico, scorte deteriorate, furto in cassa, recensione negativa, lavori stradali). Deterministici da seme e giorno, non anticipati dalle previsioni; l'HUD e la Gazzetta «Oggi in città» li colorano in verde/rosso e in Contabilità compare la voce «Imprevisti».
 - **Eventi della città e cicli economici (issue #31):** calendario deterministico (stesso seme e giorno → stessi eventi) con eventi giornalieri — ondata di calore, giorno di pioggia, concerto allo Stadio, esami all'Università, blackout serale, controllo igienico con multa, sciopero dei furgoni — e cicli di 7 giorni (boom, crisi, inflazione). Gli eventi sono annunciati il giorno prima nella Gazzetta e mostrati in HUD; durante il blackout le insegne restano spente, l'inflazione aumenta il costo delle scorte e i prezzi mostrati nel pannello seguono il costo effettivo.
 
 ## 0.15 - 2026-12-25

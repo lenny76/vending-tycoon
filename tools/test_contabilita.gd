@@ -202,7 +202,8 @@ func _test_previsione() -> void:
 func _check_identity(g, label: String) -> void:
 	var s: Dictionary = g.accounting_summary()
 	var expected: float = GameData.STARTING_CASH + s["revenue"] + s["resale"] - s["stock_cost"] \
-			- s["rent"] - s["maintenance"] - s["hq_cost"] - s["investments"]
+			- s["rent"] - s["maintenance"] - s["hq_cost"] - s["market_survey"] \
+			- s["other_expenses"] - s["investments"]
 	_check(_near(s["cash"], expected), "identità contabile %s: %.2f = %.2f" % [label, s["cash"], expected])
 
 

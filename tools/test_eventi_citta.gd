@@ -1,7 +1,9 @@
 extends SceneTree
 
 const State = preload("res://src/core/GameState.gd")
+const MapData := preload("res://src/map/MapData.gd")
 const TEST_SEED := 347
+const SURPRISE_HORIZON := 10000
 var _failures := 0
 var _games: Array[State] = []
 
@@ -13,6 +15,10 @@ func _init() -> void:
 	_test_inflation()
 	_test_blackout_and_strike()
 	_test_inspection()
+	_test_surprise_calendar()
+	_test_surprise_traffic()
+	_test_surprise_machines()
+	_test_surprise_cash_and_reputation()
 	for game in _games:
 		game.free()
 	print("=== Fine test: %d fallimenti ===" % _failures)
@@ -37,7 +43,8 @@ func _game(on_day := 1, seed_value := TEST_SEED) -> State:
 func _date(game: State, event_id: String, cycle_id: String) -> int:
 	for date in range(2, 1501):
 		if GameData.city_event_id(game.seed, date) == event_id \
-				and GameData.economic_cycle_id(game.seed, date) == cycle_id:
+				and GameData.economic_cycle_id(game.seed, date) == cycle_id \
+				and GameData.surprise_id(game.seed, date).is_empty():
 			return date
 	_check(false, "data trovata per evento '%s' e ciclo '%s'" % [event_id, cycle_id])
 	return 2
@@ -74,10 +81,11 @@ func _test_calendar() -> void:
 	var dates: Dictionary = {}
 	var event_days := 0
 	for date in range(1, 1501):
-		var rows := a.active_events(date)
+		# Il calendario annunciabile resta visibile a prescindere dal giorno corrente.
+		var rows := _scheduled_rows(a.active_events(date))
 		var mods := a.event_modifiers(date)
-		same = same and rows == b.active_events(date) and mods == b.event_modifiers(date)
-		different = different or rows != other.active_events(date)
+		same = same and rows == _scheduled_rows(b.active_events(date)) and mods == b.event_modifiers(date)
+		different = different or rows != _scheduled_rows(other.active_events(date))
 		for row in rows:
 			dates[row["id"]] = true
 			if row["kind"] == "event":
@@ -266,3 +274,245 @@ func _test_inspection() -> void:
 	_check(healthy.cash == GameData.STARTING_CASH and healthy.accounting_summary()["maintenance"] == 0.0
 			and healthy.log_lines.has("Controllo igienico superato: nessun distributore guasto."),
 			"igiene: nessuna macchina guasta, controllo superato senza addebiti")
+
+
+func _surprise_rows(rows: Array) -> Array:
+	return rows.filter(func(row: Dictionary) -> bool: return row["kind"] == "surprise")
+
+
+func _scheduled_rows(rows: Array) -> Array:
+	return rows.filter(func(row: Dictionary) -> bool: return row["kind"] != "surprise")
+
+
+func _test_surprise_calendar() -> void:
+	var a := _game()
+	var twin := _game()
+	var other := _game(1, TEST_SEED + 1)
+	var seen := {}
+	var hits := 0
+	var lucky := 0
+	var differences := 0
+	var stable := true
+	var secret := true
+	var together := false
+	for date in range(2, 2 + SURPRISE_HORIZON):
+		a.day = date - 1
+		twin.day = date + 1  # stessa data consultata anche dal futuro
+		other.day = date
+		secret = secret and _surprise_rows(a.active_events(date)).is_empty() \
+				and _surprise_rows(a.upcoming_events()).is_empty() \
+				and a.event_modifiers(date, true) == a.event_modifiers(date)
+		a.day = date
+		var active := a.active_events()
+		var rows := _surprise_rows(active)
+		stable = stable and rows.size() <= 1 and rows == _surprise_rows(twin.active_events(date)) \
+				and rows.is_empty() == GameData.surprise_id(a.seed, date).is_empty()
+		secret = secret and _surprise_rows(a.upcoming_events(date)).is_empty()
+		if rows != _surprise_rows(other.active_events()):
+			differences += 1
+		for row in rows:
+			seen[row["id"]] = true
+			hits += 1
+			lucky += int(row["lucky"])
+			together = together or active.size() == 3
+			stable = stable and row["lucky"] is bool and row["days_left"] == 1 \
+					and not row["name"].is_empty() and not row["description"].is_empty() \
+					and not row["effects"].is_empty()
+	_check(stable and differences > 300, "imprevisti: al massimo uno, determinismo e calendari diversi per seme")
+	# Il 4% su 10.000 turni dà 400 occorrenze attese.
+	_check(hits >= 340 and hits <= 460 and lucky >= hits * 0.43 and lucky <= hits * 0.57,
+			"imprevisti: ~4%% dei giorni (%d/%d), circa metà fortunati (%d/%d)" % [hits, SURPRISE_HORIZON, lucky, hits])
+	_check(seen.size() == GameData.SURPRISES.size() and seen.size() == 9 and together,
+			"imprevisti: tutti e nove raggiungibili, anche insieme a evento e ciclo")
+	_check(secret, "nessuno spoiler nelle date future o in upcoming_events (anche con data esplicita)")
+
+
+# Isola l'imprevisto dagli eventi/cicli e lo confronta con una simulazione
+# identica, stessa data, il cui seme cambia solo il calendario non annunciato.
+func _surprise_game(id: String) -> State:
+	var game := _game()
+	for date in range(2, 2 + SURPRISE_HORIZON):
+		if GameData.surprise_id(game.seed, date) == id \
+				and GameData.surprise_id(game.seed, date + 1) != id \
+				and GameData.city_event_id(game.seed, date).is_empty() \
+				and GameData.economic_cycle_id(game.seed, date).is_empty():
+			game.day = date - 1
+			return game
+	_check(false, "data neutra per l'imprevisto %s" % id)
+	return game
+
+
+func _surprise_free_seed(date: int) -> int:
+	for seed_value in range(TEST_SEED + 1, TEST_SEED + 501):
+		if GameData.surprise_id(seed_value, date).is_empty() \
+				and GameData.city_event_id(seed_value, date).is_empty() \
+				and GameData.economic_cycle_id(seed_value, date).is_empty():
+			return seed_value
+	_check(false, "seme neutro senza imprevisti per il giorno %d" % date)
+	return TEST_SEED
+
+
+func _test_surprise_traffic() -> void:
+	# Testa il ramo mono-macchina e quello multi-macchina.
+	var layout := MapData.generate_layout(TEST_SEED, GameData.CURRENT_WORLD)
+	for spec in [["viral_post", 1.50, false], ["roadworks", 0.75, true]]:
+		var game := _surprise_game(spec[0])
+		var date := game.day + 1
+		var control := _game(game.day, _surprise_free_seed(date))
+		# La meta della notizia deve restare identica prima e dopo l'installazione.
+		var probe := _game(date, game.seed)
+		var row := _contains(probe.active_events(), spec[0], "surprise")
+		var ids: Array = row.get("loc_ids", [])
+		_check(ids.size() == 1 and not GameData.location_def(str(ids[0]) if not ids.is_empty() else "").is_empty(),
+				"%s: bersaglio reale" % spec[0])
+		if ids.is_empty():
+			continue
+		var lid: String = ids[0]
+		for fixture in [game, control]:
+			_machine(fixture, lid, "water", GameData.MACHINE_CAPACITY)
+			if spec[2]:
+				_machine(fixture, lid, "coffee", GameData.MACHINE_CAPACITY)
+			fixture.set_price(lid, 3.0)
+			fixture.hq_site_id = "hq_centro"
+		var plan := RoutePlanner.build_config(layout, game)
+		_check(not plan.has("error") and plan == RoutePlanner.build_config(layout, control)
+				and game.price_advice(lid)["too_high"] and game.price_advice(lid) == control.price_advice(lid),
+				"%s: RoutePlanner e consiglio prezzo senza spoiler" % spec[0])
+		for fixture in [game, control]:
+			fixture.set_price(lid, 1.0)
+		var forecast := game.forecast_next_day()
+		var demands := game.location_product_demands(lid)
+		var product := game.forecast_for_product(lid, "water")
+		_check(forecast == control.forecast_next_day() and demands == control.location_product_demands(lid)
+				and product == control.forecast_for_product(lid, "water")
+				and game.city_demand_board() == control.city_demand_board()
+				and game.event_modifiers(date, true) == control.event_modifiers(date),
+				"%s: incassi, domanda, bacheca e modificatori di domani senza spoiler" % spec[0])
+		var base_traffic := game.traffic_for_day(lid, date)
+		var loc := game._location(lid)
+		var new_traffic := probe._traffic_for(loc, date, probe.event_modifiers(date, true))
+		# Data neutra e prestigio iniziale: il moltiplicatore precede l'arrotondamento.
+		var rhythm: Array = loc["ritmo"]
+		var rhythm_mult := 1.0 if rhythm.is_empty() else float(rhythm[maxi(0, posmod(date - 1, 7) - 4)])
+		_check(new_traffic == roundi(float(loc["traffic"]) * rhythm_mult * float(spec[1]))
+				and new_traffic != base_traffic and probe.event_modifiers(date, true)["loc_traffic_mult"] == {lid: spec[1]},
+				"%s: traffico circoscritto alla meta (×%.2f)" % [spec[0], spec[1]])
+		var expected := 0.0
+		for pid in (["water", "coffee"] if spec[2] else ["water"]):
+			var sales := mini(roundi(float(demands[pid]["interested"]) * new_traffic / base_traffic),
+					GameData.MACHINE_DAILY_CAP)
+			expected += sales * float(GameData.product_by_id(pid)["price"])
+		game.advance_day()
+		control.advance_day()
+		_check(game.active_events() == probe.active_events() and _surprise_logged(game, row["name"])
+				and game.location_finances(lid)["revenue"] == expected
+				and control.location_finances(lid)["revenue"] == forecast["income"]
+				and (expected > forecast["income"] if spec[1] > 1.0 else expected < forecast["income"])
+				and _surprise_rows(game.active_events(date + 1)).is_empty(),
+				"%s: vendite effettive modificate nel solo turno, previsione e log coerenti" % spec[0])
+
+
+func _surprise_logged(game: State, name: String, detail := "") -> bool:
+	var hits := 0
+	for line in game.log_lines:
+		if line.begins_with("Imprevisto: %s — " % name) and (detail.is_empty() or line.contains(detail)):
+			hits += 1
+	return hits == 1
+
+
+func _test_surprise_machines() -> void:
+	var cap := GameData.MACHINE_CAPACITY
+	for item in [["supplier_gift", 0, 20], ["supplier_gift", cap - 4, cap], ["supplier_gift", cap, cap],
+			["spoilage", 31, 11], ["spoilage", 8, 0], ["spoilage", 0, 0]]:
+		var game := _surprise_game(item[0])
+		# I guasti preesistenti isolano lo stock dalle vendite.
+		var main := _machine(game, "office", "coffee", item[1], true)
+		var other := _machine(game, "office", "water", cap if item[0] == "supplier_gift" else 0, true)
+		var other_stock: int = other["stock"]
+		game.advance_day()
+		var definition: Dictionary = GameData.SURPRISES[item[0]]
+		var detail := "nessun effetto" if item[0] == "spoilage" and item[1] == 0 else "%+d unità" % (item[2] - item[1])
+		_check(main["stock"] == item[2] and other["stock"] == other_stock \
+				and game.accounting_summary()["stock_cost"] == 0.0 and _surprise_logged(game, definition["name"], detail),
+				"%s: stock %d → %d, preferenza, capienza e log" % [item[0], item[1], item[2]])
+	var gift := _surprise_game("supplier_gift")
+	_machine(gift, "office", "water", 0)
+	gift.advance_day()
+	_check(gift.location_finances("office")["revenue"] > 0.0, "omaggio disponibile prima delle vendite")
+	var spoilage := _surprise_game("spoilage")
+	_machine(spoilage, "office", "coffee", 8)
+	var forecast := spoilage.forecast_next_day()
+	spoilage.advance_day()
+	_check(forecast["income"] > 0.0 and spoilage.location_finances("office")["revenue"] == 0.0,
+			"scorte deteriorate sottratte prima delle vendite")
+	var vandalism := _surprise_game("vandalism")
+	var broken := _machine(vandalism, "office", "water", 20, true)
+	var eligible := _machine(vandalism, "office", "coffee", 20)
+	vandalism.advance_day()
+	_check(broken["broken"] and eligible["broken"] and eligible["stock"] == 20
+			and vandalism.location_finances("office")["revenue"] == 0.0
+			and _surprise_logged(vandalism, "Atto vandalico", "distributore 2: guasto"),
+			"vandalismo: salta i guasti, colpisce prima delle vendite")
+	var no_target := _surprise_game("vandalism")
+	_machine(no_target, "office", "water", 10, true)
+	no_target.advance_day()
+	_check(_surprise_logged(no_target, "Atto vandalico", "nessun effetto"), "vandalismo senza bersaglio: log neutro")
+	var first := _surprise_game("vandalism")
+	var twin := _game(first.day, first.seed)
+	for game in [first, twin]:
+		_machine(game, "office", "water", 20)
+		_machine(game, "office", "coffee", 20)
+		game.advance_day()
+	_check(first._location("office")["machines"] == twin._location("office")["machines"]
+			and first.machine_at("office", 0)["broken"] != first.machine_at("office", 1)["broken"],
+			"vandalismo: scelta ripetibile fra due macchine idonee, una sola colpita")
+
+
+func _test_surprise_cash_and_reputation() -> void:
+	for spec in [["tax_refund", GameData.STARTING_CASH, 60.0], ["cash_theft", GameData.STARTING_CASH, -40.0],
+			["cash_theft", 10.0, -10.0]]:
+		var game := _surprise_game(spec[0])
+		game.cash = spec[1]
+		game.advance_day()
+		var summary := game.accounting_summary()
+		_check(game.cash == spec[1] + spec[2] and game.cash >= 0.0 and game.is_bankrupt() == (game.cash == 0.0)
+				and summary["resale"] == maxf(0.0, spec[2]) and summary["other_expenses"] == maxf(0.0, -spec[2])
+				and summary["income_total"] == summary["resale"] and summary["expenses_total"] == summary["other_expenses"]
+				and summary["result"] == spec[2] and spec[1] + summary["result"] == summary["cash"],
+				"%s: entrate, uscite e identità contabile con cassa iniziale %.2f" % [spec[0], spec[1]])
+		var loaded := _game()
+		var snap := game._build_snapshot()
+		_check(SaveSystem.validate_snapshot(snap) == OK, "snapshot compatibile dopo %s" % spec[0])
+		loaded._apply_loaded_snapshot(snap)
+		loaded._session_active = false
+		_check(loaded.active_events() == game.active_events() and loaded.accounting_summary() == summary,
+				"%s ancora visibile al load, senza riapplicarlo" % spec[0])
+		loaded.advance_day()
+		_check(loaded.accounting_summary()["resale" if spec[2] > 0.0 else "other_expenses"]
+				== absf(spec[2]), "%s applicato una sola volta" % spec[0])
+	var legacy := _game()
+	var legacy_snap := legacy._build_snapshot()
+	legacy_snap["contabilita"].erase("other_expenses")
+	_check(SaveSystem.validate_snapshot(legacy_snap) == OK, "salvataggio precedente senza other_expenses ancora valido")
+	legacy._apply_loaded_snapshot(legacy_snap)
+	_check(legacy.accounting_summary()["other_expenses"] == 0.0, "other_expenses assente ripristinato a zero")
+	var refund := _surprise_game("tax_refund")
+	refund.cash = 1.0
+	refund.hq_site_id = "hq_centro"
+	var hq_cost := refund.hq_daily_cost()
+	refund.advance_day()
+	_check(refund.cash == 61.0 - hq_cost and refund.accounting_summary()["hq_cost"] == hq_cost,
+			"rimborso prima degli addebiti giornalieri")
+	var theft := _surprise_game("cash_theft")
+	theft.cash = 10.0
+	_machine(theft, "office", "water", GameData.MACHINE_CAPACITY)
+	theft.advance_day()
+	_check(theft.cash == theft.location_finances("office")["revenue"] and theft.cash > 0.0
+			and theft.accounting_summary()["other_expenses"] == 10.0,
+			"furto limitato alla cassa iniziale, prima di incassi e addebiti")
+	for spec in [["good_press", 50.0, 53.0], ["good_press", 99.0, 100.0],
+			["bad_press", 50.0, 47.0], ["bad_press", 1.0, 0.0]]:
+		var game := _surprise_game(spec[0])
+		game.reputation = spec[1]
+		game.advance_day()
+		_check(game.reputation == spec[2], "%s: reputazione %.0f → %.0f" % [spec[0], spec[1], spec[2]])

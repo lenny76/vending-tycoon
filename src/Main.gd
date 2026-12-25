@@ -652,6 +652,7 @@ func _build_hud() -> void:
 	events_bg.content_margin_bottom = 3
 	city_events_band.add_theme_stylebox_override("panel", events_bg)
 	city_events_label = RichTextLabel.new()
+	city_events_label.bbcode_enabled = true
 	city_events_label.add_theme_font_size_override("normal_font_size", 13)
 	city_events_label.fit_content = true
 	city_events_label.scroll_active = false
@@ -2339,7 +2340,7 @@ func _show_gazette() -> void:
 	rows.add_theme_constant_override("separation", 3)
 	var briefing: Dictionary = game.daily_briefing()
 	var pending: Array = game.pending_decisions()
-	_add_gazette_events(rows, "Oggi in città", game.active_events(), true)
+	_add_gazette_events(rows, "Oggi in città", _city_events_today(), true)
 	_add_gazette_events(rows, "Domani", game.upcoming_events(), false)
 	if briefing["available"]:
 		_gazette_heading(rows, "Riepilogo · giorno %d" % int(briefing["day"]))
@@ -2399,19 +2400,48 @@ func _city_event_title(entry: Dictionary, active: bool) -> String:
 
 
 func _city_event_tint(entry: Dictionary) -> Color:
-	return CITY_CYCLE_TINT if entry["kind"] == "cycle" else CITY_EVENT_TINT
+	match entry["kind"]:
+		"surprise":
+			return COL_OK if entry["lucky"] else COL_WARN
+		"cycle":
+			return CITY_CYCLE_TINT
+		_:
+			return CITY_EVENT_TINT
+
+
+func _city_event_caption(entry: Dictionary) -> String:
+	match entry["kind"]:
+		"surprise":
+			return "Imprevisto fortunato" if entry["lucky"] else "Imprevisto sfortunato"
+		"cycle":
+			return "Ciclo"
+		_:
+			return "Evento"
+
+
+func _city_events_today() -> Array:
+	# Metti l'unico imprevisto per primo, senza cambiare l'ordine del calendario.
+	var entries: Array = game.active_events()
+	for i in range(entries.size()):
+		if entries[i]["kind"] == "surprise":
+			entries.push_front(entries.pop_at(i))
+			break
+	return entries
 
 
 func _add_gazette_events(rows: VBoxContainer, heading: String, entries: Array, active: bool) -> void:
 	if entries.is_empty():
 		return
-	_gazette_heading(rows, heading)
+	var section := VBoxContainer.new()
+	section.add_theme_constant_override("separation", 3)
+	rows.add_child(section)
+	_gazette_heading(section, heading)
 	for entry: Dictionary in entries:
 		var line := HBoxContainer.new()
 		line.add_theme_constant_override("separation", 6)
-		rows.add_child(line)
+		section.add_child(line)
 		var tint := _city_event_tint(entry)
-		var chip := _label("Ciclo" if entry["kind"] == "cycle" else "Evento", MODAL_SMALL_SIZE)
+		var chip := _label(_city_event_caption(entry), MODAL_SMALL_SIZE)
 		chip.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		chip.add_theme_color_override("font_color", tint)
 		var box := StyleBoxFlat.new()
@@ -2425,7 +2455,7 @@ func _add_gazette_events(rows: VBoxContainer, heading: String, entries: Array, a
 		title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		line.add_child(title)
-		_add_summary_line(rows, entry["description"], MODAL_SMALL_SIZE).modulate = COL_DIM
+		_add_summary_line(section, entry["description"], MODAL_SMALL_SIZE).modulate = COL_DIM
 
 
 func _add_net_line(parent: VBoxContainer, title: String, net: float) -> void:
@@ -3233,7 +3263,7 @@ func _add_accounting_totals(contents: VBoxContainer, summary: Dictionary, final_
 	_add_accounting_detail(totals, summary, [
 		["stock_cost", "Scorte"], ["rent", "Canoni"], ["maintenance", "Riparazioni/manutenzione"],
 		["hq_cost", "Sede, flotta e stipendi (tecnici inclusi)"], ["market_survey", "Indagini di mercato"],
-		["investments", "Investimenti una tantum"],
+		["other_expenses", "Imprevisti"], ["investments", "Investimenti una tantum"],
 	])
 	_add_accounting_detail(totals, summary["invest_detail"], [
 		["invest_machine", "Distributori"], ["invest_hq", "Sede"], ["invest_vehicles", "Furgoni"],
@@ -4030,19 +4060,18 @@ func _refresh_city_events() -> void:
 	if day != _city_events_day or seed_value != _city_events_seed:
 		_city_events_day = day
 		_city_events_seed = seed_value
-		var today: Array = game.active_events()
+		var today := _city_events_today()
 		_city_events_active = not today.is_empty()
-		city_events_label.clear()
+		var headlines := PackedStringArray()
 		var details := PackedStringArray(["Oggi in città"])
-		for i in range(today.size()):
-			var entry: Dictionary = today[i]
+		for entry: Dictionary in today:
 			var title := _city_event_title(entry, true)
-			if i > 0:
-				city_events_label.add_text(" · ")
-			city_events_label.push_color(_city_event_tint(entry))
-			city_events_label.add_text(title)
-			city_events_label.pop()
+			headlines.append("[color=#%s]%s[/color]" % [
+				_city_event_tint(entry).to_html(false), title.replace("[", "[lb]")])
+			if entry["kind"] == "surprise":
+				title = "%s · %s" % [_city_event_caption(entry), title]
 			details.append("%s: %s" % [title, entry["description"]])
+		city_events_label.text = " · ".join(headlines)
 		_city_events_tomorrow.clear()
 		for entry: Dictionary in game.upcoming_events():
 			_city_events_tomorrow.append("Domani — %s: %s" % [entry["name"], entry["description"]])

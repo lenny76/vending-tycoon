@@ -1748,6 +1748,10 @@ func _run() -> void:
 	if not calendar_error.is_empty():
 		_finish(calendar_error)
 		return
+	var surprise_error: String = await _test_imprevisti(app, game)
+	if not surprise_error.is_empty():
+		_finish(surprise_error)
+		return
 	_finish(await _test_rinnova_visibile(app, game))
 
 
@@ -1880,6 +1884,142 @@ func _test_eventi_citta(app, game) -> String:
 			or app.forecast_label.text != ("Prev. %+.2f €" % forecast["delta"]) \
 			or app.cash_label.tooltip_text != tip:
 		return "#31: multe o delta incoerenti nel tooltip previsione."
+	return ""
+
+
+func _test_imprevisti(app, game) -> String:
+	var fixtures := {}
+	# Il core non espone imprevisti futuri: ispeziona ogni giorno come «oggi».
+	# Cerca anche il caso più affollato (evento + ciclo + imprevisto).
+	for seed_value in range(1, 17):
+		game.seed = seed_value
+		for date in range(2, 731):
+			game.day = date
+			var today: Array = game.active_events(date)
+			for entry: Dictionary in today:
+				if entry["kind"] != "surprise":
+					continue
+				if entry["lucky"] and today.size() == 3 and not fixtures.has(true):
+					fixtures[true] = [seed_value, date, entry]
+				elif entry["id"] == "cash_theft" and not fixtures.has(false):
+					fixtures[false] = [seed_value, date, entry]
+			if fixtures.size() == 2:
+				break
+		if fixtures.size() == 2:
+			break
+	if fixtures.size() != 2:
+		return "#49: fixture con imprevisto fortunato e furto in cassa non trovata."
+
+	for lucky in [true, false]:
+		var fixture: Array = fixtures[lucky]
+		var surprise: Dictionary = fixture[2]
+		var event_name := String(surprise["name"])
+		var description := String(surprise["description"])
+		var caption := "Imprevisto fortunato" if lucky else "Imprevisto sfortunato"
+		var tint := MainApp.COL_OK if lucky else MainApp.COL_WARN
+		root.size = Vector2i(1280, 720)
+		app.seed_input.text = str(fixture[0])
+		app._start_new_game()
+		if not lucky:
+			var zero_error := await _test_imprevisti_contabilita(app, game, false)
+			if not zero_error.is_empty():
+				return zero_error
+		game.day = int(fixture[1]) - 1
+		game.changed.emit()
+		if lucky:
+			# È prevista una notizia di città, ma non l'imprevisto reale di domani.
+			app._show_gazette()
+			await process_frame
+			var tomorrow := _modal_label_with(app, "Domani")
+			if tomorrow == null or _section_has_text(tomorrow, event_name) \
+					or _section_has_text(tomorrow, description) \
+					or _section_has_text(tomorrow, "Imprevisto"):
+				return "#49: l'imprevisto trapela negli annunci di domani."
+			for tooltip: String in [app.btn_gazette.tooltip_text, app.city_events_band.tooltip_text]:
+				for line in tooltip.split("\n"):
+					if line.begins_with("Domani") and event_name in line:
+						return "#49: l'imprevisto trapela nel tooltip di domani."
+			app._hide_modal()
+		else:
+			# Due indagini per distinguere l'importo da quello del furto.
+			if not game.buy_market_intel("station") or not game.buy_market_intel("office"):
+				return "#49: acquisto delle indagini di mercato non riuscito."
+		game.advance_day()
+
+		for vp_size in [Vector2i(1280, 720), Vector2i(430, 930)]:
+			root.size = vp_size
+			await process_frame
+			await process_frame
+			var band: PanelContainer = app.city_events_band
+			var label: RichTextLabel = app.city_events_label
+			if not band.is_visible_in_tree() \
+					or not Rect2(Vector2.ZERO, Vector2(vp_size)).encloses(band.get_global_rect()) \
+					or label.get_content_height() <= 0 or label.get_content_height() > label.size.y + 1.0:
+				return "#49: fascia HUD con %s non leggibile in %s." % [event_name, vp_size]
+			if not label.get_parsed_text().begins_with(event_name) \
+					or not label.text.begins_with("[color=#%s]%s[/color]" % [tint.to_html(false), event_name]) \
+					or not ("%s · %s: %s" % [caption, event_name, description]) in band.tooltip_text:
+				return "#49: ordine, colore o descrizione dell'imprevisto errati nell'HUD."
+			_click(app.btn_gazette.get_global_rect().get_center())
+			await process_frame
+			await process_frame
+			var fit := _portrait_modal_error(app, true) if vp_size.y > vp_size.x else _modal_fit_error(app, true)
+			if not fit.is_empty():
+				return "#49: Gazzetta %s: %s" % [vp_size, fit]
+			var heading := _modal_label_with(app, "Oggi in città")
+			var chip := _modal_label_with(app, caption)
+			if heading == null or chip == null or not heading.get_parent().is_ancestor_of(chip) \
+					or chip.get_theme_color("font_color") != tint \
+					or not _section_has_text(heading, event_name) or not _section_has_text(heading, description):
+				return "#49: etichetta, colore o descrizione dell'imprevisto assenti da «Oggi in città»."
+			var tomorrow := _modal_label_with(app, "Domani")
+			if tomorrow != null and _section_has_text(tomorrow, "Imprevisto"):
+				return "#49: imprevisto presente nella sezione «Domani»."
+			app._hide_modal()
+	return await _test_imprevisti_contabilita(app, game, true)
+
+
+func _section_has_text(heading: Label, text: String) -> bool:
+	for label: Label in heading.get_parent().find_children("*", "Label", true, false):
+		if text in label.text:
+			return true
+	return false
+
+
+func _test_imprevisti_contabilita(app, game, charged: bool) -> String:
+	var summary: Dictionary = game.accounting_summary()
+	var categories := [["other_expenses", "Imprevisti"], ["market_survey", "Indagini di mercato"]]
+	for category in categories:
+		if (float(summary[category[0]]) > 0.0) != charged:
+			return "#49: addebito inatteso nella fixture: " + category[1]
+	for vp_size in [Vector2i(1280, 720), Vector2i(430, 930)]:
+		root.size = vp_size
+		await process_frame
+		await process_frame
+		for final_report in [false, true]:
+			if final_report:
+				# Isola la resa del rendiconto finale; il trigger è coperto da #39.
+				app._render_bankruptcy()
+			else:
+				app._show_network()
+				app._on_network_tab_pressed(4)
+			await process_frame
+			await process_frame
+			var view := "Fine partita" if final_report else "Contabilità"
+			if not _has_accounting_values(app, summary, final_report):
+				return "#49: totali o risultato incoerenti in " + view
+			for category in categories:
+				var text := "%s €" % category[1]
+				if charged:
+					if not _modal_has_text(app, text + ("%.2f" % summary[category[0]])):
+						return "#49: importo mancante in %s: %s" % [view, text]
+				elif _modal_has_text(app, text):
+					return "#49: voce a zero presente in %s: %s" % [view, text]
+			var fit := _portrait_modal_error(app, false, charged or not final_report) \
+					if vp_size.y > vp_size.x else _modal_fit_error(app, not final_report)
+			if not fit.is_empty():
+				return "#49: %s %s: %s" % [view, vp_size, fit]
+			app._hide_modal()
 	return ""
 
 
@@ -2422,7 +2562,7 @@ func _machine_row(rows: Array[Button], lid: String, slot: int) -> Button:
 	return null
 
 
-func _portrait_modal_error(app, allow_scroll := false) -> String:
+func _portrait_modal_error(app, allow_scroll := false, expect_details := true) -> String:
 	var modal: Rect2 = app.modal_panel.get_global_rect()
 	var vp: Rect2 = app.get_viewport_rect()
 	if not vp.encloses(modal):
@@ -2443,7 +2583,7 @@ func _portrait_modal_error(app, allow_scroll := false) -> String:
 			details += int(font == MainApp.MODAL_SMALL_SIZE)
 			if font < MainApp.MODAL_SMALL_SIZE or font > MainApp.MODAL_TITLE_SIZE:
 				return "font fuori gerarchia."
-	if titles != 1 or details == 0:
+	if titles != 1 or (expect_details and details == 0):
 		return "titolo e dettagli non distinguibili."
 	for node in app.modal_panel.find_children("*", "Button", true, false):
 		if node.visible and (node.size.y < 44 or node.get_global_rect().end.x > modal.end.x):
@@ -2647,7 +2787,7 @@ func _finish(failure: String) -> void:
 		if FileAccess.file_exists(path):
 			DirAccess.remove_absolute(path)
 	if failure.is_empty():
-		print("OK: menu e bando, rete e pannello multi-distributore, layout e navigazione touch, città viva, eventi della città (#31), elenco e salto allo slot (#36), previsione e formule (#37), fine partita e ripresa (#39), contabilità (#40).")
+		print("OK: menu e bando, rete e pannello multi-distributore, layout e navigazione touch, città viva, eventi della città (#31), elenco e salto allo slot (#36), previsione e formule (#37), fine partita e ripresa (#39), contabilità (#40), imprevisti (#49).")
 		quit()
 	else:
 		push_error(failure)
