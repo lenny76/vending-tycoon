@@ -172,6 +172,16 @@ func _run() -> void:
 	_check(int(cap_trial.delivered.get("B", -1)) == GameData.MACHINE_CAPACITY,
 			"prova strada: da stock 0 consegna MACHINE_CAPACITY unita' (issue #38)")
 
+	# Issue #35: la stima autonoma della prova strada applica il moltiplicatore
+	# di prestigio (50 neutro, 100 = +12%).
+	var loc_p: Dictionary = _loc("station", "Stazione", 200, ["coffee"], {"stock": 8, "price": 2.0, "product_id": "coffee"})
+	loc_p["prestige"] = 50.0
+	var demand_neutral := RoutePlanner._estimate_demand(loc_p, "coffee", 2.0)
+	loc_p["prestige"] = 100.0
+	var demand_high := RoutePlanner._estimate_demand(loc_p, "coffee", 2.0)
+	_check(demand_high > demand_neutral,
+			"prestigio alto aumenta la domanda stimata nella prova strada (issue #35): %d → %d" % [demand_neutral, demand_high])
+
 	# -- mappa v1 legacy funziona anche --
 	var layout_v1: Dictionary = MapData.generate_layout(0, 1)
 	# v1 non ha hq_sites: deve dare errore sede non presente (corretto)

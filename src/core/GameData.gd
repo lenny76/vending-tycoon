@@ -62,6 +62,9 @@ const EXPANDED_LOCATIONS := [
 const LEGACY_WORLD := 1
 const CURRENT_WORLD := 2
 const STARTING_CASH := 1200.0
+const MARKET_SURVEY_COST := 40.0
+const MARKET_INTEL_DAYS := 7
+const MARKET_INTEL_REP_FREE := 75.0
 const WEEKDAYS := ["Lun", "Mar", "Mer", "Gio", "Ven", "Sab", "Dom"]
 const HQ_RESALE_FRACTION := 0.70
 
@@ -137,6 +140,10 @@ const WEAR_PER_SALE := 0.04  # usura per ogni vendita
 # condizione 25 dà 15% (come il vecchio tasso fisso sotto soglia).
 const BREAKDOWN_SAFE_CONDITION := 50.0
 const BREAKDOWN_MAX_CHANCE := 0.30
+
+
+static func prestige_traffic_multiplier(score: float) -> float:
+	return 1.0 + clampf((score - 50.0) / 50.0, -1.0, 1.0) * 0.12
 
 
 static func breakdown_chance(condition: float) -> float:

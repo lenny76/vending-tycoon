@@ -133,6 +133,12 @@ var _remove_slot := -1
 var modal_backdrop: ColorRect
 var modal_panel: PanelContainer
 var modal_loc_id := ""
+var btn_gazette: Button
+var gazette_badge: Label
+var next_day_badge: Label
+var data_chips: Array[Button] = []
+var data_legend: Label
+var _gazette_open := false
 # Vista Rete: gli indici delle prime tre schede restano stabili.
 # Azzerato a ogni apertura di _show_network(); il cambio tab ricostruisce il
 # contenuto del modal.
@@ -248,7 +254,15 @@ const MODAL_BODY_SIZE := 13
 const MODAL_SMALL_SIZE := 12
 const MODAL_CTA_SIZE := 15
 # Schede della vista Rete (issue #43), nell'ordine dei pulsanti.
-const NETWORK_TABS := ["Panoramica", "Concessioni", "Sede", "Distributori", "Contabilità"]
+const NETWORK_TABS := ["Panoramica", "Concessioni", "Sede", "Distributori", "Contabilità", "Domanda"]
+const DATA_CHIPS := ["Nessuno", "Domanda", "Scorte", "Canoni", "Usura"]
+const DATA_LEGENDS := [
+	"Prestigio: verde alto · giallo neutro · rosso basso",
+	"Domanda: verde coperta · arancio parziale · rosso scoperta · grigio non analizzata o non applicabile",
+	"Scorte: verde ok · arancio basse o vuote · rosso guasto · grigio senza distributori",
+	"Canoni: giallo bassi · arancio alti · grigio non applicabile",
+	"Usura: verde condizione ≥60 · arancio 30–59 · rosso <30 · grigio senza distributori",
+]
 const CONCESSION_WARNING_DAYS := 3
 const TRAFFIC_TOOLTIP := "Transito stimato per il prossimo turno: passaggi di base del luogo × ritmo del giorno."
 const DEMAND_TOOLTIP := "Domanda al listino = transito × attrattiva del prodotto × fattore reputazione × conversione × bonus preferiti, entro il tetto giornaliero."
@@ -324,12 +338,12 @@ func _refresh_touch_heights() -> void:
 # sul parent: resize ripetuti nella stessa orientazione non duplicano né
 # ri-agganciano nodi, gli handler restano collegati una sola volta).
 # In landscape struttura e look restano INVARIATI (riga singola, banda 44).
-const TOP_ACTIONS_SEP := 6     # separazione tra i pulsanti della riga azioni
+const TOP_ACTIONS_SEP := 4     # separazione tra i pulsanti della riga azioni
 const TOP_ROWS_SEP := 4        # separazione tra le due righe della banda
 const TOP_NOTICES_GAP := 2.0   # la VBox notices parte 2 px sotto la banda
 
 func _apply_top_bar_layout(portrait: bool) -> void:
-	var action_btns: Array[Button] = [next_day, auto_day, btn_network, btn_menu]
+	var actions: Array[Control] = [next_day, next_day_badge, auto_day, btn_network, btn_gazette, gazette_badge, btn_menu]
 	if portrait:
 		if hud_top_actions == null:
 			hud_top_actions = HBoxContainer.new()
@@ -360,12 +374,13 @@ func _apply_top_bar_layout(portrait: bool) -> void:
 			if hud_top_actions.get_parent() != null:
 				hud_top_actions.get_parent().remove_child(hud_top_actions)
 			hud_top_v.add_child(hud_top_actions)
-		for b: Button in action_btns:
+		for b in actions:
 			if b.get_parent() != hud_top_actions:
 				if b.get_parent() != null:
 					b.get_parent().remove_child(b)
 				hud_top_actions.add_child(b)
-			b.custom_minimum_size.y = TOUCH_MIN_HEIGHT
+			if b is Button:
+				b.custom_minimum_size.y = TOUCH_MIN_HEIGHT
 		# Banda alta ESATTamente le due righe (minimi reali dei contenuti,
 		# font già impostati da _layout_responsive PRIMA di questa chiamata):
 		# nessuno stretching verticale, i target restano 44 px.
@@ -375,12 +390,13 @@ func _apply_top_bar_layout(portrait: bool) -> void:
 	else:
 		# Landscape invariato: le azioni tornano in hud_top_h (in coda, dopo
 		# lo spacer — ordine originale), la banda resta a riga singola.
-		for b: Button in action_btns:
+		for b in actions:
 			if b.get_parent() != hud_top_h:
 				if b.get_parent() != null:
 					b.get_parent().remove_child(b)
 				hud_top_h.add_child(b)
-			b.custom_minimum_size.y = 0.0
+			if b is Button:
+				b.custom_minimum_size.y = 0.0
 		if hud_top_v != null and hud_top_v.get_parent() != null:
 			hud_top_v.remove_child(hud_top_h)      # riga status fuori dal VBox
 			hud_top_band.add_child(hud_top_h)
@@ -550,6 +566,7 @@ func _build_hud() -> void:
 	# dopo confronta per triggerare i suoni di guasto/incassi (vedi _on_next_day).
 	next_day.pressed.connect(_on_next_day)
 	top_h.add_child(next_day)
+	next_day_badge = _pending_badge(top_h)
 	auto_day = Button.new()
 	auto_day.custom_minimum_size.x = 50
 	_style_secondary(auto_day)
@@ -566,6 +583,13 @@ func _build_hud() -> void:
 	btn_network.pressed.connect(_show_network)
 	top_h.add_child(btn_network)
 
+	btn_gazette = Button.new()
+	btn_gazette.text = "Gazzetta"
+	_style_secondary(btn_gazette)
+	btn_gazette.pressed.connect(_show_gazette)
+	top_h.add_child(btn_gazette)
+	gazette_badge = _pending_badge(top_h)
+
 	btn_menu = Button.new()
 	btn_menu.text = "Menu"
 	_style_secondary(btn_menu)
@@ -579,6 +603,7 @@ func _build_hud() -> void:
 	hud_notices.offset_top = 54.0
 	hud_notices.offset_right = -12.0
 	hud_notices.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_build_data_chips()
 	auto_progress = ProgressBar.new()
 	auto_progress.max_value = AUTO_DAY_SECONDS
 	auto_progress.step = 0.0
@@ -673,6 +698,67 @@ func _build_hud() -> void:
 	build_layer.add_child(build_label)
 	build_label.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT, Control.PRESET_MODE_MINSIZE, 8)
 	self.build_label = build_label
+
+
+func _pending_badge(parent: Control) -> Label:
+	var badge := _label("", MODAL_SMALL_SIZE)
+	var bg := StyleBoxFlat.new()
+	bg.bg_color = COL_ALERT
+	bg.content_margin_left = 4
+	bg.content_margin_right = 4
+	badge.add_theme_stylebox_override("normal", bg)
+	badge.add_theme_color_override("font_color", Color8(20, 22, 28))
+	badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	badge.hide()
+	parent.add_child(badge)
+	return badge
+
+
+func _build_data_chips() -> void:
+	var strip := PanelContainer.new()
+	strip.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud_notices.add_child(strip)
+	var contents := VBoxContainer.new()
+	contents.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	contents.add_theme_constant_override("separation", 2)
+	strip.add_child(contents)
+	var row := HBoxContainer.new()
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_theme_constant_override("separation", 4)
+	contents.add_child(row)
+	row.add_child(_label("Dati", MODAL_SMALL_SIZE))
+	for i in DATA_CHIPS.size():
+		var chip := Button.new()
+		chip.text = DATA_CHIPS[i]
+		chip.toggle_mode = true
+		chip.pressed.connect(_select_data_overlay.bind(i))
+		row.add_child(chip)
+		data_chips.append(chip)
+	data_legend = _add_summary_line(contents, "", MODAL_SMALL_SIZE)
+	data_legend.modulate = COL_DIM
+	_select_data_overlay(0)
+
+
+func _select_data_overlay(index: int) -> void:
+	city_map.set_data_overlay(CityMapScript.DATA_MODES[index])
+	for i in data_chips.size():
+		var chip := data_chips[i]
+		chip.set_pressed_no_signal(i == index)
+		for state in ["normal", "hover", "pressed", "focus"]:
+			chip.remove_theme_stylebox_override(state)
+		for color_key in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
+			chip.remove_theme_color_override(color_key)
+		if i == index:
+			_style_network_tab_active(chip)
+		else:
+			_style_secondary(chip)
+		chip.add_theme_font_size_override("font_size", MODAL_SMALL_SIZE)
+		for state in ["normal", "hover", "pressed", "focus"]:
+			var box := chip.get_theme_stylebox(state)
+			box.set_content_margin(SIDE_LEFT, 5)
+			box.set_content_margin(SIDE_RIGHT, 5)
+	data_legend.text = DATA_LEGENDS[index]
 
 
 func _build_minimap(hud: Control) -> void:
@@ -1039,6 +1125,10 @@ func _apply_responsive_layout() -> void:
 			_render_bankruptcy()
 		elif _network_open:
 			_render_network()
+		elif _gazette_open:
+			_show_gazette()
+		elif modal_panel.visible and not modal_loc_id.is_empty():
+			_on_district_clicked(modal_loc_id)
 
 
 # Applica il layout a una size data. Deterministica (stessa size ⇒ stesso
@@ -1080,22 +1170,24 @@ func _layout_responsive(vp_size: Vector2) -> void:
 	# col dito (vedi _apply_top_bar_layout). In landscape il look attuale
 	# resta invariato (riga singola, font 20, separazione 18).
 	seed_label.visible = not portrait and vp_size.x >= 980.0
-	next_day.text = "Avanza »" if vp_size.x < (470.0 if portrait else 400.0) else "Avanza giorno  »"
-	next_day.tooltip_text = "Avanza di un giorno"
+	next_day.text = "Avanza »" if vp_size.x < 400.0 else "Avanza giorno  »"
 	hud_top_h.add_theme_constant_override("separation", 6 if portrait else 18)
 	var stat_size := 16 if portrait else 20
 	cash_label.add_theme_font_size_override("font_size", stat_size)
 	day_label.add_theme_font_size_override("font_size", stat_size)
 	rep_label.add_theme_font_size_override("font_size", stat_size)
-	for button in [next_day, auto_day, btn_network, btn_menu]:
+	for button in [next_day, auto_day, btn_network, btn_gazette, btn_menu]:
 		for state in ["normal", "hover", "pressed", "disabled"]:
 			if button.has_theme_stylebox_override(state):
 				var box: StyleBox = button.get_theme_stylebox(state)
-				box.set_content_margin(SIDE_LEFT, 8.0 if portrait else 14.0)
-				box.set_content_margin(SIDE_RIGHT, 8.0 if portrait else 14.0)
+				box.set_content_margin(SIDE_LEFT, 5.0 if portrait else 14.0)
+				box.set_content_margin(SIDE_RIGHT, 5.0 if portrait else 14.0)
 	# Due righe in portrait / riga singola in landscape: i font sono già
 	# impostati, i minimi delle righe sono quelli giusti per la banda.
 	_apply_top_bar_layout(portrait)
+	data_legend.custom_minimum_size.x = minf(345.0, vp_size.x - 40.0)
+	for chip in data_chips:
+		chip.custom_minimum_size.y = TOUCH_MIN_HEIGHT if portrait else 0.0
 	city_clock_label.add_theme_font_size_override("font_size", 15 if portrait else 13)
 	guide_label.add_theme_font_size_override("font_size", 18 if portrait else 15)
 	save_notice.add_theme_font_size_override("font_size", 17 if portrait else 14)
@@ -1387,6 +1479,7 @@ func _rebuild_panel() -> void:
 		close.pressed.connect(_hide_panel)
 		header.add_child(close)
 	vbox.add_child(header)
+	_add_prestige_line(vbox, lid)
 
 	# Intestazione multi-distributore (issue #12): potenziale di transito del
 	# turno successivo e occupazione degli slot della locazione.
@@ -1447,7 +1540,9 @@ func _rebuild_panel() -> void:
 
 	# Domanda del luogo + azioni sugli slot (issue #12): solo con concessione
 	# attiva — da concessione sospesa le stime non valgono nulla.
-	if loc["unlocked"] and not bool(c["scaduta"]):
+	if not loc["unlocked"]:
+		_build_demand_ui(vbox, loc)
+	elif not bool(c["scaduta"]):
 		_build_demand_ui(vbox, loc)
 		_build_slot_actions_ui(vbox, loc, k, max_k)
 	# I controlli appena ricostruiti seguono la misura touch corrente (P1-5).
@@ -1512,6 +1607,8 @@ func _on_slot_tab_pressed(slot: int) -> void:
 func _build_demand_ui(vbox: VBoxContainer, loc: Dictionary) -> void:
 	var lid: String = String(loc["id"])
 	_section(vbox, "DOMANDA DEL LUOGO")
+	if not _show_market_intel(vbox, loc):
+		return
 	var demands: Dictionary = game.location_product_demands(lid)
 	var favs: Array = loc["preferiti"]
 	var shown := 0
@@ -2150,6 +2247,7 @@ func _on_district_clicked(loc_id: String) -> void:
 
 func _new_modal_contents(dismissible := true) -> VBoxContainer:
 	_network_open = false
+	_gazette_open = false
 	for child in modal_panel.get_children():
 		modal_panel.remove_child(child)
 		child.queue_free()
@@ -2201,6 +2299,109 @@ func _add_rows_block(contents: VBoxContainer, rows: VBoxContainer, wrap: bool, m
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	contents.add_child(scroll)
 	scroll.add_child(rows)
+
+
+func _show_gazette() -> void:
+	if game.is_bankrupt():
+		return
+	var contents := _new_modal_contents()
+	_gazette_open = true
+	modal_loc_id = ""
+	contents.add_child(_label("Gazzetta del giorno", MODAL_TITLE_SIZE))
+	var rows := VBoxContainer.new()
+	rows.add_theme_constant_override("separation", 3)
+	var briefing: Dictionary = game.daily_briefing()
+	var pending: Array = game.pending_decisions()
+	if briefing["available"]:
+		_gazette_heading(rows, "Riepilogo · giorno %d" % int(briefing["day"]))
+		_add_summary_line(rows, "Incassi €%.2f · Scorte €%.2f · Canoni €%.2f" % [
+			briefing["revenue"], briefing["stock_cost"], briefing["rent"]])
+		_add_summary_line(rows, "Riparazioni €%.2f · Sede €%.2f" % [briefing["maintenance"], briefing["hq_cost"]])
+		_add_net_line(rows, "Margine", float(briefing["net"]))
+		for entry in [["best", "Cliente migliore"], ["weakest", "Da migliorare"]]:
+			var client: Dictionary = briefing[entry[0]]
+			if not client.is_empty():
+				_add_row_link(rows, "%s: %s (€%.2f)" % [entry[1], client["name"], client["revenue"]],
+					_open_network_machine.bind(String(client["loc_id"]), 0))
+	else:
+		_add_summary_line(rows, "La gazzetta arriva dopo il primo giorno di attività.")
+
+	_gazette_heading(rows, "Consiglio del giorno")
+	_add_gazette_advice(rows, pending)
+	_gazette_heading(rows, "Pendenti prima del turno")
+	if pending.is_empty():
+		_add_summary_line(rows, "Nessuna decisione pendente.", MODAL_SMALL_SIZE)
+	for decision in pending.slice(0, 6):
+		var link := _add_row_link(rows, decision["text"], _open_gazette_decision.bind(decision))
+		link.set_meta("pending_kind", decision["kind"])
+		link.set_meta("pending_loc", decision["loc_id"])
+	if pending.size() > 6:
+		_add_row_link(rows, "Altre decisioni: %d · Apri Rete" % (pending.size() - 6), _show_network)
+
+	# Il core può riportare gli stessi avvisi nelle note e nei pendenti.
+	# Mostra le note rimanenti una sola volta, dopo le azioni.
+	var extra_notes: Array = briefing["notes"].duplicate()
+	for decision in pending.slice(0, 6):
+		extra_notes.erase(decision["text"])
+	if not extra_notes.is_empty():
+		_gazette_heading(rows, "Note")
+		for note in extra_notes:
+			_add_summary_line(rows, note, MODAL_SMALL_SIZE).modulate = COL_DIM
+	_gazette_heading(rows, "Ultime notizie")
+	for line in game.log_lines.slice(-5):
+		_add_summary_line(rows, line, MODAL_SMALL_SIZE).modulate = COL_DIM
+	_add_rows_block(contents, rows, not _modal_portrait, 100.0)
+	if not _modal_portrait:
+		_add_row_link(contents, "Chiudi", _hide_modal).alignment = HORIZONTAL_ALIGNMENT_CENTER
+	modal_backdrop.show()
+	modal_panel.show()
+	_refresh_touch_heights()
+
+
+func _gazette_heading(parent: VBoxContainer, text: String) -> void:
+	_add_summary_line(parent, text, MODAL_BODY_SIZE).modulate = MapData.COL["highlight"]
+
+
+func _add_net_line(parent: VBoxContainer, title: String, net: float) -> void:
+	_add_summary_line(parent, "%s: %+.2f €" % [title, net]).modulate = COL_OK if net >= 0.0 else COL_ALERT
+
+
+func _add_row_link(parent: VBoxContainer, text: String, action: Callable) -> Button:
+	var button := Button.new()
+	button.text = text
+	button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	button.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_style_secondary(button)
+	button.add_theme_font_size_override("font_size", MODAL_BODY_SIZE)
+	parent.add_child(button)
+	button.pressed.connect(action)
+	return button
+
+
+func _add_gazette_advice(rows: VBoxContainer, pending: Array) -> void:
+	for loc in game.locations:
+		if not loc["unlocked"] or loc["concessione"]["scaduta"]:
+			continue
+		var lid := String(loc["id"])
+		for slot in game.machine_count(lid):
+			var advice: Dictionary = game.price_advice(lid, slot)
+			if advice["too_high"]:
+				var link := _add_row_link(rows, advice["text"], _open_network_machine.bind(lid, slot))
+				link.set_meta("price_advice_slot", slot)
+				return
+	if not pending.is_empty():
+		_add_row_link(rows, pending[0]["text"], _open_gazette_decision.bind(pending[0]))
+	else:
+		_add_summary_line(rows, "Nessuna urgenza: avanza il giorno e amplia la rete.")
+
+
+func _open_gazette_decision(decision: Dictionary) -> void:
+	var lid := String(decision["loc_id"])
+	if not lid.is_empty() or decision["kind"] == "warehouse":
+		_open_network_machine(lid, 0)
+	else:
+		_hide_modal()
+		_show_network()
 
 
 func _on_hq_site_clicked(site_id: String) -> void:
@@ -2556,6 +2757,8 @@ func _render_network() -> void:
 		title = "La tua rete · Distributori"
 	elif _network_tab == 4:
 		title = "La tua rete · Contabilità"
+	elif _network_tab == 5:
+		title = "Domanda della città"
 	contents.add_child(_label(title, MODAL_TITLE_SIZE))
 	_build_network_tabs(contents)
 	match _network_tab:
@@ -2567,6 +2770,8 @@ func _render_network() -> void:
 			_build_network_machines(contents)
 		4:
 			_build_network_accounting(contents)
+		5:
+			_build_network_demand(contents)
 		_:
 			_build_network_overview(contents)
 	if not _modal_portrait:
@@ -2581,13 +2786,13 @@ func _render_network() -> void:
 	_refresh_touch_heights()
 
 
-# In portrait: 3 + 2 pulsanti a tutta larghezza, senza abbreviare le schede.
+# Due file da tre pulsanti, senza abbreviare le schede.
 func _build_network_tabs(contents: VBoxContainer) -> void:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 6)
 	contents.add_child(row)
 	for i in range(NETWORK_TABS.size()):
-		if _modal_portrait and i == 3:
+		if i == 3:
 			row = HBoxContainer.new()
 			row.add_theme_constant_override("separation", 6)
 			contents.add_child(row)
@@ -2819,12 +3024,134 @@ func _open_network_machine(lid: String, slot: int) -> void:
 
 
 func _build_network_accounting(contents: VBoxContainer) -> void:
+	var weekly: Dictionary = game.weekly_balance()
+	var block := VBoxContainer.new()
+	block.add_theme_constant_override("separation", 3)
+	contents.add_child(block)
+	_gazette_heading(block, "Bilancio ultimi 7 giorni")
+	_add_summary_line(block, "Entrate €%.2f · Costi fissi €%.2f · Costi variabili €%.2f" % [
+		weekly["revenue"], weekly["fixed"], weekly["variable"]], MODAL_SMALL_SIZE)
+	_add_net_line(block, "Netto settimanale", float(weekly["net"]))
+	var chart := WeeklyChart.new()
+	chart.name = "WeeklyBalanceChart"
+	chart.days = weekly["days"]
+	chart.custom_minimum_size.y = 100
+	block.add_child(chart)
 	var summary: Dictionary = game.accounting_summary()
-	_add_accounting_totals(contents, summary)
-	_add_summary_line(contents, "Cassa attuale: €%.2f" % summary["cash"])
-	_add_summary_line(contents, "Picco di cassa: €%.2f" % summary["peak_cash"])
-	_add_summary_line(contents, "Media giornaliera · Entrate €%.2f · Uscite €%.2f" % [
+	var totals := VBoxContainer.new()
+	totals.add_theme_constant_override("separation", 3)
+	_add_accounting_totals(totals, summary)
+	_add_summary_line(totals, "Cassa attuale: €%.2f" % summary["cash"])
+	_add_summary_line(totals, "Picco di cassa: €%.2f" % summary["peak_cash"])
+	_add_summary_line(totals, "Media giornaliera · Entrate €%.2f · Uscite €%.2f" % [
 		summary["avg_income"], summary["avg_expenses"]])
+	_add_rows_block(contents, totals, not _modal_portrait, 100.0)
+
+
+# Rettangoli per un grafico divergente: lo zero rimane al centro e la
+# scala è comune a entrate e perdite, compresa la settimana tutta a zero.
+static func weekly_bar_rects(values: Array, plot: Rect2) -> Array[Rect2]:
+	var result: Array[Rect2] = []
+	if values.is_empty():
+		return result
+	var peak := 0.0
+	for value in values:
+		peak = maxf(peak, absf(float(value)))
+	var col := plot.size.x / values.size()
+	var baseline := plot.get_center().y
+	for i in values.size():
+		var value := float(values[i])
+		var h := 0.0 if peak == 0.0 else absf(value) / peak * plot.size.y * 0.5
+		result.append(Rect2(plot.position.x + col * (i + 0.19), baseline - h if value > 0 else baseline,
+			col * 0.62, h))
+	return result
+
+
+class WeeklyChart extends Control:
+	var days: Array = []
+
+	func _draw() -> void:
+		var font := get_theme_default_font()
+		var plot := Rect2(0, 4, size.x, size.y - 36)
+		var baseline := plot.get_center().y
+		draw_rect(Rect2(Vector2.ZERO, size), Color8(20, 25, 33))
+		draw_line(Vector2(0, baseline), Vector2(size.x, baseline), COL_DIM)
+		if days.is_empty():
+			return
+		var values: Array = []
+		for row in days:
+			values.append(float(row["net"]))
+		var bars := MainApp.weekly_bar_rects(values, plot)
+		var col := size.x / days.size()
+		for i in days.size():
+			var bar := bars[i]
+			var tint := COL_OK if values[i] >= 0.0 else COL_WARN
+			if bar.has_area():
+				draw_rect(bar, tint)
+			var x := i * col
+			var date := "G %d" % int(days[i]["day"]) if int(days[i]["day"]) > 0 else "—"
+			var amount := "%+.2f" % values[i]
+			if font.get_string_size(amount, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x > col - 2.0:
+				amount = "%+.0f" % values[i]
+			draw_string(font, Vector2(x, size.y - 17), date, HORIZONTAL_ALIGNMENT_CENTER, col, 12, COL_DIM)
+			draw_string(font, Vector2(x, size.y - 3), amount, HORIZONTAL_ALIGNMENT_CENTER, col, 12, tint)
+
+
+func _build_network_demand(contents: VBoxContainer) -> void:
+	var board: Dictionary = game.city_demand_board()
+	var products := VBoxContainer.new()
+	products.add_theme_constant_override("separation", 2)
+	contents.add_child(products)
+	_add_summary_line(products, "Potenziale %d · Coperto %d · Scoperto %d · %d lotti non analizzati" % [
+		board["potential"], board["covered"], board["uncovered"], board["hidden_count"]], MODAL_SMALL_SIZE)
+	for id in board["products"]:
+		var product: Dictionary = board["products"][id]
+		var row := HBoxContainer.new()
+		products.add_child(row)
+		row.set_meta("demand_product", id)
+		var bar := Control.new()
+		bar.custom_minimum_size = Vector2(56, 8)
+		bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		bar.draw.connect(_draw_demand_bar.bind(bar, int(product["potential"]), int(product["covered"])))
+		row.add_child(bar)
+		var text := "%s · potenziale %d · coperto %d · scoperto %d" % [
+			product["name"], product["potential"], product["covered"], product["uncovered"]]
+		if int(product["hidden_locations"]) > 0:
+			text += " (%d lotti non analizzati)" % product["hidden_locations"]
+		var label := _label(text, MODAL_SMALL_SIZE)
+		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		row.add_child(label)
+	_gazette_heading(contents, "Domanda per luogo")
+	var rows := VBoxContainer.new()
+	rows.add_theme_constant_override("separation", 3)
+	for lid in board["locations"]:
+		var lot: Dictionary = board["locations"][lid]
+		var data := "Potenziale %d · Coperto %d · Scoperto %d" % [
+			lot["total_potential"], lot["covered"], lot["uncovered"]] if lot["known"] else "Domanda: ? · non analizzata"
+		var link := _add_row_link(rows, "%s · %s\n%s" % [lot["name"], lot["tipo"].capitalize(), data],
+			_open_demand_location.bind(String(lid), bool(lot["unlocked"])))
+		link.set_meta("demand_location", lid)
+	_add_rows_block(contents, rows, not _modal_portrait, 100.0)
+
+
+func _draw_demand_bar(bar: Control, potential: int, covered: int) -> void:
+	bar.draw_rect(Rect2(Vector2.ZERO, bar.size), Color8(20, 25, 33))
+	if potential <= 0:
+		return
+	var filled := roundf(bar.size.x * clampf(float(covered) / potential, 0.0, 1.0))
+	bar.draw_rect(Rect2(Vector2.ZERO, bar.size), CityMapScript.DATA_ALERT)
+	if filled > 0.0:
+		bar.draw_rect(Rect2(0, 0, filled, bar.size.y), COL_OK)
+
+
+func _open_demand_location(lid: String, unlocked: bool) -> void:
+	_hide_modal()
+	if unlocked:
+		_open_network_machine(lid, 0)
+	else:
+		_on_district_clicked(lid)
 
 
 # Stessi importi, dettaglio e colori nel bilancio corrente e a fine partita.
@@ -2839,7 +3166,8 @@ func _add_accounting_totals(contents: VBoxContainer, summary: Dictionary, final_
 	_add_summary_line(totals, "%s: €%.2f" % [expense_caption, summary["expenses_total"]])
 	_add_accounting_detail(totals, summary, [
 		["stock_cost", "Scorte"], ["rent", "Canoni"], ["maintenance", "Riparazioni/manutenzione"],
-		["hq_cost", "Sede, flotta e stipendi (tecnici inclusi)"], ["investments", "Investimenti una tantum"],
+		["hq_cost", "Sede, flotta e stipendi (tecnici inclusi)"], ["market_survey", "Indagini di mercato"],
+		["investments", "Investimenti una tantum"],
 	])
 	_add_accounting_detail(totals, summary["invest_detail"], [
 		["invest_machine", "Distributori"], ["invest_hq", "Sede"], ["invest_vehicles", "Furgoni"],
@@ -3113,6 +3441,7 @@ func _hide_modal() -> void:
 	if _bankruptcy_open:
 		return
 	_network_open = false
+	_gazette_open = false
 	modal_loc_id = ""
 	modal_backdrop.visible = false
 	modal_panel.visible = false
@@ -3277,6 +3606,7 @@ func _build_bando_ui(vbox: VBoxContainer, loc: Dictionary) -> void:
 	var bando_title := _label("Bando pubblico — %s" % loc["name"], MODAL_TITLE_SIZE)
 	bando_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	vbox.add_child(bando_title)
+	_add_prestige_line(vbox, lid)
 	_add_contract_capacity(vbox, lid)
 
 	# Dati del bando uniti in una sola riga compatta (issue #7), con i posti
@@ -3368,6 +3698,7 @@ func _build_accordo_ui(vbox: VBoxContainer, loc: Dictionary) -> void:
 	var accordo_title := _label("Accordo diretto — %s" % loc["name"], MODAL_TITLE_SIZE)
 	accordo_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	vbox.add_child(accordo_title)
+	_add_prestige_line(vbox, lid)
 	_add_contract_capacity(vbox, lid)
 
 	# Dati dell'accordo uniti in una sola riga compatta (issue #7), con i posti
@@ -3416,6 +3747,7 @@ func _build_rinnovo_ui(vbox: VBoxContainer, loc: Dictionary) -> void:
 	var rinnovo_title := _label("Concessione scaduta — %s" % loc["name"], MODAL_TITLE_SIZE)
 	rinnovo_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	vbox.add_child(rinnovo_title)
+	_add_prestige_line(vbox, lid)
 
 	# Le due righe informative diventano una sola (issue #23): stato sospeso +
 	# scadenza + conseguenza, senza testo ridondante.
@@ -3493,6 +3825,8 @@ func _next_traffic_label(loc: Dictionary) -> String:
 
 func _add_demand_forecast(vbox: VBoxContainer, loc: Dictionary) -> void:
 	_section(vbox, "Stima prossimo turno")
+	if not _show_market_intel(vbox, loc):
+		return
 	var lid: String = loc["id"]
 	for pid in loc["preferiti"]:
 		var prod := GameData.product_by_id(String(pid))
@@ -3505,6 +3839,41 @@ func _add_demand_forecast(vbox: VBoxContainer, loc: Dictionary) -> void:
 		line.modulate = COL_DIM
 		_explain(line, DEMAND_TOOLTIP + " Incasso stimato = vendite × prezzo di listino.")
 		vbox.add_child(line)
+
+
+func _add_prestige_line(parent: VBoxContainer, lid: String) -> void:
+	var prestige: Dictionary = game.location_prestige(lid)
+	var label := _add_summary_line(parent, "Prestigio: %d/100 (%s) · traffico %+d%%" % [
+		int(prestige["score"]), prestige["label"], prestige["delta_pct"]], MODAL_SMALL_SIZE)
+	label.modulate = CityMapScript.prestige_tint(float(prestige["score"]))
+
+
+# Cancella la nebbia solo dopo un acquisto riuscito; i lotti in concessione
+# continuano a usare esattamente il riepilogo domanda del distributore.
+func _show_market_intel(parent: VBoxContainer, loc: Dictionary) -> bool:
+	if loc["unlocked"]:
+		return true
+	var lid := String(loc["id"])
+	if game.has_market_intel(lid):
+		if game.reputation < GameData.MARKET_INTEL_REP_FREE and game.market_intel.has(lid):
+			_add_summary_line(parent, "Indagine valida fino al giorno %d" % int(game.market_intel[lid]),
+				MODAL_SMALL_SIZE).modulate = COL_DIM
+		return true
+	_add_summary_line(parent, "Domanda non analizzata", MODAL_SMALL_SIZE).modulate = COL_DIM
+	var cost: float = game.market_intel_cost(lid)
+	var survey := Button.new()
+	survey.text = "Indagine di mercato · €%.2f" % cost
+	survey.disabled = game.cash < cost
+	survey.tooltip_text = "Fondi insufficienti" if survey.disabled else "Rivela le stime per %d giorni." % GameData.MARKET_INTEL_DAYS
+	_style_secondary(survey)
+	survey.pressed.connect(func() -> void:
+		if not game.buy_market_intel(lid):
+			return
+		if modal_panel.visible and modal_loc_id == lid:
+			_on_district_clicked(lid)
+	)
+	parent.add_child(survey)
+	return false
 
 
 # --- Refresh ----------------------------------------------------------------
@@ -3543,6 +3912,7 @@ func _hud_icon(frame: int) -> TextureRect:
 
 func _refresh() -> void:
 	cash_label.text = "€%.2f" % game.cash
+	_refresh_pending_badges()
 	_refresh_forecast()
 	day_label.text = "Giorno %d · %s" % [game.day, GameData.weekday(game.day)]
 	rep_label.text = "%d/100" % int(game.reputation)
@@ -3565,6 +3935,20 @@ func _refresh() -> void:
 	# La banda segue la label: senza testo non resta una striscia vuota.
 	guide_band.visible = guide_label.visible
 	city_map.queue_redraw()
+
+
+func _refresh_pending_badges() -> void:
+	var pending: Array = game.pending_decisions()
+	var tip := PackedStringArray(["Avanza di un giorno"])
+	for decision in pending.slice(0, 3):
+		tip.append(decision["text"])
+	next_day.tooltip_text = "\n".join(tip)
+	for badge in [next_day_badge, gazette_badge]:
+		badge.text = str(pending.size())
+		badge.visible = not pending.is_empty()
+	btn_gazette.tooltip_text = "Gazzetta del giorno"
+	if not game.log_lines.is_empty():
+		btn_gazette.tooltip_text += "\n" + String(game.log_lines[-1])
 
 
 func _refresh_forecast() -> void:

@@ -184,6 +184,9 @@ static func _estimate_demand(loc: Dictionary, product_id: String, price: float) 
 	var preferred: Array = loc.get("preferiti", [])
 	if not product_id.is_empty() and preferred.has(product_id):
 		daily *= GameData.PREFERRED_BONUS
+	# Issue #35: stesso moltiplicatore di prestigio applicato da _traffic_for
+	# (i loc del layout non hanno ancora "prestige": 50 = neutro).
+	daily *= GameData.prestige_traffic_multiplier(float(loc.get("prestige", 50.0)))
 	# Issue #38: la domanda per tick è limitata dal tetto GIORNALIERO di
 	# vendite (MACHINE_DAILY_CAP), non dalla capienza delle scorte.
 	return clampi(int(round(daily / float(TRIAL_SALES_TICKS))), 1, GameData.MACHINE_DAILY_CAP)

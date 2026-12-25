@@ -38,6 +38,100 @@ signal hq_site_clicked(site_id: String)
 
 var game: Node
 var camera: Camera2D
+const DATA_MODES := ["", "demand", "stock", "rent", "wear"]
+const DATA_OK := Color8(150, 220, 140)
+const DATA_ALERT := Color8(255, 170, 88)
+const DATA_BAD := Color8(255, 142, 128)
+const DATA_UNKNOWN := Color8(154, 163, 173)
+var data_overlay: String:
+	get:
+		return _data_overlay
+var _data_overlay := ""
+var _overlay_values: Dictionary = {}
+var _prestige_scores: Dictionary = {}
+
+
+func set_data_overlay(mode: String) -> void:
+	if mode not in DATA_MODES or mode == _data_overlay:
+		return
+	_data_overlay = mode
+	_refresh_data_overlay()
+	_request_fx_redraw()
+
+
+func get_data_overlay() -> String:
+	return data_overlay
+
+
+static func prestige_tint(score: float) -> Color:
+	return DATA_BAD if score < 40.0 else (DATA_OK if score >= 60.0 else Color8(255, 215, 120))
+
+
+# -1 = dato non noto/non applicabile. Scorte: gravità 0, 1 o 2.
+static func overlay_tint(mode: String, value: float) -> Color:
+	if mode.is_empty():
+		return Color.TRANSPARENT
+	if value < 0.0:
+		return DATA_UNKNOWN
+	match mode:
+		"demand":
+			return DATA_OK if value >= 1.0 else (DATA_ALERT if value > 0.0 else DATA_BAD)
+		"stock":
+			return DATA_BAD if value >= 2.0 else (DATA_ALERT if value >= 1.0 else DATA_OK)
+		"rent":
+			return Color8(255, 225, 133).lerp(Color8(239, 124, 54), clampf(value, 0.0, 1.0))
+		"wear":
+			return DATA_OK if value >= 60.0 else (DATA_BAD if value < 30.0 else DATA_ALERT)
+	return Color.TRANSPARENT
+
+
+# Calcola al cambio di stato/strato, non durante ogni ridisegno animato.
+func _refresh_data_overlay() -> void:
+	_overlay_values.clear()
+	if game == null or _data_overlay.is_empty():
+		return
+	if _data_overlay == "demand":
+		var board: Dictionary = game.city_demand_board()["locations"]
+		for id in board:
+			var row: Dictionary = board[id]
+			var potential := int(row["total_potential"])
+			_overlay_values[id] = -1.0 if not row["known"] else (
+				float(row["covered"]) / potential if potential > 0 else 1.0)
+		return
+	var max_rent := 0.0
+	if _data_overlay == "rent":
+		for loc in game.locations:
+			if loc["unlocked"] and loc["tipo"] == "pubblico":
+				max_rent = maxf(max_rent, _active_rent(loc))
+	for loc in game.locations:
+		if not loc["unlocked"]:
+			continue
+		var id := String(loc["id"])
+		if _data_overlay == "rent":
+			_overlay_values[id] = _active_rent(loc) / max_rent if max_rent > 0.0 else 0.0
+			continue
+		var machines := _machines_of(loc)
+		if machines.is_empty():
+			_overlay_values[id] = -1.0
+			continue
+		var severity := 0
+		var condition := 0.0
+		for m in machines:
+			var level := 2 if m["broken"] else (1 if float(m["stock"]) <= GameData.MACHINE_CAPACITY / 4.0 else 0)
+			severity = maxi(severity, level)
+			condition += float(m["condition"])
+		_overlay_values[id] = float(severity) if _data_overlay == "stock" else condition / machines.size()
+
+
+func _active_rent(loc: Dictionary) -> float:
+	var contract: Dictionary = loc["concessione"]
+	return 0.0 if contract["scaduta"] else float(contract.get("canone", 0.0))
+
+
+func _refresh_prestige() -> void:
+	_prestige_scores.clear()
+	for loc in game.locations:
+		_prestige_scores[loc["id"]] = game.location_prestige(loc["id"])["score"]
 
 const CITIZEN_COUNT := 60
 const CITIZEN_COUNT_V2 := 120        # la città espansa è 4× più grande
@@ -332,7 +426,7 @@ func _ready() -> void:
 	# guidato dal sistema, quindi il rifit non avviene a ogni frame (niente
 	# jitter) ma solo quando la size del viewport cambia davvero.
 	get_viewport().size_changed.connect(_on_viewport_size_changed)
-	_rebuild_layout()
+	_on_game_changed()
 
 
 # Al cambio di size del viewport (resize finestra, rotazione dispositivo,
@@ -385,6 +479,9 @@ func _on_game_changed() -> void:
 		_update_hq_details()
 		_static.queue_redraw()
 	_track_restock_feedback()
+	_refresh_prestige()
+	_refresh_data_overlay()
+	_request_fx_redraw()
 
 
 func _track_restock_feedback() -> void:
@@ -1746,6 +1843,13 @@ func _draw_fx_content(c: CanvasItem) -> void:
 	_draw_street_motion(c, view)
 	_draw_city_lights(c, view)
 	_draw_park_flights(c, view)
+	if not _data_overlay.is_empty():
+		for d in _layout.get("districts", []):
+			var id := String(d["id"])
+			if _overlay_values.has(id):
+				_draw_data_lot(c, _tile_rect(d["rect"]), float(_overlay_values[id]), view)
+		for site in _layout.get("hq_sites", []):
+			_draw_data_lot(c, _tile_rect(site["rect"]), -1.0, view)
 	# Pad + distributori (con LED di stato)
 	for d in _layout.get("districts", []):
 		_draw_pad_and_machine(c, d)
@@ -1769,6 +1873,15 @@ func _draw_fx_content(c: CanvasItem) -> void:
 	_draw_delivery(c)
 	# Furgone decorativo alla fermata delle consegne (solo cosmetico).
 	_draw_stop_van(c)
+
+
+func _draw_data_lot(c: CanvasItem, lot: Rect2, value: float, view: Rect2) -> void:
+	if not view.intersects(lot):
+		return
+	var tint := overlay_tint(_data_overlay, value)
+	var inset := lot.grow(-3.0)
+	c.draw_rect(inset, Color(tint, 0.23))
+	c.draw_rect(inset, Color(tint, 0.90), false, 4.0)
 
 
 func _draw_street_motion(c: CanvasItem, view: Rect2) -> void:
@@ -2266,6 +2379,11 @@ func _draw_district_label(c: CanvasItem, d: Dictionary) -> void:
 	# ombra del testo
 	c.draw_string(font, pos + Vector2(1.0, 1.0), label, HORIZONTAL_ALIGNMENT_CENTER, -1, label_font, Color(0.039, 0.055, 0.086, 0.6))
 	c.draw_string(font, pos, label, HORIZONTAL_ALIGNMENT_CENTER, -1, label_font, MapData.COL["text"])
+	# Tratto sotto il nome: non ruba spazio al lucchetto, al canone o ai LED.
+	if _prestige_scores.has(d["id"]):
+		var mark := Rect2(Vector2(pos.x + size.x - 12.0, label_baseline + 4.0).floor(), Vector2(12, 4))
+		c.draw_rect(mark.grow(1), Color8(22, 26, 34))
+		c.draw_rect(mark, prestige_tint(float(_prestige_scores[d["id"]])))
 	# Tag canone: concessioni pubbliche attive
 	if not locked and not expired and String(loc["tipo"]) == "pubblico":
 		var tag := "€%.0f/giorno" % float(loc["concessione"]["canone"])

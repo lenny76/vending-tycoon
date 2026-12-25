@@ -82,11 +82,38 @@ func _init() -> void:
 	_test_v1_nuovi_id_assenti()
 	_test_citta_viva_helpers()
 	_test_city_details()
+	_test_data_layers()
 	print("=== Fine test: %d fallimenti ===" % _failures)
 	quit(1 if _failures > 0 else 0)
 
 
 # --- Scenari ----------------------------------------------------------------
+
+func _test_data_layers() -> void:
+	var map = CityMapScript
+	_check(map.overlay_tint("", 0.0) == Color.TRANSPARENT, "overlay spento trasparente")
+	_check(map.overlay_tint("demand", -1.0) == map.DATA_UNKNOWN
+			and map.overlay_tint("demand", 0.0) == map.DATA_BAD
+			and map.overlay_tint("demand", 0.5) == map.DATA_ALERT
+			and map.overlay_tint("demand", 1.0) == map.DATA_OK, "domanda: quattro stati distinti")
+	_check(map.overlay_tint("stock", 2.0) == map.DATA_BAD and map.overlay_tint("stock", 1.0) == map.DATA_ALERT
+			and map.overlay_tint("stock", 0.0) == map.DATA_OK, "scorte: gravità dello slot peggiore")
+	_check(map.overlay_tint("wear", 29.99) == map.DATA_BAD and map.overlay_tint("wear", 30.0) == map.DATA_ALERT
+			and map.overlay_tint("wear", 59.99) == map.DATA_ALERT and map.overlay_tint("wear", 60.0) == map.DATA_OK,
+			"usura: soglie 30 e 60")
+	_check(map.overlay_tint("rent", 0.0).lerp(map.overlay_tint("rent", 1.0), 0.5)
+			.is_equal_approx(map.overlay_tint("rent", 0.5)), "canone: gradiente normalizzato")
+	_check(map.prestige_tint(39.99) == map.DATA_BAD and map.prestige_tint(40.0) == Color8(255, 215, 120)
+			and map.prestige_tint(59.99) == map.prestige_tint(40.0) and map.prestige_tint(60.0) == map.DATA_OK,
+			"prestigio: soglie 40 e 60")
+	var plot := Rect2(4, 10, 70, 40)
+	var bars := MainApp.weekly_bar_rects([0, 0, 4, -2, 0, 0, 0], plot)
+	_check(bars.size() == 7 and bars[0].size.y == 0.0 and bars[2].position.y == 10.0
+			and bars[2].end.y == 30.0 and bars[3].position.y == 30.0 and bars[3].size.y == 10.0,
+			"grafico: scala comune, zero centrale, positivi sopra e negativi sotto")
+	_check(MainApp.weekly_bar_rects([0, 0], plot)[1].size.y == 0.0
+			and MainApp.weekly_bar_rects([], plot).is_empty(), "grafico: settimana nulla e serie vuota")
+
 
 func _test_city_details() -> void:
 	print("-- Dettagli città (issue #46) --")

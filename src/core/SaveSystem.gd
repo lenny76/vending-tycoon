@@ -217,6 +217,8 @@ static func validate_snapshot(data: Variant) -> Error:
 	var world: Variant = dict.get("world_version", GameData.LEGACY_WORLD)
 	if not _is_int(world) or int(world) not in [GameData.LEGACY_WORLD, GameData.CURRENT_WORLD]:
 		return ERR_FILE_CORRUPT
+	if dict.has("market_intel") and not _validate_market_intel(dict["market_intel"], int(world)):
+		return ERR_FILE_CORRUPT
 	var hq: Variant = dict.get("hq_site_id", "")
 	if not hq is String or (not hq.is_empty() and (int(world) != GameData.CURRENT_WORLD or not GameData.HQ_SITES.has(hq))):
 		return ERR_FILE_CORRUPT
@@ -252,6 +254,9 @@ static func _validate_location(entry: Variant) -> bool:
 	if typeof(loc.get("id", null)) != TYPE_STRING:
 		return false
 	if typeof(loc.get("unlocked", null)) != TYPE_BOOL:
+		return false
+	var prestige: Variant = loc.get("prestige", 50.0)
+	if not _is_finite(prestige) or float(prestige) < 0.0 or float(prestige) > 100.0:
 		return false
 	var c: Variant = loc.get("concessione", null)
 	if typeof(c) != TYPE_DICTIONARY:
@@ -363,6 +368,24 @@ static func _validate_priorities(pri: Variant) -> bool:
 		if typeof(loc_id) != TYPE_STRING:
 			return false
 		if typeof(d[loc_id]) != TYPE_STRING or String(d[loc_id]) not in ["high", "normal", "low"]:
+			return false
+	return true
+
+
+static func _validate_market_intel(intel: Variant, world: int) -> bool:
+	if not intel is Dictionary:
+		return false
+	var definitions := GameData.LOCATIONS
+	if world == GameData.CURRENT_WORLD:
+		definitions = GameData.LOCATIONS + GameData.EXPANDED_LOCATIONS
+	var ids := {}
+	for loc in definitions:
+		ids[loc["id"]] = true
+	for id in intel:
+		if not id is String or not ids.has(id):
+			return false
+		var expiry: Variant = intel[id]
+		if not _is_int(expiry) or expiry < 1 or (expiry is float and expiry >= 9223372036854775808.0):
 			return false
 	return true
 

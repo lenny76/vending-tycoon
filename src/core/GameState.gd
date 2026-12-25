@@ -90,7 +90,9 @@ const CityRhythm := preload("res://src/core/CityRhythm.gd")
 # Finestra mobile di location_finances: ultimi N giorni, giorno corrente incluso.
 const FINANCE_WINDOW_DAYS := 7
 const HQ_FINANCE_ID := "@sede"
-const OPERATING_COUNTERS := ["revenue", "resale", "stock_cost", "rent", "maintenance", "hq_cost"]
+const FINANCE_COLUMNS := ["revenue", "stock_cost", "rent", "maintenance"]
+const HIGH_PRICE_RATIO := 1.25
+const OPERATING_COUNTERS := ["revenue", "resale", "stock_cost", "rent", "maintenance", "hq_cost", "market_survey"]
 const INVESTMENT_COUNTERS := ["invest_machine", "invest_hq", "invest_vehicles",
 	"invest_staff", "invest_techs", "invest_contracts"]
 # Valori validi della priorità di consegna (v0.8.3), dall'ordine di scelta
@@ -137,6 +139,7 @@ var hq_technicians := 0
 var hq_machines := 0
 
 var locations: Array = []
+var market_intel: Dictionary = {}
 var log_lines: Array[String] = []
 
 # Priorità di consegna per locazione (v0.8.3): chiavi = id locazione, valori
@@ -220,6 +223,7 @@ func start_new_game(seed: int = 0) -> Error:
 	var previous_technicians := hq_technicians
 	var previous_machines := hq_machines
 	var previous_priorities: Dictionary = delivery_priorities.duplicate()
+	var previous_intel: Dictionary = market_intel.duplicate()
 	var previous_report: Dictionary = last_delivery_report.duplicate(true)
 	_reset_state()
 	self.seed = _resolve_seed(seed)
@@ -241,6 +245,7 @@ func start_new_game(seed: int = 0) -> Error:
 		hq_technicians = previous_technicians
 		hq_machines = previous_machines
 		delivery_priorities = previous_priorities
+		market_intel = previous_intel
 		last_delivery_report = previous_report
 		save_failed.emit(err)
 		return err
@@ -385,6 +390,7 @@ func _reset_state() -> void:
 	hq_technicians = 0
 	hq_machines = 0
 	delivery_priorities.clear()
+	market_intel.clear()
 	last_delivery_report = {}
 	log_lines.clear()
 	finanze_storico.clear()
@@ -415,6 +421,7 @@ func _build_snapshot() -> Dictionary:
 		locs.append({
 			"id": String(loc["id"]),
 			"unlocked": bool(loc["unlocked"]),
+			"prestige": float(loc["prestige"]),
 			"machines": machines,
 			"machine": machine,
 			"concessione": {
@@ -440,6 +447,7 @@ func _build_snapshot() -> Dictionary:
 		"hq_technicians": hq_technicians,
 		"hq_machines": hq_machines,
 		"locations": locs,
+		"market_intel": market_intel.duplicate(),
 		"finanze": _serialize_finanze(),
 		"priorita": _serialize_priorities(),
 		"log_lines": log_lines.duplicate(),
@@ -497,6 +505,7 @@ func _apply_snapshot(snapshot: Dictionary) -> void:
 			continue
 		var entry: Dictionary = saved[id]
 		loc["unlocked"] = bool(entry["unlocked"])
+		loc["prestige"] = float(entry.get("prestige", 50.0))
 		var c: Dictionary = loc["concessione"]
 		var ec: Dictionary = entry["concessione"]
 		c["attiva"] = bool(ec["attiva"])
@@ -532,6 +541,8 @@ func _apply_snapshot(snapshot: Dictionary) -> void:
 		log_lines.pop_front()
 	_apply_finanze(snapshot.get("finanze", null))
 	_apply_priorities(snapshot.get("priorita", null))
+	market_intel = snapshot.get("market_intel", {}).duplicate()
+	_prune_market_intel()
 	# Il consuntivo delle consegne vive solo in memoria (non si persiste):
 	# dopo un caricamento non c'è un giro di oggi da mostrare, e il primo
 	# advance_day lo riscrive.
@@ -591,6 +602,7 @@ func _init_locations() -> void:
 			"preferiti": loc["preferiti"],
 			"durata": int(loc["durata"]),
 			"unlocked": false,
+			"prestige": 50.0,
 			"machines": [],
 			"machine": null,
 			"max_machines": int(loc.get("max_machines", 1)),
@@ -876,7 +888,8 @@ func accounting_summary() -> Dictionary:
 		out.erase(key)
 	var income := float(out["revenue"]) + float(out["resale"])
 	var expenses := float(out["stock_cost"]) + float(out["rent"]) \
-			+ float(out["maintenance"]) + float(out["hq_cost"]) + investments
+			+ float(out["maintenance"]) + float(out["hq_cost"]) \
+			+ float(out["market_survey"]) + investments
 	var site: Dictionary = GameData.HQ_SITES.get(hq_site_id, {})
 	var residual := 0.0
 	if not site.is_empty():
@@ -917,13 +930,48 @@ func location_finances(id: String) -> Dictionary:
 		return out
 	var min_day: int = day - FINANCE_WINDOW_DAYS + 1
 	for r in finanze_storico[id]:
-		if int(r["day"]) < min_day:
+		if int(r["day"]) < min_day or int(r["day"]) > day:
 			continue
 		out["revenue"] = float(out["revenue"]) + float(r["revenue"])
 		out["stock_cost"] = float(out["stock_cost"]) + float(r["stock_cost"])
 		out["rent"] = float(out["rent"]) + float(r["rent"])
 		out["maintenance"] = float(out["maintenance"]) + float(r["maintenance"])
 	out["net"] = float(out["revenue"]) - float(out["stock_cost"]) - float(out["rent"]) - float(out["maintenance"])
+	return out
+
+
+# Giorni consecutivi, anche senza movimenti (compresi quelli prima dell'apertura).
+# Il conto sede registra il mantenimento in maintenance, mentre il carburante
+# resta in stock_cost insieme alle scorte.
+func _finance_rows(first_day: int, last_day: int) -> Array:
+	var rows: Array = []
+	for date in range(first_day, last_day + 1):
+		rows.append({"day": date, "revenue": 0.0, "stock_cost": 0.0, "rent": 0.0,
+			"maintenance": 0.0, "hq_cost": 0.0, "net": 0.0})
+	for id in finanze_storico:
+		for record in finanze_storico[id]:
+			var date := int(record["day"])
+			if date < first_day or date > last_day:
+				continue
+			var row: Dictionary = rows[date - first_day]
+			for key in FINANCE_COLUMNS:
+				var column := "hq_cost" if id == HQ_FINANCE_ID and key == "maintenance" else String(key)
+				row[column] += float(record[key])
+	for row in rows:
+		row["net"] = row["revenue"] - row["stock_cost"] - row["rent"] - row["maintenance"] - row["hq_cost"]
+	return rows
+
+
+func weekly_balance() -> Dictionary:
+	var rows := _finance_rows(day - FINANCE_WINDOW_DAYS + 1, day)
+	var out := {"days": rows, "revenue": 0.0, "stock_cost": 0.0, "rent": 0.0, "maintenance": 0.0,
+		"hq_cost": hq_cost_7d()}
+	for row in rows:
+		for key in FINANCE_COLUMNS:
+			out[key] += row[key]
+	out["fixed"] = out["rent"] + out["hq_cost"]
+	out["variable"] = out["stock_cost"] + out["maintenance"]
+	out["net"] = out["revenue"] - out["fixed"] - out["variable"]
 	return out
 
 
@@ -1588,6 +1636,7 @@ func advance_day() -> void:
 		_log("Bancarotta: la partita è terminata.")
 		return
 	day += 1
+	_prune_market_intel()
 	# Il giro automatico parte dalla sede al mattino, prima delle vendite:
 	# le scorte consegnate oggi sono disponibili per la giornata.
 	_auto_deliver()
@@ -1631,13 +1680,13 @@ func advance_day() -> void:
 			# Canone giornaliero: assegnato al giorno (costo ricorrente).
 			# Registrato solo se il canone viene pagato (vedi dopo la validazione).
 			rent_locs.append(loc)
-		if machine_count(String(loc["id"])) > 0:
-			var day_revenue := _simulate_location(loc)
-			revenue += day_revenue
-			if day_revenue > 0.0:
-				# Incassi: assegnati al giorno della vendita.
-				var rev_rec := _finance_record(String(loc["id"]))
-				rev_rec["revenue"] = float(rev_rec["revenue"]) + day_revenue
+		var day_revenue := _simulate_location(loc)
+		_update_location_prestige(loc, day_revenue)
+		revenue += day_revenue
+		if day_revenue > 0.0:
+			# Incassi: assegnati al giorno della vendita.
+			var rev_rec := _finance_record(String(loc["id"]))
+			rev_rec["revenue"] = float(rev_rec["revenue"]) + day_revenue
 		if day == scade_al:
 			c["scaduta"] = true
 			_log("Concessione scaduta: %s. Rinnova entro il giorno %d." \
@@ -1925,11 +1974,19 @@ func forecast_for_product(loc_id: String, product_id: String, on_day := -1) -> D
 
 func _machine_interest(loc: Dictionary, prod: Dictionary, machine: Dictionary, on_day: int) -> float:
 	var base := forecast_for_product(String(loc["id"]), String(machine["product_id"]), on_day)
-	var price := maxf(float(machine["price"]), 0.01)
-	var price_factor := clampf(pow(float(prod["price"]) / price, GameData.ELASTICITY), 0.2, 2.5)
+	var price_factor := _price_factor(prod, machine)
 	var cond_factor := 0.3 + 0.7 * (float(machine["condition"]) / 100.0)
 	# Usa la domanda prima del tetto: il bacino può alimentare più slot.
 	return float(base["interested"]) * price_factor * cond_factor
+
+
+func _price_ratio(prod: Dictionary, machine: Dictionary) -> float:
+	return maxf(float(machine["price"]), 0.01) / float(prod["price"])
+
+
+func _price_factor(prod: Dictionary, machine: Dictionary) -> float:
+	return clampf(pow(float(prod["price"]) / maxf(float(machine["price"]), 0.01),
+			GameData.ELASTICITY), 0.2, 2.5)
 
 
 # Stima con scorte/reputazione correnti, senza simulare guasti o variazioni
@@ -2004,6 +2061,82 @@ func location_product_demands(location_id: String, on_day := -1) -> Dictionary:
 	return out
 
 
+# --- Analisi di mercato ------------------------------------------------------
+
+func market_intel_cost(loc_id: String) -> float:
+	return 0.0 if _location(loc_id).is_empty() or has_market_intel(loc_id) else GameData.MARKET_SURVEY_COST
+
+
+func has_market_intel(loc_id: String, on_day := -1) -> bool:
+	var loc := _location(loc_id)
+	if loc.is_empty():
+		return false
+	var date := day if on_day < 0 else on_day
+	return bool(loc["unlocked"]) or reputation >= GameData.MARKET_INTEL_REP_FREE \
+			or (market_intel.has(loc_id) and date <= market_intel[loc_id])
+
+
+func buy_market_intel(loc_id: String) -> bool:
+	var cost := market_intel_cost(loc_id)
+	if bankrupt or cost <= 0.0 or cash < cost:
+		return false
+	var expiry := day + GameData.MARKET_INTEL_DAYS
+	_book_cash("market_survey", -cost)
+	market_intel[loc_id] = expiry
+	_log("Indagine di mercato: %s (-€%.2f), visibile fino al giorno %d." \
+			% [_location(loc_id)["name"], cost, expiry])
+	changed.emit()
+	return true
+
+
+func _prune_market_intel() -> void:
+	for id in market_intel.keys():
+		if market_intel[id] < day:
+			market_intel.erase(id)
+		else:
+			# Il parser JSON può restituire float a valore intero.
+			market_intel[id] = int(market_intel[id])
+
+
+func city_demand_board() -> Dictionary:
+	var products := {}
+	var districts := {}
+	var board := {"products": products, "locations": districts,
+		"potential": 0, "covered": 0, "uncovered": 0, "hidden_count": 0}
+	for product in GameData.PRODUCTS:
+		products[product["id"]] = {"name": product["name"], "potential": 0, "covered": 0,
+			"uncovered": 0, "hidden_locations": 0}
+	for loc in locations:
+		var id := String(loc["id"])
+		var known := has_market_intel(id)
+		var demands := location_product_demands(id)
+		var district := {"name": loc["name"], "tipo": loc["tipo"], "unlocked": loc["unlocked"],
+			"known": known, "total_potential": 0, "covered": 0, "uncovered": 0,
+			"demands": demands if known else {}}
+		districts[id] = district
+		if not known:
+			board["hidden_count"] += 1
+		for pid in demands:
+			var demand: Dictionary = demands[pid]
+			var total: Dictionary = products[pid]
+			var units := int(demand["sales"])
+			if not known:
+				if units > 0:
+					total["hidden_locations"] += 1
+				continue
+			var covered := units if int(demand["machines"]) > 0 else 0
+			total["potential"] += units
+			total["covered"] += covered
+			total["uncovered"] += units - covered
+			district["total_potential"] += units
+			district["covered"] += covered
+			district["uncovered"] += units - covered
+		board["potential"] += district["total_potential"]
+		board["covered"] += district["covered"]
+		board["uncovered"] += district["uncovered"]
+	return board
+
+
 # Il giorno 1 è lunedì. Le previsioni e le vendite effettive condividono
 # la stessa fonte; le vecchie locazioni mantengono il proprio equilibrio.
 func traffic_for_day(loc_id: String, on_day: int) -> int:
@@ -2022,11 +2155,155 @@ func city_activity(on_day: int, phase: int) -> Dictionary:
 
 func _traffic_for(loc: Dictionary, on_day: int) -> int:
 	var rhythm: Array = loc.get("ritmo", [])
-	if rhythm.is_empty():
-		return int(loc["traffic"])
-	var weekday := posmod(on_day - 1, 7)
-	var profile := maxi(0, weekday - 4)
-	return roundi(float(loc["traffic"]) * float(rhythm[profile]))
+	var rhythm_multiplier := 1.0
+	if not rhythm.is_empty():
+		var weekday := posmod(on_day - 1, 7)
+		rhythm_multiplier = float(rhythm[maxi(0, weekday - 4)])
+	return roundi(float(loc["traffic"]) * rhythm_multiplier \
+			* GameData.prestige_traffic_multiplier(float(loc["prestige"])))
+
+
+func location_prestige(loc_id: String) -> Dictionary:
+	var score := float(_location(loc_id).get("prestige", 50.0))
+	var multiplier := GameData.prestige_traffic_multiplier(score)
+	var label := "Basso" if score < 40.0 else ("Alto" if score >= 60.0 else "Neutro")
+	return {"score": score, "multiplier": multiplier, "delta_pct": roundi((multiplier - 1.0) * 100.0),
+		"label": label}
+
+
+# Solo concessioni operative; il voto fotografa il servizio dopo le vendite
+# ma prima delle riparazioni dei tecnici. Gli slot difettosi contano una volta
+# sola anche se hanno più problemi. Il sold-out è un disservizio locale,
+# indipendentemente dal bonus alla reputazione globale.
+func _update_location_prestige(loc: Dictionary, revenue: float) -> void:
+	var delta := -1.5
+	if revenue > 0.0:
+		var machines: Array = loc["machines"]
+		var preferred: Array = loc["preferiti"]
+		var covered := {}
+		var problems := 0
+		for machine in machines:
+			var pid := String(machine["product_id"])
+			var product := GameData.product_by_id(pid)
+			if product.is_empty() or bool(machine["broken"]) or int(machine["stock"]) == 0 \
+					or _price_ratio(product, machine) > HIGH_PRICE_RATIO:
+				problems += 1
+			elif preferred.has(pid):
+				covered[pid] = true
+		var coverage := float(covered.size()) / maxi(1, preferred.size())
+		delta = 0.5 + coverage if problems == 0 else -0.5 - float(problems) / machines.size()
+	loc["prestige"] = clampf(float(loc["prestige"]) + delta, 0.0, 100.0)
+
+
+# --- Gazzetta e decisioni ----------------------------------------------------
+
+func price_advice(loc_id: String, slot := 0) -> Dictionary:
+	var loc := _location(loc_id)
+	var machine := _machine_at(loc, slot)
+	var result := {"too_high": false, "ratio": 1.0, "text": ""}
+	if machine.is_empty():
+		return result
+	var product := GameData.product_by_id(String(machine["product_id"]))
+	if product.is_empty():
+		return result
+	var ratio := _price_ratio(product, machine)
+	result["ratio"] = ratio
+	if ratio > HIGH_PRICE_RATIO:
+		# Isola l'effetto del prezzo: stesso potenziale, senza scorte/usura.
+		var forecast := forecast_for_product(loc_id, String(product["id"]))
+		var at_price := mini(roundi(float(forecast["interested"]) * _price_factor(product, machine)),
+				GameData.MACHINE_DAILY_CAP)
+		if at_price < int(forecast["sales"]):
+			result["too_high"] = true
+			result["text"] = "%s: %s troppo caro (stima %d/%d)." \
+					% [loc["name"], product["name"], at_price, int(forecast["sales"])]
+	return result
+
+
+func pending_decisions() -> Array:
+	var out: Array = []
+	var can_install := false
+	for loc in locations:
+		if not bool(loc["unlocked"]):
+			continue
+		var id := String(loc["id"])
+		var name := String(loc["name"])
+		var concession: Dictionary = loc["concessione"]
+		var remaining := int(concession["scade_al"]) - day
+		if bool(concession["scaduta"]) or (bool(concession["attiva"]) and remaining < 0):
+			out.append(_decision("expired", id, "%s: rinnovo €%.2f." % [name, renew_cost(id)], 100))
+			continue
+		if not _concession_operates_on(loc, day):
+			continue
+		var machines: Array = loc["machines"]
+		can_install = can_install or machines.size() < _location_max_machines(loc)
+		var broken := false
+		var empty := false
+		var low_stock := false
+		for machine in machines:
+			broken = broken or bool(machine["broken"])
+			empty = empty or int(machine["stock"]) == 0
+			low_stock = low_stock or float(machine["stock"]) <= GameData.MACHINE_CAPACITY / 4.0
+		if broken:
+			out.append(_decision("broken", id, "%s: ripara il distributore." % name, 80))
+		elif empty:
+			out.append(_decision("empty", id, "%s: distributore vuoto." % name, 70))
+		elif remaining <= 3:
+			var when := "oggi" if remaining == 0 else ("domani" if remaining == 1 else "tra %d giorni" % remaining)
+			out.append(_decision("expiring", id, "%s: concessione in scadenza %s." % [name, when], 60))
+		elif low_stock:
+			out.append(_decision("low_stock", id, "%s: scorte basse." % name, 50))
+	var stall := stall_indicator()
+	if bool(stall["stuck"]):
+		out.append(_decision("stall", "", "Cassa in stallo: servono €%.2f." % float(stall["needed"]), 90))
+	if hq_machines > 0 and can_install:
+		out.append(_decision("warehouse", "", "Installa un distributore dal magazzino.", 40))
+	if not hq_site_id.is_empty() and mini(hq_staff, hq_vehicles) == 0:
+		out.append(_decision("hq_no_team", "", "Nessuna squadra consegne operativa.", 30))
+	out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		if a["priority"] != b["priority"]:
+			return a["priority"] > b["priority"]
+		return String(a["loc_id"]) < String(b["loc_id"]))
+	return out
+
+
+func _decision(kind: String, loc_id: String, text: String, priority: int) -> Dictionary:
+	return {"kind": kind, "loc_id": loc_id, "text": text, "priority": priority}
+
+
+func daily_briefing() -> Dictionary:
+	var date := day - 1
+	var result: Dictionary = _finance_rows(date, date)[0]
+	# Non stimare il venduto per prodotto: lo storico salva incassi aggregati
+	# per locazione e il prodotto/il prezzo corrente potrebbero essere diversi.
+	result.merge({"available": day > 1, "best": {}, "weakest": {},
+		"top_product": {}, "worst_product": {}, "notes": []})
+	if day <= 1:
+		return result
+	for loc in locations:
+		var id := String(loc["id"])
+		var revenue := 0.0
+		for record in finanze_storico.get(id, []):
+			if int(record["day"]) == date:
+				revenue += float(record["revenue"])
+		var entry := {"loc_id": id, "name": loc["name"], "revenue": revenue}
+		if revenue > float(result["best"].get("revenue", 0.0)):
+			result["best"] = entry
+		var machines: Array = loc["machines"]
+		if _concession_operates_on(loc, day) and not machines.is_empty():
+			if revenue < float(result["weakest"].get("revenue", INF)):
+				result["weakest"] = entry
+	for decision in pending_decisions():
+		result["notes"].append(decision["text"])
+	for loc in locations:
+		if not _concession_operates_on(loc, day):
+			continue
+		var id := String(loc["id"])
+		for slot in range(machine_count(id)):
+			var advice := price_advice(id, slot)
+			if bool(advice["too_high"]) and not result["notes"].has(advice["text"]):
+				result["notes"].append(advice["text"])
+	return result
 
 
 # --- Indicatore di stallo (v0.3.0, proposta sola-lettura) ----------------------

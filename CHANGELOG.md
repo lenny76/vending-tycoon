@@ -2,6 +2,12 @@
 
 Le novità e le correzioni rilevanti per chi gioca vengono raccolte sotto **In sviluppo** fino al prossimo rilascio. Al rilascio, le voci passano in una sezione con numero di versione e data.
 
+## In sviluppo
+
+- **Gazzetta del giorno, advisor e pendenti (issue #30):** nuovo pulsante «Gazzetta» con badge delle decisioni pendenti; il riepilogo dell'ultimo giorno mostra incassi, spese, margine, cliente migliore e da migliorare, note e un consiglio contestuale (es. prezzo troppo alto), con l'elenco cliccabile delle cose da fare prima del turno (scadenze, guasti, scorte, magazzino) e le ultime notizie. Badge delle decisioni pendenti anche su «Avanza giorno».
+- **Bacheca «Domanda della città» e indagine di mercato (issue #34):** nuova scheda Domanda nella vista Rete (barre per prodotto coperto/scoperto e dettaglio per luogo), chip «Dati» sulla mappa (Domanda / Scorte / Canoni / Usura) e indagine di mercato a pagamento (€40, valida 7 giorni) per svelare le stime dei lotti non ancora concessi (visibili gratis con reputazione alta).
+- **Prestigio dei quartieri e bilancio settimanale (issue #35):** ogni quartiere ha un prestigio 0–100 (servizio, guasti, sold-out, prezzo) che modula il traffico fino a ±12%, visibile su mappa e nel pannello; la scheda Contabilità mostra il bilancio degli ultimi 7 giorni (fissi vs variabili) con un grafico a barre disegnato via codice.
+
 ## 0.14 - 2026-12-25
 
 - **Nessun operatore senza furgone (issue #48):** il Capannone periferico ha ora 3 operatori (come i 3 furgoni); non si può assumere un operatore se non c'è un furgone libero e il modal della squadra spiega il motivo («Per assumere un altro operatore serve prima un furgone.»).

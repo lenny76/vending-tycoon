@@ -239,11 +239,10 @@ func _run() -> void:
 	var game = root.get_node("Game")
 
 	# --- Bando a offerta libera (v0.6.0): percorso completo via UI -----------
-	# Nel modal: la stima di domanda (vendite/giorno per prodotto preferito)
-	# e il range indicativo dell'offerta del rivale; l'offerta ESATTA del
-	# rivale non è mostrata (decisione v0.6.0).
-	if not _modal_has_text(app, "vendite/giorno"):
-		_finish("Il bando non mostra la stima di domanda (vendite/giorno).")
+	# Il bando nasconde le stime prima dell'indagine; resta visibile
+	# il range indicativo (non l'offerta esatta del concorrente).
+	if not _modal_has_text(app, "Domanda non analizzata") or _modal_has_text(app, "vendite/giorno"):
+		_finish("Il bando deve nascondere la stima di domanda non analizzata.")
 		return
 	if not _modal_has_text(app, "Offerta del concorrente: tra €"):
 		_finish("Il bando non mostra il range indicativo dell'offerta del concorrente.")
@@ -254,6 +253,8 @@ func _run() -> void:
 		return
 	var slider = sliders[0]
 	var cash_before_bid: float = game.cash
+	await process_frame
+	await process_frame
 	# Limite alto del range indicativo: il rivale (deterministico per giorno e
 	# locazione) non può superarlo, quindi un'offerta a range_max vince sempre.
 	var range_max := snappedf(float(game._location("station")["canone_base"]) * GameData.RIVAL_MAX, 0.5)
@@ -294,6 +295,8 @@ func _run() -> void:
 		_finish("Il bando riaperto non ha lo slider dell'offerta libera.")
 		return
 	slider = sliders[0]
+	await process_frame
+	await process_frame
 	slider.value = range_max
 	if not _click_button_containing(app.modal_panel, "Vinci il bando"):
 		_finish("Il pulsante del bando non è stato trovato (seconda offerta).")
@@ -761,13 +764,13 @@ func _run() -> void:
 				return
 		# Issue #43: anche le altre schede della Rete mantengono gerarchia e
 		# area touch in portrait.
-		for tab_name in ["Concessioni", "Sede", "Distributori", "Contabilità"]:
+		for tab_name in ["Concessioni", "Sede", "Distributori", "Contabilità", "Domanda"]:
 			if not _press_network_tab(app, tab_name):
 				_finish("In portrait la vista Rete non espone la scheda «%s» (issue #43)." % tab_name)
 				return
 			await process_frame
 			await process_frame
-			var tab_title := _modal_label_with(app, "La tua rete ·")
+			var tab_title := _modal_label_with(app, "Domanda della città" if tab_name == "Domanda" else "La tua rete ·")
 			if tab_title == null or tab_title.get_theme_font_size("font_size") != MainApp.MODAL_TITLE_SIZE:
 				_finish("In portrait il titolo della scheda %s deve restare a %d px (issue #43)." \
 						% [tab_name, MainApp.MODAL_TITLE_SIZE])
@@ -1097,13 +1100,13 @@ func _run() -> void:
 		var tab_btn := node as Button
 		if tab_btn.visible and tab_btn.has_meta("network_tab"):
 			net_tabs.append(tab_btn)
-	if net_tabs.size() != 5:
-		_finish("La vista Rete deve mostrare 5 schede (trovate %d)." % net_tabs.size())
+	if net_tabs.size() != 6:
+		_finish("La vista Rete deve mostrare 6 schede (trovate %d)." % net_tabs.size())
 		return
 	var tab_texts: Array[String] = []
 	for tab_btn in net_tabs:
 		tab_texts.append(tab_btn.text)
-	if tab_texts != ["Panoramica", "Concessioni", "Sede", "Distributori", "Contabilità"]:
+	if tab_texts != ["Panoramica", "Concessioni", "Sede", "Distributori", "Contabilità", "Domanda"]:
 		_finish("Schede della Rete mancanti o fuori ordine: %s." % str(tab_texts))
 		return
 	var active_tab_btn := _network_tab_button(app, "Panoramica")
@@ -1726,6 +1729,10 @@ func _run() -> void:
 		_finish("Dopo il test di Indietro la partita deve restare riprendibile (issue #42).")
 		return
 
+	var city_data_error: String = await _test_gazzetta_dati_citta(app, game)
+	if not city_data_error.is_empty():
+		_finish(city_data_error)
+		return
 	var ui_error: String = await _test_distributori_contabilita_previsione(app, game)
 	if not ui_error.is_empty():
 		_finish(ui_error)
@@ -1738,6 +1745,199 @@ func _run() -> void:
 
 
 # --- Helper -------------------------------------------------------------------
+
+func _test_gazzetta_dati_citta(app, game) -> String:
+	const CityMapScript := preload("res://src/map/CityMap.gd")
+	root.size = Vector2i(1280, 720)
+	app.seed_input.text = "12345"
+	app._start_new_game()
+	await process_frame
+	await process_frame
+	_click(app.btn_gazette.get_global_rect().get_center())
+	if not _modal_has_text(app, "La gazzetta arriva dopo il primo giorno di attività.") \
+			or app.next_day_badge.visible or app.gazette_badge.visible:
+		return "#30: la Gazzetta del giorno 1 non deve anticipare il riepilogo o mostrare badge vuoti."
+	app._hide_modal()
+	app._show_network()
+	app._on_network_tab_pressed(5)
+	await process_frame
+	await process_frame
+	var fit := _modal_fit_error(app, true)
+	if not fit.is_empty():
+		return "#34 desktop: " + fit
+	var board: Dictionary = game.city_demand_board()
+	for product in board["products"].values():
+		var details := "%s · potenziale %d · coperto %d · scoperto %d (%d lotti non analizzati)" % [
+			product["name"], product["potential"], product["covered"], product["uncovered"], product["hidden_locations"]]
+		if not _modal_has_text(app, details):
+			return "#34: prodotto non allineato alla bacheca del core: " + details
+	var row := _button_with_meta(app.modal_panel, "demand_location", "station")
+	if row == null or not "Domanda: ?" in row.text or "Potenziale 0" in row.text:
+		return "#34: un lotto non analizzato non deve risultare a domanda zero."
+	game.cash = 0.0
+	_click(row.get_global_rect().get_center())
+	var survey_text := "Indagine di mercato · €%.2f" % GameData.MARKET_SURVEY_COST
+	var survey := _find_button(app.modal_panel, survey_text)
+	if app.modal_loc_id != "station" or survey == null or not survey.disabled \
+			or not _modal_has_text(app, "Domanda non analizzata") or _modal_has_text(app, "vendite/giorno") \
+			or not _modal_has_text(app, "Prestigio: 50/100 (Neutro) · traffico +0%"):
+		return "#34/#35: clic dalla bacheca, nebbia, fondi o prestigio del bando incoerenti."
+	game.cash = 6000.0
+	app._on_district_clicked("station")
+	await process_frame
+	await process_frame
+	survey = _find_button(app.modal_panel, survey_text)
+	if survey == null or survey.disabled:
+		return "#34: con fondi sufficienti l'indagine dev'essere disponibile."
+	_click(survey.get_global_rect().get_center())
+	var expiry: int = game.day + GameData.MARKET_INTEL_DAYS
+	if not game.has_market_intel("station") or not is_equal_approx(game.cash, 6000.0 - GameData.MARKET_SURVEY_COST) \
+			or not _modal_has_text(app, "Indagine valida fino al giorno %d" % expiry) \
+			or _modal_has_text(app, "Domanda non analizzata") or not _modal_has_text(app, "vendite/giorno"):
+		return "#34: il clic deve registrare la spesa e rivelare le stime con la scadenza."
+	app._hide_modal()
+	var hq_bought: bool = game.buy_hq("hq_centro")
+	game.sign_agreement("factory")
+	game.sign_agreement("gym")
+	if not hq_bought or not game._location("factory")["unlocked"] or not game._location("gym")["unlocked"]:
+		return "Fixture Gazzetta: sede, fabbrica e palestra necessarie."
+	for lid in ["factory", "factory", "gym"]:
+		if not game.manage_warehouse("buy") or not game.buy_machine(lid):
+			return "Fixture Gazzetta: installazione distributore non riuscita."
+	game.set_product("factory", "coffee", 1)
+	game.restock("factory", 1)
+	game.restock("gym")
+	var day_before: int = game.day
+	app.next_day.pressed.emit()
+	if game.day != day_before + 1 or app.modal_panel.visible:
+		return "#30: Avanza giorno non deve aprire finestre o richiedere conferma."
+	game.set_price("factory", 3.0, 1)
+	game.machine_at("gym", 0)["broken"] = true
+	game.machine_at("gym", 0)["condition"] = 20.0
+	game._location("gym")["prestige"] = 75.0
+	game.changed.emit()
+	var pending: Array = game.pending_decisions()
+	if pending.is_empty() or app.next_day_badge.text != str(pending.size()) \
+			or app.gazette_badge.text != str(pending.size()) \
+			or not app.next_day_badge.visible or not app.gazette_badge.visible \
+			or not pending[0]["text"] in app.next_day.tooltip_text \
+			or not game.log_lines[-1] in app.btn_gazette.tooltip_text:
+		return "#30: badge e tooltip non seguono pendenti e notizie."
+	app.btn_gazette.pressed.emit()
+	await process_frame
+	await process_frame
+	fit = _modal_fit_error(app, true)
+	if not fit.is_empty():
+		return "#30 desktop: " + fit
+	var briefing: Dictionary = game.daily_briefing()
+	for line in ["Gazzetta del giorno", "Riepilogo · giorno %d" % briefing["day"],
+			"Incassi €%.2f · Scorte €%.2f · Canoni €%.2f" % [briefing["revenue"], briefing["stock_cost"], briefing["rent"]],
+			"Riparazioni €%.2f · Sede €%.2f" % [briefing["maintenance"], briefing["hq_cost"]],
+			"Margine: %+.2f €" % briefing["net"], "Pendenti prima del turno", "Ultime notizie", game.log_lines[-1]]:
+		if not _modal_has_text(app, line):
+			return "#30: riga mancante in Gazzetta: " + line
+	for pair in [["best", "Cliente migliore"], ["weakest", "Da migliorare"]]:
+		var client: Dictionary = briefing[pair[0]]
+		if not client.is_empty() and _find_button(app.modal_panel, "%s: %s (€%.2f)" % [
+				pair[1], client["name"], client["revenue"]]) == null:
+			return "#30: graduatoria clienti mancante."
+	var advice: Dictionary = game.price_advice("factory", 1)
+	var advisor := _button_with_meta(app.modal_panel, "price_advice_slot", 1)
+	if not advice["too_high"] or advisor == null or advisor.text != advice["text"]:
+		return "#30: il consiglio prezzo deve riflettere il core e riferirsi al secondo slot."
+	_click(advisor.get_global_rect().get_center())
+	if app.modal_panel.visible or not app.panel.visible or app.selected_loc_id != "factory" or app._selected_slot != 1:
+		return "#30: il consiglio prezzo non apre lo slot corretto."
+	app._hide_panel()
+	app.btn_gazette.pressed.emit()
+	await process_frame
+	await process_frame
+	var repair := _button_with_meta(app.modal_panel, "pending_kind", "broken")
+	if repair == null or repair.get_meta("pending_loc") != "gym":
+		return "#30: decisione di riparazione mancante."
+	_click(repair.get_global_rect().get_center())
+	var prestige: Dictionary = game.location_prestige("gym")
+	if app.modal_panel.visible or not app.panel.visible or app.selected_loc_id != "gym" \
+			or not _panel_has_text(app, "Prestigio: 75/100 (Alto) · traffico %+d%%" % prestige["delta_pct"]):
+		return "#30/#35: il pendente deve aprire il distributore e mostrare il suo prestigio."
+	app._hide_panel()
+
+	root.size = Vector2i(430, 930)
+	await process_frame
+	await process_frame
+	var vp: Rect2 = app.get_viewport_rect()
+	for button in [app.next_day, app.btn_gazette, app.gazette_badge, app.btn_menu]:
+		if not app.hud_top_band.get_global_rect().encloses(button.get_global_rect()) or not vp.encloses(button.get_global_rect()):
+			return "HUD portrait: azione o badge fuori barra."
+	for i in [1, 2, 3, 4, 0]:
+		var chip: Button = app.data_chips[i]
+		var bounds := chip.get_global_rect()
+		if bounds.size.y < 44 or not vp.encloses(bounds) or bounds.intersects(app.minimap_panel.get_global_rect()) \
+				or bounds.intersects(app.hud_top_band.get_global_rect()):
+			return "#34: chip Dati sovrapposto o fuori viewport."
+		_click(bounds.get_center())
+		await process_frame
+		if app.city_map.data_overlay != CityMapScript.DATA_MODES[i] or not chip.button_pressed \
+				or app.data_legend.text != MainApp.DATA_LEGENDS[i]:
+			return "#34: clic su Dati non seleziona strato o legenda."
+		if i == 1 and (app.city_map._overlay_values["school"] != -1.0 or app.city_map._overlay_values["station"] < 0.0):
+			return "#34: lo strato Domanda non rispetta la nebbia."
+		if i == 2 and app.city_map._overlay_values["gym"] != 2.0:
+			return "#34: lo strato Scorte non evidenzia il guasto."
+		if i == 4 and app.city_map._overlay_values["gym"] != 20.0:
+			return "#34: lo strato Usura non usa la condizione media."
+	app.btn_gazette.pressed.emit()
+	await process_frame
+	await process_frame
+	fit = _portrait_modal_error(app)
+	if not fit.is_empty():
+		return "#30 portrait: " + fit
+	app._show_network()
+	app._on_network_tab_pressed(5)
+	await process_frame
+	await process_frame
+	fit = _portrait_modal_error(app, true)
+	if not fit.is_empty():
+		return "#34 portrait: " + fit
+	board = game.city_demand_board()
+	row = _button_with_meta(app.modal_panel, "demand_location", "gym")
+	var district: Dictionary = board["locations"]["gym"]
+	if row == null or not ("Potenziale %d · Coperto %d · Scoperto %d" % [
+			district["total_potential"], district["covered"], district["uncovered"]]) in row.text:
+		return "#34: i totali della riga del luogo devono corrispondere al core."
+	_click(row.get_global_rect().get_center())
+	if app.modal_panel.visible or not app.panel.visible or app.selected_loc_id != "gym":
+		return "#34: una riga di lotto aperto deve portare al pannello macchina."
+	app._hide_panel()
+	app._show_network()
+	app._on_network_tab_pressed(4)
+	await process_frame
+	await process_frame
+	fit = _portrait_modal_error(app)
+	if not fit.is_empty():
+		return "#35 portrait: " + fit
+	var weekly: Dictionary = game.weekly_balance()
+	var chart := app.modal_panel.find_child("WeeklyBalanceChart", true, false) as Control
+	if chart == null or chart.get("days") != weekly["days"] or chart.size.y < 90.0 \
+			or not _modal_has_text(app, "Bilancio ultimi 7 giorni") \
+			or not _modal_has_text(app, "Entrate €%.2f · Costi fissi €%.2f · Costi variabili €%.2f" % [
+				weekly["revenue"], weekly["fixed"], weekly["variable"]]) \
+			or not _modal_has_text(app, "Netto settimanale: %+.2f €" % weekly["net"]) \
+			or not _modal_has_text(app, "Indagini di mercato €%.2f" % GameData.MARKET_SURVEY_COST):
+		return "#35: riepilogo e grafico non rappresentano il bilancio del core."
+	app._hide_modal()
+	root.size = Vector2i(1280, 720)
+	await process_frame
+	await process_frame
+	return ""
+
+
+func _button_with_meta(parent: Control, key: String, value: Variant) -> Button:
+	for node in parent.find_children("*", "Button", true, false):
+		if node.has_meta(key) and node.get_meta(key) == value:
+			return node as Button
+	return null
+
 
 func _test_distributori_contabilita_previsione(app, game) -> String:
 	app.seed_input.text = "12345"
@@ -1871,7 +2071,7 @@ func _test_distributori_contabilita_previsione(app, game) -> String:
 	for omitted in ["Rivendite/rimborsi €", "Riparazioni/manutenzione €", "Tecnici €"]:
 		if _modal_has_text(app, omitted):
 			return "#40: una voce a zero non è stata omessa: " + omitted
-	fit = _modal_fit_error(app)
+	fit = _modal_fit_error(app, true)
 	if not fit.is_empty():
 		return "#40 desktop: " + fit
 
@@ -2085,7 +2285,7 @@ func _machine_row(rows: Array[Button], lid: String, slot: int) -> Button:
 	return null
 
 
-func _portrait_modal_error(app) -> String:
+func _portrait_modal_error(app, allow_scroll := false) -> String:
 	var modal: Rect2 = app.modal_panel.get_global_rect()
 	var vp: Rect2 = app.get_viewport_rect()
 	if not vp.encloses(modal):
@@ -2095,7 +2295,7 @@ func _portrait_modal_error(app) -> String:
 		return "in portrait serve solo lo scroll di sicurezza esterno."
 	var scroll := scrolls[0] as ScrollContainer
 	var content := scroll.get_child(0) as Control
-	if content.get_combined_minimum_size().y > scroll.size.y + 2.0:
+	if not allow_scroll and content.get_combined_minimum_size().y > scroll.size.y + 2.0:
 		return "il contenuto tipico deve essere leggibile senza scorrere."
 	var titles := 0
 	var details := 0
@@ -2121,7 +2321,7 @@ func _portrait_modal_error(app) -> String:
 #  - il pannello resta 500×490 in desktop (non cresce per il contenuto);
 #  - il bordo inferiore dei figli del contenuto rientra nell'altezza interna
 #    del pannello (bounds reali, tolleranza 2 px: indipendente dai font).
-func _modal_fit_error(app) -> String:
+func _modal_fit_error(app, allow_scroll := false) -> String:
 	var modal: Control = app.modal_panel
 	if not modal.visible:
 		return "modal non visibile."
@@ -2129,10 +2329,12 @@ func _modal_fit_error(app) -> String:
 	for node in scrolls:
 		var sc := node as ScrollContainer
 		var inner := sc.get_child(0) as Control if sc.get_child_count() > 0 else null
-		if inner != null and inner.get_combined_minimum_size().y > sc.size.y + 8.0:
+		if allow_scroll and (sc.size.y < 90.0 or not modal.get_global_rect().encloses(sc.get_global_rect())):
+			return "area scorrevole troppo piccola o fuori pannello."
+		if not allow_scroll and inner != null and inner.get_combined_minimum_size().y > sc.size.y + 8.0:
 			return "ScrollContainer interno oltre l'altezza visibile (%.1f > %.1f + 8)." \
 					% [inner.get_combined_minimum_size().y, sc.size.y]
-	if not scrolls.is_empty():
+	if not allow_scroll and not scrolls.is_empty():
 		return "ScrollContainer annidato nel modal nel caso tipico (%d)." % scrolls.size()
 	if modal.size.y > 490.5:
 		return "il modal supera i 490 px di altezza (%.1f)." % modal.size.y
