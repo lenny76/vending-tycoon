@@ -45,6 +45,10 @@ extends SceneTree
 #     (issue #22), riga «Posti: fino a N distributori» in bando/accordo,
 #     conteggio totale distributori nella vista Rete e lista magazzino con
 #     k<max.
+#  9. Città viva (issue #18): propagazione di orario e transito alla mappa
+#     (_sync_city_clock → set_time_of_day/set_traffic), pop-up «+€» delle
+#     vendite (spawn/clear, locazione inesistente rifiutata) e furgone
+#     decorativo alla fermata delle consegne (show/clear_delivery_stops).
 #
 # Usa un percorso di salvataggio ISOLATO (univoco per run) e lo ripulisce a
 # fine test: non tocca i dati del giocatore.
@@ -1423,6 +1427,47 @@ func _run() -> void:
 		return
 	app._hide_modal()
 
+	# Città viva (issue #18): API di CityMap sulla scena reale. La Palestra
+	# ha un distributore installato (rimozione k=0 sopra), quindi i pop-up
+	# vendite e il furgone fermata devono registrarsi e azzerarsi.
+	if app.city_map == null:
+		_finish("Fixture issue #18: la mappa della città non è disponibile.")
+		return
+	app._sync_city_clock(true)
+	if app.city_map._traffic_by_id.is_empty():
+		_finish("_sync_city_clock deve propagare il transito alla mappa (issue #18).")
+		return
+	if int(app.city_map._day_minute) < 0:
+		_finish("_sync_city_clock deve propagare l'orario alla mappa (issue #18).")
+		return
+	if not app.city_map.spawn_sale_popup("gym", 12.5):
+		_finish("spawn_sale_popup sulla Palestra attiva deve avere successo (issue #18).")
+		return
+	if app.city_map._popups.size() != 1:
+		_finish("Il pop-up vendita deve essere registrato una sola volta (issue #18).")
+		return
+	if app.city_map.spawn_sale_popup("locazione_inesistente", 1.0):
+		_finish("spawn_sale_popup su una locazione inesistente deve fallire (issue #18).")
+		return
+	if app.city_map._popups.size() != 1:
+		_finish("Il pop-up rifiutato non deve cambiare il conteggio (issue #18).")
+		return
+	app.city_map.clear_popups()
+	if not app.city_map._popups.is_empty():
+		_finish("clear_popups deve svuotare i pop-up (issue #18).")
+		return
+	app.city_map.show_delivery_stops([{"id": "gym", "name": "Palestra", "units": 3}])
+	if app.city_map._stop_van_ids.size() != 1 or String(app.city_map._stop_van_ids[0]) != "gym":
+		_finish("show_delivery_stops deve registrare la fermata del furgone (issue #18).")
+		return
+	if float(app.city_map._stop_van_timer) <= 0.0:
+		_finish("Il furgone alla fermata deve restare visibile per STOP_VAN_TTL (issue #18).")
+		return
+	app.city_map.clear_delivery_stops()
+	if not app.city_map._stop_van_ids.is_empty() or float(app.city_map._stop_van_timer) != 0.0:
+		_finish("clear_delivery_stops deve azzerare fermate e timer (issue #18).")
+		return
+
 	_finish("")
 
 
@@ -1598,7 +1643,7 @@ func _finish(failure: String) -> void:
 		if FileAccess.file_exists(path):
 			DirAccess.remove_absolute(path)
 	if failure.is_empty():
-		print("OK: menu, asta a offerta libera (perdita minima + vittoria first-price, stima di domanda), rete, pannello distributore v0.4.1 (sezioni, scorte, acquisto a riempimento, spiegazioni, cambio prodotto con conferma), assenza del pulsante degli obiettivi e avanzamento sempre attivo, layout responsivo v0.6.0 (helper puri, clamp pannelli, resize live), navigazione mappa v0.8.1 (API camera pubblica + pinch/pan/tap touch nativi, niente ghost click, emulazioni ignorate) e multi-distributore issue #12/#21/#22 (slot, domanda coperta/non coperta, installazione gratuita dal magazzino, rimozione con ritorno in magazzino senza rimborso, conteggi rete) verificati tramite eventi GUI.")
+		print("OK: menu, asta a offerta libera (perdita minima + vittoria first-price, stima di domanda), rete, pannello distributore v0.4.1 (sezioni, scorte, acquisto a riempimento, spiegazioni, cambio prodotto con conferma), assenza del pulsante degli obiettivi e avanzamento sempre attivo, layout responsivo v0.6.0 (helper puri, clamp pannelli, resize live), navigazione mappa v0.8.1 (API camera pubblica + pinch/pan/tap touch nativi, niente ghost click, emulazioni ignorate), multi-distributore issue #12/#21/#22 (slot, domanda coperta/non coperta, installazione gratuita dal magazzino, rimozione con ritorno in magazzino senza rimborso, conteggi rete) e città viva issue #18 (orario/transito sulla mappa, pop-up «+€» vendite, furgone fermata consegne) verificati tramite eventi GUI.")
 		quit()
 	else:
 		push_error(failure)

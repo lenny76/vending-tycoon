@@ -53,7 +53,13 @@ extends SceneTree
 # 14. Snapshot di geometria (byte per byte): v1 (ROADS + 6 lotti legacy) e v2
 #     (24 blocchi, 24 lotti, fiume, ponti, viali, 3 lotti sede) invariati
 #     dall'introduzione delle zone.
+# 15. Helper puri «città viva» (issue #18): frame LED dei distributori, alpha
+#     della tinta serale (0 di giorno, smoothstep monotono fino a 0.42 a
+#     mezzanotte), pioggia deterministica per (seme, giorno) e visibilità dei
+#     passanti in funzione della quota di transito.
 # ---------------------------------------------------------------------------
+
+const CityMapScript := preload("res://src/map/CityMap.gd")
 
 var _failures := 0
 
@@ -74,6 +80,7 @@ func _init() -> void:
 	_test_v2_zone_blocchi()
 	_test_geometria_snapshot()
 	_test_v1_nuovi_id_assenti()
+	_test_citta_viva_helpers()
 	print("=== Fine test: %d fallimenti ===" % _failures)
 	quit(1 if _failures > 0 else 0)
 
@@ -780,6 +787,61 @@ func _test_v1_nuovi_id_assenti() -> void:
 	var bad := MapData.legacy_layout()
 	bad["districts"].append(_mk_district("stadium", Rect2(1, 1, 8, 8)))
 	_check(_has_error(bad, "id sconosciuto"), "v1: id 'stadium' nel layout legacy: errore 'id sconosciuto'")
+
+
+# Helper puri «città viva» (issue #18): funzioni statiche di CityMap,
+# verificabili senza scena né rendering.
+func _test_citta_viva_helpers() -> void:
+	print("-- Città viva: helper puri (issue #18) --")
+	# Frame LED: guasto > scorte basse (stock <= capacità/4, vuoto compreso) > attivo.
+	_check(CityMapScript.machine_led_frame({"broken": true, "stock": 40}) == 2,
+			"LED: distributore guasto => frame rosso (2)")
+	_check(CityMapScript.machine_led_frame({"broken": false, "stock": 0}) == 1,
+			"LED: distributore vuoto => frame giallo (1)")
+	_check(CityMapScript.machine_led_frame({"broken": false, "stock": 10}) == 1,
+			"LED: stock al limite 1/4 della capacità (10) => frame giallo (1)")
+	_check(CityMapScript.machine_led_frame({"broken": false, "stock": 11}) == 0,
+			"LED: stock sopra 1/4 della capacità (11) => frame verde (0)")
+	_check(CityMapScript.machine_led_frame({"broken": true, "stock": 0}) == 2,
+			"LED: il guasto ha la precedenza sulle scorte")
+	# Tinta serale: 0 di giorno, smoothstep monotono fino a 0.42 a mezzanotte.
+	_check(is_equal_approx(CityMapScript.time_tint_alpha(600), 0.0),
+			"Tinta: alle 10:00 (600) nessuna tinta serale")
+	_check(is_equal_approx(CityMapScript.time_tint_alpha(960), 0.0),
+			"Tinta: alle 16:00 (960) nessuna tinta serale")
+	_check(CityMapScript.time_tint_alpha(1440) > 0.3,
+			"Tinta: a mezzanotte (1440) alpha oltre 0.3 (atteso 0.42)")
+	var mono := true
+	var prev := -1.0
+	for m in range(960, 1441, 12):
+		var a := CityMapScript.time_tint_alpha(m)
+		if a < prev:
+			mono = false
+		prev = a
+	_check(mono, "Tinta: monotona non decrescente fra 960 e 1440 minuti")
+	# Pioggia deterministica: stesso (seme, giorno) => stesso esito; su 40
+	# giorni col seme 12345 devono comparire sia giorni di pioggia sia asciutti.
+	var rain_stable := true
+	var rain_trues := 0
+	for day in range(1, 41):
+		var r1 := CityMapScript.rain_on_day(12345, day)
+		var r2 := CityMapScript.rain_on_day(12345, day)
+		if r1 != r2:
+			rain_stable = false
+		if r1:
+			rain_trues += 1
+	_check(rain_stable, "Pioggia: deterministica (stesso seme e giorno => stesso esito)")
+	_check(rain_trues > 0 and rain_trues < 40,
+			"Pioggia: seme 12345 ha giorni piovosi e asciutti su 40 (%d piovosi)" % rain_trues)
+	# Visibilità passanti: al picco di transito tutti, a quota 0 resta il 25%.
+	_check(CityMapScript.crowd_visible(0.3, 1.0),
+			"Folla: seme 0.3 visibile a transito pieno (share 1.0)")
+	_check(not CityMapScript.crowd_visible(0.9, 0.0),
+			"Folla: seme 0.9 NON visibile a transito nullo (share 0.0)")
+	_check(CityMapScript.crowd_visible(0.2, 0.0),
+			"Folla: seme 0.2 visibile anche a transito nullo (base 25%)")
+	_check(CityMapScript.crowd_visible(0.99, 1.0),
+			"Folla: al picco (share 1.0) ogni seme < 1 è visibile")
 
 
 # --- Helper -------------------------------------------------------------------

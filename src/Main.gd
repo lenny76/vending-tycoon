@@ -1097,6 +1097,10 @@ func _enter_loaded_game() -> void:
 	playing = true
 	save_notice.hide()
 	menu_root.hide()
+	# «Città viva» (issue #18): un caricamento riparte dagli effetti puliti
+	# (niente pop-up o furgoni fermata di una partita precedente).
+	if city_map != null:
+		city_map.clear_effects()
 	_refresh_clock_buttons()
 	_sync_city_clock(true)
 
@@ -1130,6 +1134,10 @@ func _start_new_game() -> void:
 	playing = true
 	save_notice.hide()
 	menu_root.hide()
+	# «Città viva» (issue #18): nuova partita => effetti cosmetici azzerati
+	# (il rebuild del layout li ripulisce comunque se cambia il seme).
+	if city_map != null:
+		city_map.clear_effects()
 	_auto_elapsed = 0.0
 	_set_auto_day(false)
 
@@ -2967,6 +2975,15 @@ func _on_next_day() -> void:
 	var guasti_prima := _flag_guasti()
 	game.advance_day()
 	_sync_city_clock(true)
+	# «Città viva» (issue #18): pop-up «+€» sulle vendite del giorno appena
+	# registrato e furgone decorativo alla fermata del consuntivo consegne.
+	if city_map != null:
+		var rev_by_loc := _incassi_per_locazione_del_giorno()
+		for lid_p in rev_by_loc:
+			city_map.spawn_sale_popup(String(lid_p), float(rev_by_loc[lid_p]))
+		var stops_p: Array = game.last_delivery_report.get("stops", [])
+		if not stops_p.is_empty():
+			city_map.show_delivery_stops(stops_p)
 	if _qualcuno_e_rotto(guasti_prima):
 		_play_suono("guasto")
 	if _incassi_del_giorno() > 0.0:
@@ -3023,6 +3040,11 @@ func _sync_city_clock(force: bool = false) -> void:
 		return
 	var minute := CityRhythm.minute_at(_auto_elapsed / AUTO_DAY_SECONDS)
 	var phase := CityRhythm.phase_at(minute)
+	# «Città viva» (issue #18): orario del ciclo giorno/notte sulla mappa
+	# (guardia: _sync_city_clock può essere chiamato prima del _ready della
+	# mappa, es. dal menu iniziale).
+	if city_map != null:
+		city_map.set_time_of_day(minute, phase)
 	var forecast_day := int(game.day) + 1
 	if force or forecast_day != _city_activity_day or phase != _city_phase:
 		var traffic: Dictionary = game.city_activity(forecast_day, phase)
@@ -3036,6 +3058,8 @@ func _sync_city_clock(force: bool = false) -> void:
 		_city_phase = phase
 		_city_activity_day = forecast_day
 		city_activity_layer.setup(city_map._layout, traffic)
+		# Densità dei passanti legata al ritmo città (issue #18).
+		city_map.set_traffic(traffic)
 	if force or minute != _city_clock_minute:
 		_city_clock_minute = minute
 		@warning_ignore("integer_division")
@@ -3086,6 +3110,21 @@ func _incassi_del_giorno() -> float:
 			if int(r["day"]) == int(game.day):
 				tot += float(r["revenue"])
 	return tot
+
+
+# Come _incassi_del_giorno ma per locazione (solo quelle con revenue > 0):
+# serve a piazzare i pop-up «+€» sulla mappa (issue #18). Stessa fonte dei
+# record di _incassi_del_giorno, quindi stesso totale ripartito.
+func _incassi_per_locazione_del_giorno() -> Dictionary:
+	var out := {}
+	for loc_id in game.finanze_storico:
+		var tot := 0.0
+		for r in game.finanze_storico[loc_id]:
+			if int(r["day"]) == int(game.day):
+				tot += float(r["revenue"])
+		if tot > 0.0:
+			out[String(loc_id)] = tot
+	return out
 
 
 # --- Impostazioni audio (user://vending_settings.json) -----------------------

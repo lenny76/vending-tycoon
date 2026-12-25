@@ -78,6 +78,30 @@ const CITIZEN_FRAME_SIZE := Vector2(8, 8)
 const CITIZEN_CELL_SIZE := Vector2(64, 64)
 const MapLayerScript := preload("res://src/map/MapLayer.gd")
 
+# --- Asset «città viva» (issue #18) ------------------------------------------
+# Fogli a frame orizzontali 16×16, disegnati via codice nel layer _fx
+# (texture_filter NEAREST ereditato da CityMap): LED di stato del distributore,
+# pop-up «+€» delle vendite, acqua animata del fiume.
+const LED_SHEET := preload("res://assets/prototipi/led_stato.png")
+const LED_FRAME_SIZE := Vector2(16, 16)   # 3 frame 16×16: verde / giallo / rosso
+const LED_DRAW_SIZE := Vector2(7, 7)      # dimensione a schermo del LED sul pad
+# Colore dell'alone per ogni frame LED: verde attivo, giallo scorte, rosso guasto.
+const LED_COLS := [
+	Color8(90, 220, 120), Color8(240, 200, 80), Color8(255, 110, 100),
+]
+const POPUP_SHEET := preload("res://assets/ui/popup_plus_euro.png")
+const POPUP_FRAME_SIZE := Vector2(16, 16)  # 3 frame 16×16 del pop-up «+€»
+const WATER_SHEET := preload("res://assets/mappa/acqua_moderno.png")
+const WATER_FRAME_SIZE := Vector2(16, 16)  # 4 frame 16×16 dell'acqua animata
+# Testo del pop-up vendite (stesso verde «tutto a posto» di Main.COL_OK).
+const POPUP_COL := Color8(150, 220, 140)
+# Pop-up «+€» delle vendite: durata in secondi e dislivello di salita (px).
+const POPUP_TTL := 1.6
+const POPUP_RISE := 26.0
+# Furgone decorativo alla fermata delle consegne (solo cosmetico): secondi
+# di visibilità dopo show_delivery_stops.
+const STOP_VAN_TTL := 4.0
+
 # Palette urbana v2 (facciate dei blocchi decorativi, auto, alberi).
 const URBAN_COLS := [
 	Color8(96, 100, 110), Color8(120, 108, 92), Color8(88, 96, 108), Color8(110, 100, 110),
@@ -146,6 +170,41 @@ static func effective_zoom_min(vp_size: Vector2) -> float:
 	return minf(ZOOM_MIN, fit_zoom(vp_size))
 
 
+# --- Helper puri «città viva» (issue #18) ------------------------------------
+# Statici e puri come gli helper di adattamento: verificabili headless senza
+# scena (vedi tools/test_layout.gd e tools/test_interfaccia.gd).
+
+# Frame LED del distributore (foglio led_stato.png): 0 = verde attivo,
+# 1 = giallo scorte basse (stock <= 1/4 della capacità, vuoto compreso),
+# 2 = rosso guasto.
+static func machine_led_frame(m: Dictionary) -> int:
+	if bool(m.get("broken", false)):
+		return 2
+	if int(m.get("stock", 0)) <= int(GameData.MACHINE_CAPACITY / 4.0):
+		return 1
+	return 0
+
+
+# Alpha della tinta serale del ciclo giorno/notte: 0 fino alle 16:00 (960 min),
+# smoothstep fino a 0.42 a mezzanotte (1440 min). Monotona in [960, 1440].
+static func time_tint_alpha(minute: int) -> float:
+	var t := clampf((float(minute) - 960.0) / 480.0, 0.0, 1.0)
+	return 0.42 * t * t * (3.0 - 2.0 * t)
+
+
+# Pioggia deterministica per (seme di partita, giorno): circa un giorno su
+# quattro. Stesso input => stesso risultato, in ogni sessione.
+static func rain_on_day(seed_val: int, day: int) -> bool:
+	return absi(hash("%d:%d" % [seed_val, day])) % 4 == 0
+
+
+# Un passante è visibile se il suo seme casuale sta sotto la soglia della
+# quota di transito del quartiere (share in [0, 1]): al picco della folla
+# (share = 1) tutti sono visibili, a quota 0 resta il 25% di base.
+static func crowd_visible(crowd_seed: float, share: float) -> bool:
+	return crowd_seed < 0.25 + 0.75 * clampf(share, 0.0, 1.0)
+
+
 # --- Layer di disegno (v0.8.0) ------------------------------------------------
 # _static: geometria (rilasciata solo al rebuild). _fx: animati/eventi
 # (rilasciati a ogni frame da _process e dagli hover).
@@ -172,6 +231,21 @@ var _delivery_points: Array[Vector2] = []
 var _delivery_lengths: Array[float] = []
 var _delivery_total_len := 0.0
 var _delivery_progress := 0.0
+
+# --- Stato «città viva» (issue #18) -------------------------------------------
+# Orologio di animazione monotono (mai riavvolto): deriva nuvole, pioggia e
+# scorrimento dell'acqua. _day_minute/_day_phase: orario del ciclo giorno/
+# notte spinto da Main (_sync_city_clock). _traffic_by_id: transito per
+# locazione (CityRhythm) che regola la densità dei passanti. _popups: pop-up
+# «+€» delle vendite {pos, text, age}. _stop_van_ids/_stop_van_timer: fermate
+# delle consegne con furgone decorativo a tempo.
+var _anim_time := 0.0
+var _day_minute := 0
+var _day_phase := 0
+var _traffic_by_id: Dictionary = {}
+var _popups: Array = []
+var _stop_van_ids: Array[String] = []
+var _stop_van_timer := 0.0
 
 # pan
 var _dragging := false
@@ -244,6 +318,7 @@ func _rebuild_layout() -> void:
 	_fit_camera()
 	_build_lanes()
 	_seed_citizens()
+	clear_effects()  # nuova partita/caricamento: via pop-up e furgone fermata
 	_static.queue_redraw()
 	_fx.queue_redraw()
 
@@ -315,6 +390,88 @@ func _clear_delivery_state() -> void:
 func _request_fx_redraw() -> void:
 	if _fx != null and is_instance_valid(_fx):
 		_fx.queue_redraw()
+
+
+# --- API «città viva» (issue #18) ---------------------------------------------
+# Metodi idempotenti e null-safe come quelli del furgone: chiamabili prima del
+# _ready e con dati parziali senza effetti collaterali.
+
+# Orario del ciclo giorno/notte spinto da Main (_sync_city_clock): minuto
+# nell'intervallo [0, 1440] e fase CityRhythm. Niente avanzamento proprio.
+func set_time_of_day(minute: int, phase: int) -> void:
+	if minute == _day_minute and phase == _day_phase:
+		return
+	_day_minute = minute
+	_day_phase = phase
+	_request_fx_redraw()
+
+
+# Transito per locazione (dict id → passaggi della fase corrente, da
+# game.city_activity): regola la densità dei passanti visibili. Copia difensiva.
+func set_traffic(traffic: Dictionary) -> void:
+	if traffic == _traffic_by_id:
+		return
+	_traffic_by_id = traffic.duplicate()
+	_request_fx_redraw()
+
+
+# Pop-up «+€» fluttuante su una vendita: true se la locazione esiste, è
+# attiva e ha almeno un distributore (altrimenti il pop-up viene scartato).
+func spawn_sale_popup(location_id: String, amount: float) -> bool:
+	var d := _district_by_id(location_id)
+	if d.is_empty():
+		return false
+	var loc := _location_of(location_id)
+	if loc.is_empty():
+		return false
+	var machines: Array = _machines_of(loc)
+	if machines.is_empty():
+		return false
+	var pads: Array = MapData.pads_for_in(_layout, d, _max_machines_of(loc, machines))
+	var pad: Rect2 = _tile_rect(pads[0] if not pads.is_empty() else MapData.pad_for_in(_layout, d))
+	_popups.append({"pos": pad.get_center() + Vector2(0.0, -10.0), "text": "+€%.2f" % amount, "age": 0.0})
+	_request_fx_redraw()
+	return true
+
+
+func clear_popups() -> void:
+	if _popups.is_empty():
+		return
+	_popups.clear()
+	_request_fx_redraw()
+
+
+# Fermate del giro consegne (Array di dict {id, name, units} da
+# game.last_delivery_report["stops"]): il furgone decorativo appare alla
+# prima fermata valida per STOP_VAN_TTL secondi. Nessuna influenza sulla
+# simulazione (il percorso vero resta set_delivery_path/update_delivery).
+func show_delivery_stops(stops: Array) -> void:
+	_stop_van_ids.clear()
+	for s in stops:
+		if typeof(s) == TYPE_DICTIONARY:
+			# str() invece di String(): accetta qualunque Variant (id sempre
+			# String da GameState, ma la conversione diretta abortirebbe su
+			# tipi diversi) e mantiene la funzione davvero difensiva.
+			var sid := str((s as Dictionary).get("id", ""))
+			if not sid.is_empty():
+				_stop_van_ids.append(sid)
+	_stop_van_timer = STOP_VAN_TTL if not _stop_van_ids.is_empty() else 0.0
+	_request_fx_redraw()
+
+
+func clear_delivery_stops() -> void:
+	_stop_van_ids.clear()
+	_stop_van_timer = 0.0
+	_request_fx_redraw()
+
+
+# Azzera tutti gli effetti cosmetici (pop-up e furgone fermata): nuova
+# partita, caricamento e rebuild del layout.
+func clear_effects() -> void:
+	_popups.clear()
+	_stop_van_ids.clear()
+	_stop_van_timer = 0.0
+	_request_fx_redraw()
 
 
 # Posizione interpolata lungo la polilinea alla distanza cumulata `dist` (px).
@@ -404,7 +561,25 @@ func _seed_citizens() -> void:
 			"cool": 0.0,
 		}
 		c["pos"] = _citizen_pos(c)
+		# Quartiere più vicino e seme casuale proprio: la densità visibile
+		# dei passanti segue il transito del quartiere (issue #18).
+		c["district"] = _nearest_district_id(c["pos"])
+		c["crowd_seed"] = rng.randf()
 		_citizens.append(c)
+
+
+# Quartiere il cui lotto è più vicino al punto mondo `p` (distanza punto-
+# rettangolo): serve per legare ogni passante al transito del suo quartiere.
+func _nearest_district_id(p: Vector2) -> String:
+	var best := ""
+	var best_d := INF
+	for d in _layout.get("districts", []):
+		var lot := _tile_rect(d["rect"])
+		var dist := p.distance_squared_to(p.clamp(lot.position, lot.end))
+		if dist < best_d:
+			best_d = dist
+			best = String(d["id"])
+	return best
 
 
 func _citizen_pos(c: Dictionary) -> Vector2:
@@ -466,6 +641,15 @@ func _crossed_between(a: float, b: float, x: float) -> bool:
 func _process(delta: float) -> void:
 	if not _fit_done:
 		_fit_camera()
+	_anim_time += delta
+	if not _popups.is_empty():
+		for p in _popups:
+			p["age"] = float(p["age"]) + delta
+		_popups = _popups.filter(func(p): return float(p["age"]) < POPUP_TTL)
+	if _stop_van_timer > 0.0:
+		_stop_van_timer = maxf(0.0, _stop_van_timer - delta)
+		if _stop_van_timer == 0.0:
+			_stop_van_ids.clear()
 	_walk_clock = fmod(_walk_clock + delta, 1.0)
 	_move_citizens(delta)
 	# Solo il layer dinamico: la geometria statica resta in memoria finché
@@ -1260,12 +1444,21 @@ func _draw_bridge_rails(c: CanvasItem, rect: Rect2) -> void:
 func _draw_fx_content(c: CanvasItem) -> void:
 	if _layout_wv == 2:
 		_draw_water_shimmer(c)
-	# Pad + distributori
+	# Tinta serale del ciclo giorno/notte (sopra al mondo, sotto a tutto il
+	# resto): le insegne si accendono dopo, nel disegno dei quartieri.
+	_draw_time_tint(c)
+	# Ombre di nuvole in movimento.
+	_draw_cloud_shadows(c)
+	# Pad + distributori (con LED di stato)
 	for d in _layout.get("districts", []):
 		_draw_pad_and_machine(c, d)
-	# Cittadini
+	# Pop-up «+€» delle vendite
+	_draw_popups(c)
+	# Cittadini (densità legata al ritmo città)
 	_draw_citizens(c)
-	# Nomi dei quartieri + overlay blocco
+	# Pioggia deterministica nei giorni piovosi
+	_draw_rain(c)
+	# Nomi dei quartieri + overlay blocco (insegne illuminate di notte)
 	for d in _layout.get("districts", []):
 		_draw_district_label(c, d)
 	# Avvisi sopra gli overlay dei quartieri, vicino al distributore.
@@ -1279,10 +1472,13 @@ func _draw_fx_content(c: CanvasItem) -> void:
 		c.draw_rect(_tile_rect(_hover["rect"]), MapData.COL["highlight"], false, 3.0)
 	# Furgone e percorso delle consegne (sempre visibile, anche a zoom città)
 	_draw_delivery(c)
+	# Furgone decorativo alla fermata delle consegne (solo cosmetico).
+	_draw_stop_van(c)
 
 
 # Riflessi dell'acqua v2: tratti chiari che derivano lentamente lungo il
-# fiume (cosmetico, deterministico dal clock di camminata).
+# fiume (cosmetico, deterministico dal clock di camminata) + tessere del
+# foglio acqua_moderno (4 frame) che scorrono in orizzontale.
 func _draw_water_shimmer(c: CanvasItem) -> void:
 	var river := _tile_rect(_layout.get("river"))
 	var rng := RandomNumberGenerator.new()
@@ -1294,6 +1490,106 @@ func _draw_water_shimmer(c: CanvasItem) -> void:
 		var speed := 20.0 + phase * 24.0
 		var xx := fmod(rng.randf() * river.size.x + _walk_clock * speed, river.size.x - 16.0)
 		c.draw_rect(Rect2(river.position.x + xx, yy, 10.0 + phase * 8.0, 2.0), col)
+	# Tessere animate del foglio acqua (issue #18): posizioni deterministiche
+	# dal seme di partita, frame che scorrono col clock, deriva lenta in X.
+	var frame := int(_walk_clock * 5.0) % 4
+	var rng2 := RandomNumberGenerator.new()
+	rng2.seed = 60000 + int(game.seed)
+	for i in range(36):
+		var ph := rng2.randf()
+		var yy := rng2.randf_range(river.position.y, maxf(river.position.y, river.end.y - 16.0))
+		var spd := 14.0 + ph * 18.0
+		var xx := fmod(rng2.randf() * maxf(1.0, river.size.x - 16.0) + _anim_time * spd, maxf(1.0, river.size.x - 16.0))
+		var src := Rect2(Vector2(((frame + i) % 4) * WATER_FRAME_SIZE.x, 0), WATER_FRAME_SIZE)
+		c.draw_texture_rect_region(WATER_SHEET, Rect2(Vector2(river.position.x + xx, yy), WATER_FRAME_SIZE), src, Color(1, 1, 1, 0.85))
+
+
+# Tinta serale del ciclo giorno/notte (issue #18): rettangolo scuro-su-blu
+# su tutto il mondo attivo; l'alpha cresce dalle 16:00 (vedi time_tint_alpha).
+func _draw_time_tint(c: CanvasItem) -> void:
+	var a := time_tint_alpha(_day_minute)
+	if a <= 0.0:
+		return
+	c.draw_rect(Rect2(0, 0, _layout_world_w(), _layout_world_h()), Color(0.07, 0.09, 0.20, a))
+
+
+# Ombre di nuvole (issue #18): tre masse di cerchi sovrapposti che derivano
+# lentamente in X e rientrano dal lato opposto. Deterministiche per frame
+# (nessun RNG: solo _anim_time), alfa bassissimo — abbuiano, non oscurano.
+func _draw_cloud_shadows(c: CanvasItem) -> void:
+	var ww := _layout_world_w()
+	var wh := _layout_world_h()
+	for i in range(3):
+		var base_x := ww * 0.35 * float(i) + 400.0 * float(i)
+		var x := fposmod(base_x + _anim_time * (9.0 + 3.0 * float(i)), ww + 720.0) - 360.0
+		var c0 := Vector2(x, wh * (0.22 + 0.26 * float(i)))
+		var col := Color(0.02, 0.04, 0.08, 0.06)
+		c.draw_circle(c0, 150.0, col)
+		c.draw_circle(c0 + Vector2(120.0, -30.0), 120.0, col)
+		c.draw_circle(c0 + Vector2(-130.0, 25.0), 125.0, col)
+		c.draw_circle(c0 + Vector2(40.0, 60.0), 100.0, col)
+
+
+# Pioggia deterministica (issue #18): solo nei giorni di rain_on_day, tratti
+# obliqui dentro la vista corrente, posizioni stabili per drop e caduta in
+# loop con _anim_time. Cosmetica: nessun effetto sulla simulazione.
+func _draw_rain(c: CanvasItem) -> void:
+	if not rain_on_day(int(game.seed), int(game.day)):
+		return
+	var vp := get_viewport().get_visible_rect().size
+	var z := maxf(camera.zoom.x, 0.01) if camera != null else 1.0
+	var view := Rect2(camera.position - vp / (2.0 * z), vp / z).grow(20.0)
+	var col := Color(0.68, 0.80, 0.95, 0.28)
+	for i in range(70):
+		var h1 := float(absi(hash("rain_x_%d" % i)) % 1000) / 1000.0
+		var h2 := float(absi(hash("rain_y_%d" % i)) % 1000) / 1000.0
+		var speed := 260.0 + 120.0 * h1
+		var x := view.position.x + fposmod(h1 * view.size.x + _anim_time * 60.0, view.size.x)
+		var y := view.position.y + fposmod(h2 * view.size.y + _anim_time * speed, view.size.y)
+		c.draw_line(Vector2(x, y), Vector2(x - 3.0, y + 9.0), col, 1.0)
+
+
+# Pop-up «+€» delle vendite (issue #18): il frame del foglio cambia con la
+# vita del pop-up, il testo sale con ease-out e sfuma dopo il 60% della TTL.
+func _draw_popups(c: CanvasItem) -> void:
+	if _popups.is_empty():
+		return
+	var font := ThemeDB.fallback_font
+	for p in _popups:
+		var tt := clampf(float(p["age"]) / POPUP_TTL, 0.0, 1.0)
+		var ease_t := 1.0 - pow(1.0 - tt, 2.0)
+		var alpha := 1.0 if tt < 0.6 else clampf(1.0 - (tt - 0.6) / 0.4, 0.0, 1.0)
+		var pos: Vector2 = p["pos"] - Vector2(0.0, POPUP_RISE * ease_t)
+		var frame := clampi(int(tt * 3.0), 0, 2)
+		var src := Rect2(Vector2(frame * POPUP_FRAME_SIZE.x, 0), POPUP_FRAME_SIZE)
+		c.draw_texture_rect_region(POPUP_SHEET, Rect2(pos + Vector2(-20.0, -8.0), POPUP_FRAME_SIZE), src, Color(1, 1, 1, alpha))
+		var txt := String(p["text"])
+		c.draw_string(font, pos + Vector2(-2.0, 4.0) + Vector2(1, 1), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0, 0, 0, 0.7 * alpha))
+		c.draw_string(font, pos + Vector2(-2.0, 4.0), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(POPUP_COL.r, POPUP_COL.g, POPUP_COL.b, alpha))
+
+
+# Furgone decorativo alla prima fermata valida delle consegne (issue #18):
+# stesso sprite del furgone reale, ombra inclusa. Puramente cosmetico: non
+# tocca percorso, avanzamento né scomputi del giro automatico.
+func _draw_stop_van(c: CanvasItem) -> void:
+	if _stop_van_timer <= 0.0 or _stop_van_ids.is_empty():
+		return
+	for sid in _stop_van_ids:
+		var d := _district_by_id(sid)
+		if d.is_empty():
+			continue
+		var loc := _location_of(sid)
+		if loc.is_empty():
+			continue
+		var machines: Array = _machines_of(loc)
+		if machines.is_empty():
+			continue
+		var pads: Array = MapData.pads_for_in(_layout, d, _max_machines_of(loc, machines))
+		var pad: Rect2 = _tile_rect(pads[0] if not pads.is_empty() else MapData.pad_for_in(_layout, d))
+		var pos := pad.position + Vector2(-14.0, pad.size.y * 0.5)
+		c.draw_rect(Rect2(pos + Vector2(2.0, 3.0), Vector2(16.0, 8.0)), Color(0.05, 0.08, 0.12, 0.55))
+		_draw_van(c, pos, _delivery_accent(), 1.0)
+		return
 
 
 func _draw_pad_and_machine(c: CanvasItem, d: Dictionary) -> void:
@@ -1346,6 +1642,26 @@ func _draw_machine(c: CanvasItem, pad: Rect2, m: Dictionary) -> void:
 	var chip := Rect2(top_left + Vector2(24.0, 0.0), Vector2(8.0, 8.0))
 	c.draw_rect(chip, Color8(18, 20, 26))
 	c.draw_rect(chip.grow(-1.0), pcol)
+
+	# LED di stato (issue #18): verde pulsante / giallo scorte basse / rosso
+	# lampeggiante, con alone. Angolo alto-sinistro dello sprite (il chip
+	# prodotto occupa l'angolo alto-destro).
+	var led := machine_led_frame(m)
+	var lcol: Color = LED_COLS[led]
+	var led_rect := Rect2(top_left + Vector2(5.0, 4.0), LED_DRAW_SIZE)
+	var blink := fmod(_walk_clock * 2.0, 1.0) < 0.6
+	var pulse := 0.5 + 0.5 * sin(_walk_clock * TAU)
+	var glow_a := 0.20
+	var led_alpha := 1.0
+	if led == 0:
+		glow_a = 0.16 + 0.14 * pulse
+		led_alpha = 0.75 + 0.25 * pulse
+	elif led == 2:
+		glow_a = 0.28 if blink else 0.08
+		led_alpha = 1.0 if blink else 0.35
+	c.draw_rect(led_rect.grow(2.5), Color(lcol.r, lcol.g, lcol.b, glow_a))
+	var led_src := Rect2(Vector2(led * LED_FRAME_SIZE.x, 0), LED_FRAME_SIZE)
+	c.draw_texture_rect_region(LED_SHEET, led_rect, led_src, Color(1, 1, 1, led_alpha))
 
 	var frac := clampf(float(m["stock"]) / float(GameData.MACHINE_CAPACITY), 0.0, 1.0)
 	var bar := Rect2(top_left + Vector2(3, 32), Vector2(26, 4))
@@ -1454,7 +1770,18 @@ func _draw_machine_alert(c: CanvasItem, d: Dictionary) -> void:
 
 
 func _draw_citizens(c: CanvasItem) -> void:
+	# Densità legata al ritmo città (issue #18): con transito noto ogni
+	# passante è visibile con probabilità crowd_visible(seme, quota del suo
+	# quartiere); senza dati di transito la folla è tutta visibile (comportamento
+	# storico).
+	var max_t := 0.0
+	for v in _traffic_by_id.values():
+		max_t = maxf(max_t, float(v))
 	for ct in _citizens:
+		if max_t > 0.0:
+			var share := float(_traffic_by_id.get(String(ct.get("district", "")), 0)) / max_t
+			if not crowd_visible(float(ct.get("crowd_seed", 0.0)), share):
+				continue
 		var center: Vector2 = ct["pos"]
 		var frame := int((_walk_clock + float(ct["walk_offset"])) * 8.0) % 2
 		var source := Rect2(Vector2(frame * CITIZEN_CELL_SIZE.x, 0), CITIZEN_CELL_SIZE)
@@ -1521,6 +1848,12 @@ func _draw_district_label(c: CanvasItem, d: Dictionary) -> void:
 			c.draw_texture_rect_region(DISTRICT_SIGN_SHEET, Rect2(sign_pos, DISTRICT_SIGN_SIZE), source)
 		else:
 			_draw_procedural_sign(c, String(d["id"]), sign_pos, col)
+		# Insegna illuminata di notte (issue #18): alone del colore del
+		# quartiere sopra la tinta serale, alpha proporzionale alla notte.
+		if time_tint_alpha(_day_minute) > 0.1:
+			var night := time_tint_alpha(_day_minute) / 0.42
+			c.draw_rect(Rect2(sign_pos - Vector2(3, 3), DISTRICT_SIGN_SIZE + Vector2(6, 6)),
+					Color(col.r, col.g, col.b, 0.22 * night))
 	if locked or expired:
 		_draw_district_marker(c, (pos + Vector2(0, -11)).floor(), locked)
 		pos.x += marker_width
@@ -1615,6 +1948,11 @@ func _draw_hq_site(c: CanvasItem, site: Dictionary, owned: bool) -> void:
 	else:
 		_draw_hq_available(c, lot, accent)
 	_draw_hq_label(c, lot, sid, accent, owned)
+	# Insegne della sede illuminate di notte (issue #18): alone dell'accento
+	# del lotto, stesso linguaggio delle insegne dei quartieri.
+	if time_tint_alpha(_day_minute) > 0.1:
+		var night := time_tint_alpha(_day_minute) / 0.42
+		c.draw_rect(lot.grow(2.0), Color(accent.r, accent.g, accent.b, 0.22 * night))
 
 
 # Lotto libero: terreno compatto scuro + bordo tratteggiato giallo (stesso
