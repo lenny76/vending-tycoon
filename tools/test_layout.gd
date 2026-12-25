@@ -901,6 +901,12 @@ func _test_citta_viva_helpers() -> void:
 			mono = false
 		prev = a
 	_check(mono, "Tinta: monotona non decrescente fra 960 e 1440 minuti")
+	_check(CityMapScript.sign_lights_enabled([]),
+			"Insegne: accese con calendario neutro (#31)")
+	_check(CityMapScript.sign_lights_enabled([{"id": "rain"}, {"id": "crisis"}]),
+			"Insegne: pioggia e ciclo economico non spengono le luci (#31)")
+	_check(not CityMapScript.sign_lights_enabled([{"id": "boom"}, {"id": "blackout"}]),
+			"Insegne: il blackout spegne le luci anche insieme a un ciclo (#31)")
 	# Pioggia deterministica: stesso (seme, giorno) => stesso esito; su 40
 	# giorni col seme 12345 devono comparire sia giorni di pioggia sia asciutti.
 	var rain_stable := true

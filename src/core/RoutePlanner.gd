@@ -80,8 +80,10 @@ static func build_config(layout: Dictionary, game: Node, options: Dictionary = {
 		return String(a.get("id", "")) < String(b.get("id", ""))
 	)
 
+	# Il turno è una proiezione: ritmo medio settimanale, eventi di domani.
+	var mods: Dictionary = game.event_modifiers(int(game.get("day")) + 1) if game.has_method("event_modifiers") else {}
 	for loc in order:
-		var entry := _client_from_location(loc, layout, road_graph, used_nodes)
+		var entry := _client_from_location(loc, layout, road_graph, used_nodes, mods)
 		if entry.is_empty():
 			continue
 		clients.append(entry["client"])
@@ -124,7 +126,7 @@ static func _hq_rect(site_id: String, hq_sites: Array) -> Rect2:
 	return Rect2()
 
 
-static func _client_from_location(loc: Dictionary, layout: Dictionary, road_graph: Dictionary, used_nodes: Dictionary) -> Dictionary:
+static func _client_from_location(loc: Dictionary, layout: Dictionary, road_graph: Dictionary, used_nodes: Dictionary, mods: Dictionary = {}) -> Dictionary:
 	var id := String(loc.get("id", ""))
 	if id.is_empty() or not bool(loc.get("unlocked", false)):
 		return {}
@@ -154,7 +156,7 @@ static func _client_from_location(loc: Dictionary, layout: Dictionary, road_grap
 	var product_id := String(machine.get("product_id", ""))
 	var prod := GameData.product_by_id(product_id)
 	var price := float(machine.get("price", prod.get("price", 0.0)))
-	var demand := _estimate_demand(loc, product_id, price)
+	var demand := _estimate_demand(loc, product_id, price, mods)
 	var client := {
 		"id": id,
 		"node": node,
@@ -170,10 +172,11 @@ static func _client_from_location(loc: Dictionary, layout: Dictionary, road_grap
 # pura e riproducibile) e comprime la domanda giornaliera nel turno di 2 ore:
 #   daily = traffic * ritmo_settimanale * appeal_prodotto * elasticita_prezzo
 #           * CONVERSION * (PREFERRED_BONUS se prodotto preferito)
+#           * prestigio * modificatori del giorno di previsione
 #   demand = clamp(round(daily / TRIAL_SALES_TICKS), 1, MACHINE_DAILY_CAP)
 # Valori tipici (stazione/caffe', 120 passaggi): ~4 unita' per tick, in linea
 # con i default di DeliveryTrial, cosi' le consegne risultano utili e sensate.
-static func _estimate_demand(loc: Dictionary, product_id: String, price: float) -> int:
+static func _estimate_demand(loc: Dictionary, product_id: String, price: float, mods: Dictionary = {}) -> int:
 	var prod := GameData.product_by_id(product_id)
 	var appeal := float(prod.get("appeal", 1.0))
 	var list_price := float(prod.get("price", price))
@@ -187,6 +190,10 @@ static func _estimate_demand(loc: Dictionary, product_id: String, price: float) 
 	# Issue #35: stesso moltiplicatore di prestigio applicato da _traffic_for
 	# (i loc del layout non hanno ancora "prestige": 50 = neutro).
 	daily *= GameData.prestige_traffic_multiplier(float(loc.get("prestige", 50.0)))
+	daily *= float(mods.get("traffic_mult", 1.0)) \
+			* float(mods.get("loc_traffic_mult", {}).get(loc.get("id", ""), 1.0)) \
+			* float(mods.get("product_mult", {}).get(product_id, 1.0)) \
+			* float(mods.get("price_factor_mult", 1.0))
 	# Issue #38: la domanda per tick è limitata dal tetto GIORNALIERO di
 	# vendite (MACHINE_DAILY_CAP), non dalla capienza delle scorte.
 	return clampi(int(round(daily / float(TRIAL_SALES_TICKS))), 1, GameData.MACHINE_DAILY_CAP)

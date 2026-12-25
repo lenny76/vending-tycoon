@@ -186,6 +186,14 @@ var hud_top_band: PanelContainer
 var hud_top_v: VBoxContainer
 var hud_top_actions: HBoxContainer
 var hud_notices: VBoxContainer
+const CITY_EVENT_TINT := Color8(255, 202, 117)
+const CITY_CYCLE_TINT := Color8(130, 219, 232)
+var city_events_band: PanelContainer
+var city_events_label: RichTextLabel
+var _city_events_day := -1
+var _city_events_seed := 0
+var _city_events_active := false
+var _city_events_tomorrow := PackedStringArray()
 var btn_network: Button
 var btn_menu: Button
 var log_panel: PanelContainer
@@ -633,6 +641,25 @@ func _build_hud() -> void:
 	city_clock_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	clock_row.add_child(city_clock_label)
 	city_clock_band.add_child(clock_row)
+	city_events_band = PanelContainer.new()
+	city_events_band.mouse_filter = Control.MOUSE_FILTER_PASS
+	var events_bg := StyleBoxFlat.new()
+	events_bg.bg_color = Color8(21, 28, 38)
+	events_bg.set_corner_radius_all(3)
+	events_bg.content_margin_left = 7
+	events_bg.content_margin_right = 7
+	events_bg.content_margin_top = 3
+	events_bg.content_margin_bottom = 3
+	city_events_band.add_theme_stylebox_override("panel", events_bg)
+	city_events_label = RichTextLabel.new()
+	city_events_label.add_theme_font_size_override("normal_font_size", 13)
+	city_events_label.fit_content = true
+	city_events_label.scroll_active = false
+	city_events_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	city_events_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	city_events_band.add_child(city_events_label)
+	city_events_band.hide()
+	hud_notices.add_child(city_events_band)
 	guide_label = _label("", 15)
 	save_notice = _label("", 14)
 	for notice in [guide_label, save_notice]:
@@ -1729,8 +1756,8 @@ func _build_machine_ui(vbox: VBoxContainer, loc: Dictionary, m: Dictionary, slot
 	# dealloca subito. Lo stato si rilegge dal core al momento del rebuild.
 	var stock := int(game.machine_at(lid, slot).get("stock", 0))
 	var missing := GameData.MACHINE_CAPACITY - stock
-	var unit_cost := float(prod["cost"])
-	var total := float(missing) * unit_cost
+	var unit_cost: float = game.stock_unit_cost(prod, game.day)
+	var total: float = game.stock_purchase_cost(prod, missing, game.day)
 
 	# --- Passo 1: prodotto ---------------------------------------------------
 	_section(vbox, "PRODOTTO · passo 1")
@@ -2312,6 +2339,8 @@ func _show_gazette() -> void:
 	rows.add_theme_constant_override("separation", 3)
 	var briefing: Dictionary = game.daily_briefing()
 	var pending: Array = game.pending_decisions()
+	_add_gazette_events(rows, "Oggi in città", game.active_events(), true)
+	_add_gazette_events(rows, "Domani", game.upcoming_events(), false)
 	if briefing["available"]:
 		_gazette_heading(rows, "Riepilogo · giorno %d" % int(briefing["day"]))
 		_add_summary_line(rows, "Incassi €%.2f · Scorte €%.2f · Canoni €%.2f" % [
@@ -2360,6 +2389,43 @@ func _show_gazette() -> void:
 
 func _gazette_heading(parent: VBoxContainer, text: String) -> void:
 	_add_summary_line(parent, text, MODAL_BODY_SIZE).modulate = MapData.COL["highlight"]
+
+
+func _city_event_title(entry: Dictionary, active: bool) -> String:
+	var title := String(entry["name"])
+	if active and entry["kind"] == "cycle":
+		title += " · ancora %d gg" % int(entry["days_left"])
+	return title
+
+
+func _city_event_tint(entry: Dictionary) -> Color:
+	return CITY_CYCLE_TINT if entry["kind"] == "cycle" else CITY_EVENT_TINT
+
+
+func _add_gazette_events(rows: VBoxContainer, heading: String, entries: Array, active: bool) -> void:
+	if entries.is_empty():
+		return
+	_gazette_heading(rows, heading)
+	for entry: Dictionary in entries:
+		var line := HBoxContainer.new()
+		line.add_theme_constant_override("separation", 6)
+		rows.add_child(line)
+		var tint := _city_event_tint(entry)
+		var chip := _label("Ciclo" if entry["kind"] == "cycle" else "Evento", MODAL_SMALL_SIZE)
+		chip.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		chip.add_theme_color_override("font_color", tint)
+		var box := StyleBoxFlat.new()
+		box.bg_color = Color(tint, 0.13)
+		box.content_margin_left = 4
+		box.content_margin_right = 4
+		box.set_corner_radius_all(2)
+		chip.add_theme_stylebox_override("normal", box)
+		line.add_child(chip)
+		var title := _label(_city_event_title(entry, active), MODAL_BODY_SIZE)
+		title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		line.add_child(title)
+		_add_summary_line(rows, entry["description"], MODAL_SMALL_SIZE).modulate = COL_DIM
 
 
 func _add_net_line(parent: VBoxContainer, title: String, net: float) -> void:
@@ -3912,6 +3978,7 @@ func _hud_icon(frame: int) -> TextureRect:
 
 func _refresh() -> void:
 	cash_label.text = "€%.2f" % game.cash
+	_refresh_city_events()
 	_refresh_pending_badges()
 	_refresh_forecast()
 	day_label.text = "Giorno %d · %s" % [game.day, GameData.weekday(game.day)]
@@ -3946,23 +4013,65 @@ func _refresh_pending_badges() -> void:
 	for badge in [next_day_badge, gazette_badge]:
 		badge.text = str(pending.size())
 		badge.visible = not pending.is_empty()
-	btn_gazette.tooltip_text = "Gazzetta del giorno"
-	if not game.log_lines.is_empty():
-		btn_gazette.tooltip_text += "\n" + String(game.log_lines[-1])
+	var gazette_tip := PackedStringArray(["Gazzetta del giorno"])
+	var last_news := "" if game.log_lines.is_empty() else String(game.log_lines[-1])
+	if not last_news.is_empty():
+		gazette_tip.append(last_news)
+	for announcement in _city_events_tomorrow:
+		if announcement != last_news:
+			gazette_tip.append(announcement)
+	btn_gazette.tooltip_text = "\n".join(gazette_tip)
+
+
+func _refresh_city_events() -> void:
+	# Il calendario dipende solo da seme e giorno, non dai minuti dell'Auto.
+	var day := int(game.day)
+	var seed_value := int(game.seed)
+	if day != _city_events_day or seed_value != _city_events_seed:
+		_city_events_day = day
+		_city_events_seed = seed_value
+		var today: Array = game.active_events()
+		_city_events_active = not today.is_empty()
+		city_events_label.clear()
+		var details := PackedStringArray(["Oggi in città"])
+		for i in range(today.size()):
+			var entry: Dictionary = today[i]
+			var title := _city_event_title(entry, true)
+			if i > 0:
+				city_events_label.add_text(" · ")
+			city_events_label.push_color(_city_event_tint(entry))
+			city_events_label.add_text(title)
+			city_events_label.pop()
+			details.append("%s: %s" % [title, entry["description"]])
+		_city_events_tomorrow.clear()
+		for entry: Dictionary in game.upcoming_events():
+			_city_events_tomorrow.append("Domani — %s: %s" % [entry["name"], entry["description"]])
+		if _city_events_tomorrow.is_empty():
+			details.append("Domani: nessun nuovo evento o ciclo.")
+		else:
+			details.append_array(_city_events_tomorrow)
+		city_events_band.tooltip_text = "\n".join(details) if _city_events_active else ""
+	city_events_band.visible = _city_events_active and playing and not menu_root.visible
 
 
 func _refresh_forecast() -> void:
 	var forecast: Dictionary = game.forecast_next_day()
+	var fines := float(forecast["fines"])
 	var tip := "Previsione del prossimo giorno non disponibile."
 	if bool(forecast["neutral"]):
 		forecast_label.text = "Prev. —"
 		forecast_label.modulate = COL_DIM
+		if fines > 0.0:
+			tip += " Multe stimate: €%.2f." % fines
 	else:
 		var delta := float(forecast["delta"])
 		forecast_label.text = "Prev. %+.2f €" % delta
 		forecast_label.modulate = COL_ALERT if delta < 0.0 else COL_OK
-		tip = "Prossimo giorno: incassi ~€%.2f − sede €%.2f − canoni €%.2f − consegne €%.2f − riparazioni €%.2f = %+.2f €" % [
-			forecast["income"], forecast["hq_cost"], forecast["rent"], forecast["deliveries"], forecast["repairs"], delta]
+		tip = "Prossimo giorno: incassi ~€%.2f - sede €%.2f - canoni €%.2f - consegne €%.2f - riparazioni €%.2f" % [
+			forecast["income"], forecast["hq_cost"], forecast["rent"], forecast["deliveries"], forecast["repairs"]]
+		if fines > 0.0:
+			tip += " - multe €%.2f" % fines
+		tip += " = %+.2f €" % delta
 	_explain(cash_label, tip)
 	_explain(forecast_label, tip)
 
@@ -4121,6 +4230,7 @@ func _tick_auto_day(delta: float) -> void:
 func _sync_city_clock(force: bool = false) -> void:
 	var enabled := playing and not menu_root.visible
 	city_clock_band.visible = enabled
+	_refresh_city_events()
 	minimap_panel.visible = enabled
 	city_activity_layer.show_activity(enabled)
 	if not enabled:

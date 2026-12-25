@@ -227,6 +227,7 @@ func start_new_game(seed: int = 0) -> Error:
 	var previous_report: Dictionary = last_delivery_report.duplicate(true)
 	_reset_state()
 	self.seed = _resolve_seed(seed)
+	_log_calendar()
 	var err := SaveSystem.write_snapshot(_build_snapshot())
 	if err != OK:
 		cash = previous_cash
@@ -919,7 +920,7 @@ func accounting_summary() -> Dictionary:
 #   revenue     incassi delle vendite;
 #   stock_cost  costo dei rifornimenti (giorno della transazione);
 #   rent        canoni giornalieri (solo luoghi pubblici, giorno per giorno);
-#   maintenance costo delle riparazioni (giorno della transazione);
+#   maintenance costo di riparazioni e multe igieniche (giorno della transazione);
 #   net         revenue - stock_cost - rent - maintenance.
 # Solo costi OPERATIVI: acquisto distributori, patti e rinnovi sono
 # investimenti una tantum e restano fuori dal margine. Un id sconosciuto
@@ -1279,7 +1280,7 @@ static func _priority_label(priority: String) -> String:
 # vengono distribuite tra le sue macchine non rotte con scorte
 # mancanti, in ordine di slot, ciascuna fino alla capienza
 # (MACHINE_CAPACITY). Una macchina rotta non viene rifornita.
-func _location_delivery_lines(loc_id: String, units: int) -> Array:
+func _location_delivery_lines(loc_id: String, units: int, on_day := -1) -> Array:
 	var lines: Array = []
 	if units <= 0:
 		return lines
@@ -1302,7 +1303,7 @@ func _location_delivery_lines(loc_id: String, units: int) -> Array:
 		if u > 0:
 			var prod := GameData.product_by_id(String(m["product_id"]))
 			lines.append({"slot": i, "product_id": String(m["product_id"]),
-				"units": u, "cost": u * float(prod["cost"])})
+				"units": u, "cost": stock_purchase_cost(prod, u, on_day)})
 			remaining -= u
 	return lines
 
@@ -1313,10 +1314,11 @@ func _location_delivery_lines(loc_id: String, units: int) -> Array:
 # scorte gli id alfabetici. Il cliente ipotetico del preventivo (candidate_id,
 # macchina appena installata e vuota) conta come priorità "normal".
 func delivery_capacity(on_day: int, candidate_id := "") -> Dictionary:
-	var teams := mini(hq_vehicles, hq_staff)
+	var teams := maxi(0, mini(hq_vehicles, hq_staff) + int(event_modifiers(on_day)["delivery_team_delta"]))
 	var max_stops := teams * GameData.VEHICLE_STOPS
 	var max_units := teams * GameData.VEHICLE_CAPACITY
 	var candidates: Array[Dictionary] = []
+	var hypothetical_id := ""
 	for loc in locations:
 		if not _concession_operates_on(loc, on_day):
 			continue
@@ -1352,7 +1354,7 @@ func delivery_capacity(on_day: int, candidate_id := "") -> Dictionary:
 				need += GameData.MACHINE_CAPACITY - st
 				if price <= 0.0:
 					var prod := GameData.product_by_id(String(machines[i]["product_id"]))
-					price = float(prod["cost"])
+					price = stock_unit_cost(prod, on_day)
 		if need <= 0:
 			continue
 		candidates.append({"id": loc["id"], "name": loc["name"], "stock": stock_min,
@@ -1363,8 +1365,9 @@ func delivery_capacity(on_day: int, candidate_id := "") -> Dictionary:
 	if not candidate_id.is_empty():
 		var candidate := _location(candidate_id)
 		if not candidate.is_empty() and not candidate["unlocked"]:
+			hypothetical_id = candidate_id
 			candidates.append({"id": candidate_id, "name": candidate["name"], "stock": 0,
-				"need": GameData.MACHINE_CAPACITY, "price": float(GameData.product_by_id("water")["cost"]),
+				"need": GameData.MACHINE_CAPACITY, "price": stock_unit_cost(GameData.product_by_id("water"), on_day),
 				"priority": "normal"})
 	candidates.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 		var pa := DELIVERY_PRIORITIES.find(String(a["priority"]))
@@ -1384,7 +1387,13 @@ func delivery_capacity(on_day: int, candidate_id := "") -> Dictionary:
 		needed += demand
 		var units := mini(demand, max_units - used) if stops.size() < max_stops else 0
 		if units > 0:
-			var lines: Array = _location_delivery_lines(String(customer["id"]), units)
+			var id := String(customer["id"])
+			var lines: Array
+			if id == hypothetical_id:
+				lines = [{"slot": 0, "product_id": "water", "units": units,
+					"cost": stock_purchase_cost(GameData.product_by_id("water"), units, on_day)}]
+			else:
+				lines = _location_delivery_lines(id, units, on_day)
 			stops.append({"id": customer["id"], "name": customer["name"], "units": units, "lines": lines})
 			used += units
 			for l in lines:
@@ -1495,7 +1504,7 @@ func restock(location_id: String, slot := 0) -> void:
 	if missing <= 0:
 		changed.emit()
 		return
-	var cost := float(missing) * float(prod["cost"])
+	var cost := stock_purchase_cost(prod, missing)
 	if cash < cost:
 		_log("Fondi insufficienti per rifornire (serve €%.2f)." % cost)
 		changed.emit()
@@ -1592,7 +1601,7 @@ func _auto_deliver() -> void:
 		if not summary["missed"].is_empty():
 			_log("Consegne: nessuna squadra operativa in sede — nessun cliente servito.")
 		return
-	if total_cost > 0.0 and _round2(cash) < total_cost:
+	if total_cost > 0.0 and cash < total_cost:
 		# I fondi bloccano tutto il piano: 0 consegne reali, tutti i clienti
 		# scoperti con le unità richieste.
 		for customer in customers:
@@ -1636,6 +1645,7 @@ func advance_day() -> void:
 		_log("Bancarotta: la partita è terminata.")
 		return
 	day += 1
+	_log_calendar()
 	_prune_market_intel()
 	# Il giro automatico parte dalla sede al mattino, prima delle vendite:
 	# le scorte consegnate oggi sono disponibili per la giornata.
@@ -1714,17 +1724,44 @@ func advance_day() -> void:
 	# Riparazioni automatiche dei tecnici (issue #25): dopo i debiti del
 	# giorno, prima del riepilogo. La cassa non può andare in negativo.
 	_auto_repair_technicians()
+	var fines := _apply_health_inspection()
 	_prune_finanze()
 	var hq_line := " · sede €%.2f" % hq_cost if hq_cost > 0.0 else ""
 	if _day_delivery_cost > 0.0:
 		hq_line += " · consegne €%.2f" % _day_delivery_cost
+	if fines > 0.0:
+		hq_line += " · multe €%.2f" % fines
 	_log("— Giorno %d: incassi €%.2f · canoni €%.2f%s · variazione %+.2f € · saldo €%.2f —" \
-			% [day, revenue, canone_total, hq_line, revenue - canone_total - hq_cost - _day_delivery_cost, cash])
+			% [day, revenue, canone_total, hq_line, revenue - canone_total - hq_cost - _day_delivery_cost - fines, cash])
 	# Bancarotta: se la cassa resta a zero, la partita è dichiarata bancarotta.
 	if cash <= 0.0:
 		bankrupt = true
 		_log("Bancarotta: la cassa è a zero — la partita è terminata.")
 	changed.emit()
+
+
+func _apply_health_inspection() -> float:
+	var fine := float(event_modifiers()["fine_per_broken"])
+	if fine <= 0.0:
+		return 0.0
+	var paid := 0.0
+	var broken := 0
+	for loc in locations:
+		for machine in loc["machines"]:
+			if not bool(machine["broken"]):
+				continue
+			broken += 1
+			if cash < fine:
+				_log("Controllo igienico a %s: multa di €%.2f non addebitata (fondi insufficienti)." % [loc["name"], fine])
+				continue
+			_book_cash("maintenance", -fine)
+			var rec := _finance_record(String(loc["id"]))
+			rec["maintenance"] = float(rec["maintenance"]) + fine
+			paid += fine
+			_log("Controllo igienico a %s: distributore guasto, multa di €%.2f." % [loc["name"], fine])
+	if broken == 0:
+		_log("Controllo igienico superato: nessun distributore guasto.")
+	return paid
 
 
 func _simulate_machine(loc: Dictionary) -> float:
@@ -1757,7 +1794,7 @@ func _simulate_machine(loc: Dictionary) -> float:
 	# Il sorteggio è deterministico per (giorno, locazione) — come rival_bid —
 	# così la simulazione (e i test headless) è riproducibile: niente randf()
 	# globale.
-	if GameData.breakdown_chance(float(m["condition"])) > 0.0 and _breakdown_roll(String(loc["id"]), float(m["condition"])):
+	if _breakdown_roll(String(loc["id"]), float(m["condition"])):
 		m["broken"] = true
 		_log("La macchina di %s si è rotta! Ripara al più presto." % loc["name"])
 
@@ -1809,7 +1846,7 @@ func _simulate_location_multi(loc: Dictionary) -> float:
 			# Rischio guasto legato all'usura (issue #24): seed per
 			# (giorno, locazione, slot), probabilità dalla condizione
 			# post-usura della macchina.
-			if GameData.breakdown_chance(float(m["condition"])) > 0.0 and _breakdown_roll(_machine_breakdown_id(loc, s), float(m["condition"])):
+			if _breakdown_roll(_machine_breakdown_id(loc, s), float(m["condition"])):
 				m["broken"] = true
 				_log("La macchina di %s si è rotta! Ripara al più presto." % loc["name"])
 		if int(m["stock"]) == 0:
@@ -1930,18 +1967,98 @@ func _machine_breakdown_id(loc: Dictionary, slot: int) -> String:
 # Stessa idea di rival_bid: seed = combinazione di giorno e hash della
 # locazione; la probabilità dipende dalla condizione POST-usura della
 # macchina (issue #24, GameData.breakdown_chance).
-func _breakdown_roll(loc_id: String, condition: float) -> bool:
+func breakdown_risk(condition: float, on_day := -1) -> float:
+	return clampf(GameData.breakdown_chance(condition) * float(event_modifiers(on_day)["breakdown_mult"]), 0.0, 1.0)
+
+
+func _breakdown_roll(loc_id: String, condition: float, on_day := -1) -> bool:
+	var date := day if on_day < 0 else on_day
+	var chance := breakdown_risk(condition, date)
+	if chance <= 0.0:
+		return false
 	var rng := RandomNumberGenerator.new()
 	var h: int = absi(String(loc_id).hash())
-	rng.seed = (day * 7919 + h) % 2147483647
-	return rng.randf() < GameData.breakdown_chance(condition)
+	rng.seed = (date * 7919 + h) % 2147483647
+	return rng.randf() < chance
+
+
+# --- Calendario della città -------------------------------------------------
+
+# Evento (se presente) seguito dal ciclo (se non neutro). Copie per la UI.
+func active_events(on_day: int = -1) -> Array:
+	var date := day if on_day == -1 else on_day
+	var rows: Array = []
+	var event_id := GameData.city_event_id(seed, date)
+	if not event_id.is_empty():
+		rows.append(_calendar_entry(event_id, "event", GameData.CITY_EVENTS[event_id], 1))
+	var cycle_id := GameData.economic_cycle_id(seed, date)
+	if not cycle_id.is_empty():
+		var left := GameData.CYCLE_DAYS - posmod(date - 1, GameData.CYCLE_DAYS)
+		rows.append(_calendar_entry(cycle_id, "cycle", GameData.ECONOMIC_CYCLES[cycle_id], left))
+	return rows
+
+
+func _calendar_entry(id: String, kind: String, definition: Dictionary, left: int) -> Dictionary:
+	var row := definition.duplicate(true)
+	row.merge({"id": id, "kind": kind, "days_left": left})
+	return row
+
+
+func upcoming_events(on_day: int = -1) -> Array:
+	var date := day + 1 if on_day == -1 else on_day
+	var rows: Array = []
+	for row in active_events(date):
+		if row["kind"] == "cycle" and int(row["days_left"]) != GameData.CYCLE_DAYS:
+			continue
+		row.erase("days_left")
+		row["starts_day"] = date
+		rows.append(row)
+	return rows
+
+
+# Moltiplicatori globali e per locazione sono distinti; tutti si combinano
+# per prodotto. Prodotti/locazioni assenti nella mappa hanno fattore 1.
+func event_modifiers(on_day: int = -1) -> Dictionary:
+	var mods := {"traffic_mult": 1.0, "loc_traffic_mult": {}, "product_mult": {},
+		"cost_mult": 1.0, "price_factor_mult": 1.0, "breakdown_mult": 1.0,
+		"delivery_team_delta": 0, "fine_per_broken": 0.0}
+	for row in active_events(on_day):
+		var fx: Dictionary = row["effects"]
+		for key in ["cost_mult", "price_factor_mult", "breakdown_mult"]:
+			mods[key] *= float(fx.get(key, 1.0))
+		var traffic := float(fx.get("traffic_mult", 1.0))
+		if row.has("loc_ids"):
+			for id in row["loc_ids"]:
+				mods["loc_traffic_mult"][id] = float(mods["loc_traffic_mult"].get(id, 1.0)) * traffic
+		else:
+			mods["traffic_mult"] *= traffic
+		for pid in fx.get("product_mult", {}):
+			mods["product_mult"][pid] = float(mods["product_mult"].get(pid, 1.0)) * float(fx["product_mult"][pid])
+		mods["delivery_team_delta"] += int(fx.get("delivery_team_delta", 0))
+		mods["fine_per_broken"] += float(fx.get("fine_per_broken", 0.0))
+	return mods
+
+
+func stock_unit_cost(product: Dictionary, on_day: int = -1) -> float:
+	return float(product.get("cost", 0.0)) * float(event_modifiers(on_day)["cost_mult"])
+
+
+func stock_purchase_cost(product: Dictionary, units: int, on_day: int = -1) -> float:
+	return _round2(maxi(0, units) * stock_unit_cost(product, on_day))
+
+
+func _log_calendar() -> void:
+	for row in upcoming_events(day):
+		_log("Oggi — %s: %s" % [row["name"], row["description"]])
+	for row in upcoming_events():
+		_log("Domani — %s: %s" % [row["name"], row["description"]])
 
 
 # --- Previsione di domanda (v0.6.0, proposta sola-lettura) ----------------------
 # Stima PURE della domanda giornaliera di un prodotto in una locazione:
 # replica la formula di domanda di _simulate_machine con una macchina
 # "nuova" (stato perfetto => cond_factor = 1.0) al prezzo di listino base
-# (prezzo/listino = 1 => la curva di domanda è neutra, price_factor = 1.0).
+# (curva di prezzo neutra; il fattore economico vale anche a listino).
 # È il potenziale di apertura: niente usura, niente aggiustamenti di prezzo,
 # nessuna mutazione di stato e nessun RNG (deterministica: dipende solo dal
 # stato corrente — calendario, reputazione, preferiti). La vendita è limitata
@@ -1962,8 +2079,10 @@ func forecast_for_product(loc_id: String, product_id: String, on_day := -1) -> D
 	var rep_factor := 0.6 + reputation / 125.0  # reputazione corrente
 	var pref: Array = loc["preferiti"]
 	var pref_mult := GameData.PREFERRED_BONUS if pref.has(product_id) else 1.0
+	var mods := event_modifiers(on_day)
 	var interested := float(_traffic_for(loc, on_day)) * float(prod["appeal"]) \
-			* rep_factor * GameData.CONVERSION * pref_mult
+			* rep_factor * GameData.CONVERSION * pref_mult \
+			* float(mods["product_mult"].get(product_id, 1.0)) * float(mods["price_factor_mult"])
 	var sales := clampi(roundi(interested), 0, GameData.MACHINE_DAILY_CAP)
 	return {
 		"interested": interested,
@@ -1990,8 +2109,8 @@ func _price_factor(prod: Dictionary, machine: Dictionary) -> float:
 
 
 # Stima con scorte/reputazione correnti, senza simulare guasti o variazioni
-# della reputazione nella giornata. Le consegne e le riparazioni sono costi
-# pianificati, non condizionati alla disponibilità futura della cassa.
+# della reputazione nella giornata. Consegne, riparazioni e multe sui guasti
+# noti residui sono costi pianificati, non condizionati alla cassa futura.
 func forecast_next_day() -> Dictionary:
 	var next_day := day + 1
 	var income := 0.0
@@ -2016,11 +2135,13 @@ func forecast_next_day() -> Dictionary:
 			and mini(hq_vehicles, hq_staff) > 0:
 		deliveries = float(delivery_capacity(next_day)["cost"])
 	var hq_cost := hq_daily_cost()
-	var repairs := mini(hq_technicians, broken) * GameData.REPAIR_COST
+	var repair_count := mini(hq_technicians, broken)
+	var repairs := repair_count * GameData.REPAIR_COST
+	var fines := (broken - repair_count) * float(event_modifiers(next_day)["fine_per_broken"])
 	return {
 		"income": income, "hq_cost": hq_cost, "rent": rent,
-		"deliveries": deliveries, "repairs": repairs,
-		"delta": income - hq_cost - rent - deliveries - repairs,
+		"deliveries": deliveries, "repairs": repairs, "fines": fines,
+		"delta": income - hq_cost - rent - deliveries - repairs - fines,
 		"neutral": bankrupt or not operating,
 	}
 
@@ -2037,8 +2158,6 @@ func location_product_demands(location_id: String, on_day := -1) -> Dictionary:
 		return out
 	if on_day < 0:
 		on_day = day + 1
-	var traffic := _traffic_for(loc, on_day)
-	var rep_factor := 0.6 + reputation / 125.0
 	var counts: Dictionary = {}
 	if loc.has("machines") and loc["machines"] is Array:
 		for m in loc["machines"]:
@@ -2047,15 +2166,11 @@ func location_product_demands(location_id: String, on_day := -1) -> Dictionary:
 				counts[pid] = int(counts.get(pid, 0)) + 1
 	for p in GameData.PRODUCTS:
 		var pid: String = String(p["id"])
-		var pref: Array = loc["preferiti"]
-		var pref_mult := GameData.PREFERRED_BONUS if pref.has(pid) else 1.0
-		var interested: float = float(traffic) * float(p["appeal"]) * rep_factor \
-				* GameData.CONVERSION * pref_mult
-		var sales: int = clampi(roundi(interested), 0, GameData.MACHINE_DAILY_CAP)
+		var forecast := forecast_for_product(location_id, pid, on_day)
 		out[pid] = {
 			"name": String(p["name"]),
-			"interested": interested,
-			"sales": sales,
+			"interested": forecast["interested"],
+			"sales": forecast["sales"],
 			"machines": int(counts.get(pid, 0)),
 		}
 	return out
@@ -2159,8 +2274,10 @@ func _traffic_for(loc: Dictionary, on_day: int) -> int:
 	if not rhythm.is_empty():
 		var weekday := posmod(on_day - 1, 7)
 		rhythm_multiplier = float(rhythm[maxi(0, weekday - 4)])
+	var mods := event_modifiers(on_day)
 	return roundi(float(loc["traffic"]) * rhythm_multiplier \
-			* GameData.prestige_traffic_multiplier(float(loc["prestige"])))
+			* GameData.prestige_traffic_multiplier(float(loc["prestige"])) \
+			* float(mods["traffic_mult"]) * float(mods["loc_traffic_mult"].get(loc["id"], 1.0)))
 
 
 func location_prestige(loc_id: String) -> Dictionary:
@@ -2341,7 +2458,7 @@ func stall_indicator() -> Dictionary:
 				var missing: int = GameData.MACHINE_CAPACITY - int(m["stock"])
 				var prod := GameData.product_by_id(String(m["product_id"]))
 				if missing > 0 and not prod.is_empty():
-					needed = minf(needed, missing * float(prod["cost"]))
+					needed = minf(needed, stock_purchase_cost(prod, missing))
 	# C'è almeno una macchina che venderà domani: non c'è stallo.
 	if selling or active == 0:
 		return result
@@ -2358,7 +2475,7 @@ func stall_indicator() -> Dictionary:
 func _cheapest_restock() -> float:
 	var best := INF
 	for p in GameData.PRODUCTS:
-		best = minf(best, GameData.MACHINE_CAPACITY * float(p["cost"]))
+		best = minf(best, stock_purchase_cost(p, GameData.MACHINE_CAPACITY))
 	return best
 
 

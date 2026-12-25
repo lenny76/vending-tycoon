@@ -59,7 +59,11 @@ func _run() -> void:
 			and game._location("factory")["tipo"] == "privato", "nuove strutture con contratti diversi")
 	_check(game.traffic_for_day("stadium", 6) > game.traffic_for_day("stadium", 5) \
 			and game.traffic_for_day("university", 6) < game.traffic_for_day("university", 5), "profili feriali e festivi distinti")
-	_check(game.traffic_for_day("stadium", 6) == game.traffic_for_day("stadium", 13), "calendario ciclico")
+	for saturday in [6, 13]:
+		var mods: Dictionary = game.event_modifiers(saturday)
+		var expected := roundi(73.0 * 1.85 * float(mods["traffic_mult"])
+				* float(mods["loc_traffic_mult"].get("stadium", 1.0)))
+		_check(game.traffic_for_day("stadium", saturday) == expected, "stesso profilo di sabato, modificato dal calendario della città")
 	var total := 0
 	for phase in range(Rhythm.PHASES.size()):
 		total += int(game.city_activity(6, phase)["stadium"])

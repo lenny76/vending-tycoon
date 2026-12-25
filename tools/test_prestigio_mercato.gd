@@ -73,8 +73,13 @@ func _test_service_and_traffic() -> void:
 		sim._location("stadium")["prestige"] = score
 		var multiplier := 0.88 if score == 0.0 else 1.12
 		_check(sim.location_prestige("station")["delta_pct"] == (-12 if score == 0.0 else 12), "limiti %")
-		_check(sim.traffic_for_day("station", 2) == roundi(120.0 * multiplier), "traffico senza ritmo")
-		_check(sim.traffic_for_day("stadium", 6) == roundi(73.0 * 1.85 * multiplier), "traffico × ritmo × prestigio")
+		var weekday := sim.event_modifiers(2)
+		var weekend := sim.event_modifiers(6)
+		_check(sim.traffic_for_day("station", 2) == roundi(120.0 * multiplier
+				* float(weekday["traffic_mult"])), "traffico senza ritmo, con calendario città")
+		_check(sim.traffic_for_day("stadium", 6) == roundi(73.0 * 1.85 * multiplier
+				* float(weekend["traffic_mult"]) * float(weekend["loc_traffic_mult"].get("stadium", 1.0))),
+				"traffico × ritmo × prestigio × calendario città")
 		var forecast := sim.forecast_for_product("station", "coffee")
 		_check(sim.location_product_demands("station")["coffee"]["sales"] == forecast["sales"], "domanda coerente")
 		_check(sim.forecast_next_day()["income"] == forecast["revenue"], "stima rete coerente")

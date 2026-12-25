@@ -61,6 +61,75 @@ const EXPANDED_LOCATIONS := [
 
 const LEGACY_WORLD := 1
 const CURRENT_WORLD := 2
+const CITY_EVENTS := {
+	"heatwave": {"name": "Ondata di calore", "description": "Più richiesta di bevande fresche, meno di caffè, panini e snack.",
+		"effects": {"product_mult": {"water": 1.25, "soda": 1.25, "energy": 1.25,
+			"coffee": 0.90, "sandwich": 0.90, "snack": 0.90}}},
+	"rain": {"name": "Giorno di pioggia", "description": "Meno passanti; caffè e panini sono più richiesti.",
+		"effects": {"traffic_mult": 0.85, "product_mult": {"coffee": 1.20, "sandwich": 1.20}}},
+	"stadium_concert": {"name": "Concerto allo Stadio", "description": "Il traffico allo Stadio raddoppia.",
+		"loc_ids": ["stadium"], "effects": {"traffic_mult": 2.0}},
+	"university_exams": {"name": "Esami all'Università", "description": "Più passanti all'Università, in Ufficio e al Coworking.",
+		"loc_ids": ["university", "office", "coworking"], "effects": {"traffic_mult": 1.60}},
+	"blackout": {"name": "Blackout serale", "description": "Meno passanti e maggior rischio di guasto.",
+		"effects": {"traffic_mult": 0.85, "breakdown_mult": 1.50}},
+	"health_inspection": {"name": "Controllo igienico", "description": "Multa di €25 per ogni distributore guasto.",
+		"effects": {"fine_per_broken": 25.0}},
+	"van_strike": {"name": "Sciopero dei furgoni", "description": "Una squadra in meno per le consegne automatiche.",
+		"effects": {"delivery_team_delta": -1}},
+}
+const ECONOMIC_CYCLES := {
+	"boom": {"name": "Boom economico", "description": "Crescono i passaggi e la domanda.",
+		"effects": {"traffic_mult": 1.10}},
+	"crisis": {"name": "Crisi economica", "description": "Diminuiscono i passaggi e la domanda.",
+		"effects": {"traffic_mult": 0.90}},
+	"inflation": {"name": "Inflazione", "description": "Scorte più care e domanda più debole a parità di prezzo.",
+		"effects": {"cost_mult": 1.15, "price_factor_mult": 0.93}},
+}
+const CYCLE_DAYS := 7
+const _DRY_EVENTS := ["heatwave", "stadium_concert", "university_exams",
+	"blackout", "health_inspection", "van_strike"]
+const _CYCLE_SLOTS := ["", "", "", "boom", "crisis", "inflation"]
+
+# Stessa formula del meteo esistente (CityMap.rain_on_day). Il core non
+# dipende dalla scena; la mappa potrà delegare qui senza cambiare calendario.
+static func rain_on_day(seed_value: int, on_day: int) -> bool:
+	return absi(hash("%d:%d" % [seed_value, on_day])) % 4 == 0
+
+
+static func _calendar_roll(seed_value: int, index: int, domain: String) -> int:
+	# Diffonde le differenze fra stringhe vicine prima del modulo.
+	var value := absi(hash("%s:%d:%d" % [domain, seed_value, index]))
+	for _i in range(2):
+		value = (((value >> 16) ^ value) * 0x45d9f3b) & 0xffffffff
+	return (value >> 16) ^ value
+
+
+static func city_event_id(seed_value: int, on_day: int) -> String:
+	if on_day < 1:
+		return ""
+	if rain_on_day(seed_value, on_day):
+		return "rain"
+	# Un ottavo dei giorni asciutti ospita un altro evento (1 slot su 8).
+	var roll := _calendar_roll(seed_value, on_day, "event")
+	@warning_ignore("integer_division")
+	return _DRY_EVENTS[roll / 8 % _DRY_EVENTS.size()] if roll % 8 == 0 else ""
+
+
+static func economic_cycle_id(seed_value: int, on_day: int) -> String:
+	if on_day < 1:
+		return ""
+	@warning_ignore("integer_division")
+	var block := (on_day - 1) / CYCLE_DAYS
+	var current: String = _CYCLE_SLOTS[_calendar_roll(seed_value, block, "cycle") % _CYCLE_SLOTS.size()]
+	# Due estrazioni identiche consecutive: il secondo blocco è neutro,
+	# così uno stesso ciclo visibile non si prolunga oltre sette giorni.
+	if not current.is_empty() and block > 0:
+		if current == _CYCLE_SLOTS[_calendar_roll(seed_value, block - 1, "cycle") % _CYCLE_SLOTS.size()]:
+			return ""
+	return current
+
+
 const STARTING_CASH := 1200.0
 const MARKET_SURVEY_COST := 40.0
 const MARKET_INTEL_DAYS := 7

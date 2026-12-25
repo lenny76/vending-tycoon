@@ -186,21 +186,26 @@ func _saturazione(game) -> void:
 	_check(missed.size() == 1 and int(missed[0]["units"]) == GameData.MACHINE_CAPACITY \
 			and String(missed[0]["name"]) == "Supermercato", "il terzo distributore resta scoperto")
 	_check(int(cap["units"]) == GameData.VEHICLE_CAPACITY, "unità consegnabili: %d" % GameData.VEHICLE_CAPACITY)
-	_check(is_equal_approx(float(cap["cost"]), 2.0 * GameData.MACHINE_CAPACITY * float(GameData.product_by_id("water")["cost"])),
-			"costo del piano: solo scorte (acqua 0.25/unità)")
+	_check(is_equal_approx(float(cap["cost"]), 2.0 * _full_stock_cost(game, "water", game.day)),
+			"costo del piano: solo scorte (acqua al costo del giorno)")
 	_check(not cap.has("travel_cost"), "nessun costo percorso nel piano di carriera")
 
 
 # --- 5. Costo scorte esatto, nessun costo percorso -------------------------------
 
+func _full_stock_cost(game, product_id: String, on_day: int) -> float:
+	return snappedf(GameData.MACHINE_CAPACITY * float(GameData.product_by_id(product_id)["cost"])
+			* float(game.event_modifiers(on_day)["cost_mult"]), 0.01)
+
+
 func _costo_scorte(game) -> void:
 	for loc_id in ["gym", "station", "supermarket"]:
 		game.set_product(loc_id, "sandwich")
-	var sandwich := GameData.product_by_id("sandwich")
+	var today_cost := _full_stock_cost(game, "sandwich", game.day)
+	var next_cost := _full_stock_cost(game, "sandwich", game.day + 1)
 	var cap: Dictionary = game.delivery_capacity(game.day)
-	_check(is_equal_approx(float(cap["cost"]), 2.0 * GameData.MACHINE_CAPACITY * float(sandwich["cost"])),
-			"costo scorte esatto con prodotto costoso: %d × 1.20 = %.2f" \
-					% [2 * GameData.MACHINE_CAPACITY, 2.0 * GameData.MACHINE_CAPACITY * float(sandwich["cost"])])
+	_check(is_equal_approx(float(cap["cost"]), 2.0 * today_cost),
+			"costo scorte esatto con prodotto costoso: 2 × %.2f" % today_cost)
 	game.cash = 500.0
 	var gym_cost := float(game.location_finances("gym")["stock_cost"])
 	var station_cost := float(game.location_finances("station")["stock_cost"])
@@ -209,12 +214,10 @@ func _costo_scorte(game) -> void:
 	var hq_stock: float = game.hq_delivery_cost_7d()
 	var deliveries_before := _count_log(game, "Consegna automatica")
 	game.advance_day()
-	_check(is_equal_approx(float(game.location_finances("gym")["stock_cost"]) - gym_cost,
-			GameData.MACHINE_CAPACITY * float(sandwich["cost"])),
-			"Palestra: scorte addebitate %.2f" % (GameData.MACHINE_CAPACITY * float(sandwich["cost"])))
-	_check(is_equal_approx(float(game.location_finances("station")["stock_cost"]) - station_cost,
-			GameData.MACHINE_CAPACITY * float(sandwich["cost"])),
-			"Stazione: scorte addebitate %.2f" % (GameData.MACHINE_CAPACITY * float(sandwich["cost"])))
+	_check(is_equal_approx(float(game.location_finances("gym")["stock_cost"]) - gym_cost, next_cost),
+			"Palestra: scorte addebitate %.2f" % next_cost)
+	_check(is_equal_approx(float(game.location_finances("station")["stock_cost"]) - station_cost, next_cost),
+			"Stazione: scorte addebitate %.2f" % next_cost)
 	_check(is_zero_approx(float(game.location_finances("supermarket")["stock_cost"]) - market_cost),
 			"Supermercato scoperto: nessuna scorta addebitata")
 	_check(is_equal_approx(game.hq_cost_7d() - hq_cost, game.hq_daily_cost()),
@@ -239,12 +242,12 @@ func _blocco_cassa(game) -> void:
 	game.buy_machine("gym")
 	game.set_product("gym", "sandwich")
 	var cap: Dictionary = game.delivery_capacity(game.day)
+	var today_cost := _full_stock_cost(game, "sandwich", game.day)
 	_check(int(cap["units"]) == GameData.MACHINE_CAPACITY \
-			and is_equal_approx(float(cap["cost"]), GameData.MACHINE_CAPACITY * 1.2),
-			"piano del giorno: %d panini da 1.20 = %.2f" \
-					% [GameData.MACHINE_CAPACITY, GameData.MACHINE_CAPACITY * 1.2])
-	var cash_before: float = game.cash
-	game.cash = GameData.MACHINE_CAPACITY * 1.2 - 0.01
+			and is_equal_approx(float(cap["cost"]), today_cost),
+			"piano del giorno: %d panini al costo del giorno = %.2f" % [GameData.MACHINE_CAPACITY, today_cost])
+	var insufficient := _full_stock_cost(game, "sandwich", game.day + 1) - 0.01
+	game.cash = insufficient
 	var deliveries_before := _count_log(game, "Consegna automatica")
 	game.advance_day()
 	_check(int(game._location("gym")["machine"]["stock"]) == 0, "cassa insufficiente: nessuna unità consegnata")
@@ -253,16 +256,16 @@ func _blocco_cassa(game) -> void:
 	_check(_count_log(game, "Consegna automatica") == deliveries_before,
 			"cassa insufficiente: nessun giro nel registro")
 	_check(_count_log(game, "Consegne sospese") == 1, "il registro spiega il blocco per cassa")
-	_check(is_equal_approx(game.cash, GameData.MACHINE_CAPACITY * 1.2 - 0.01 - game.hq_daily_cost()),
+	_check(is_equal_approx(game.cash, insufficient - game.hq_daily_cost()),
 			"giornata bloccata: la cassa cala solo dei costi sede")
 	# Boundary esatta: con il costo esatto il giro parte.
-	game.cash = GameData.MACHINE_CAPACITY * 1.2
+	var exact := _full_stock_cost(game, "sandwich", game.day + 1)
+	game.cash = exact
 	game.advance_day()
-	_check(is_equal_approx(float(game.location_finances("gym")["stock_cost"]), GameData.MACHINE_CAPACITY * 1.2),
-			"con %.2f esatti le scorte partono (addebito %.2f)" \
-					% [GameData.MACHINE_CAPACITY * 1.2, GameData.MACHINE_CAPACITY * 1.2])
+	_check(is_equal_approx(float(game.location_finances("gym")["stock_cost"]), exact),
+			"con %.2f esatti le scorte partono (addebito %.2f)" % [exact, exact])
 	_check(_count_log(game, "Consegna automatica a Palestra: +%d unità (-€%.2f)" \
-			% [GameData.MACHINE_CAPACITY, GameData.MACHINE_CAPACITY * 1.2]) == 1,
+			% [GameData.MACHINE_CAPACITY, exact]) == 1,
 			"consegna esatta nel registro")
 
 

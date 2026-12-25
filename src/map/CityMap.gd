@@ -304,7 +304,14 @@ static func time_tint_alpha(minute: int) -> float:
 # Pioggia deterministica per (seme di partita, giorno): circa un giorno su
 # quattro. Stesso input => stesso risultato, in ogni sessione.
 static func rain_on_day(seed_val: int, day: int) -> bool:
-	return absi(hash("%d:%d" % [seed_val, day])) % 4 == 0
+	return GameData.rain_on_day(seed_val, day)
+
+
+static func sign_lights_enabled(events: Array) -> bool:
+	for entry: Dictionary in events:
+		if entry["id"] == "blackout":
+			return false
+	return true
 
 
 # Un passante è visibile se il suo seme casuale sta sotto la soglia della
@@ -358,6 +365,9 @@ var _night_sign_colors: PackedColorArray = []
 var _rain_seeds: PackedVector2Array = []
 var _rain_day := -1
 var _rain_enabled := false
+var _sign_lights_day := -1
+var _sign_lights_seed := 0
+var _sign_lights_enabled := true
 var _water_seeds: PackedVector3Array = []
 var _decor_hq_id := ""
 var _decor_hq_lot := Rect2()
@@ -475,6 +485,7 @@ func _rebuild_layout() -> void:
 
 func _on_game_changed() -> void:
 	_rebuild_layout()
+	_sync_sign_lights()
 	if _decor_hq_id != String(game.get("hq_site_id")):
 		_update_hq_details()
 		_static.queue_redraw()
@@ -753,11 +764,29 @@ func _rounded_box(col: Color, radius := 6.0, border_col := Color(0, 0, 0, 0), bo
 # Orario del ciclo giorno/notte spinto da Main (_sync_city_clock): minuto
 # nell'intervallo [0, 1440] e fase CityRhythm. Niente avanzamento proprio.
 func set_time_of_day(minute: int, phase: int) -> void:
-	if minute == _day_minute and phase == _day_phase:
+	var lights_changed := _sync_sign_lights()
+	if minute == _day_minute and phase == _day_phase and not lights_changed:
 		return
 	_day_minute = minute
 	_day_phase = phase
 	_request_fx_redraw()
+
+
+# Come per la pioggia, le luci seguono game.day, non il giorno della previsione.
+# La consultazione del calendario avviene solo al cambio di giorno o seme.
+func _sync_sign_lights() -> bool:
+	if game == null:
+		return false
+	var day := int(game.day)
+	var seed_value := int(game.seed)
+	if day == _sign_lights_day and seed_value == _sign_lights_seed:
+		return false
+	_sign_lights_day = day
+	_sign_lights_seed = seed_value
+	var enabled := sign_lights_enabled(game.active_events(day))
+	var changed := enabled != _sign_lights_enabled
+	_sign_lights_enabled = enabled
+	return changed
 
 
 # Transito per locazione (dict id → passaggi della fase corrente, da
@@ -1928,6 +1957,8 @@ func _draw_city_lights(c: CanvasItem, view: Rect2) -> void:
 		var p := Vector2(prop.x, prop.y)
 		if int(prop.w) == StreetProp.LAMP and view.has_point(p):
 			_draw_warm_light(c, p, night)
+	if not _sign_lights_enabled:
+		return
 	for i in range(_night_signs.size()):
 		var p := _night_signs[i]
 		if view.has_point(p):
@@ -2369,7 +2400,7 @@ func _draw_district_label(c: CanvasItem, d: Dictionary) -> void:
 			_draw_procedural_sign(c, String(d["id"]), sign_pos, col)
 		# Insegna illuminata di notte (issue #18): alone del colore del
 		# quartiere sopra la tinta serale, alpha proporzionale alla notte.
-		if time_tint_alpha(_day_minute) > 0.1:
+		if _sign_lights_enabled and time_tint_alpha(_day_minute) > 0.1:
 			var night := time_tint_alpha(_day_minute) / 0.42
 			c.draw_rect(Rect2(sign_pos - Vector2(3, 3), DISTRICT_SIGN_SIZE + Vector2(6, 6)),
 					Color(col.r, col.g, col.b, 0.22 * night))
@@ -2530,7 +2561,7 @@ func _draw_hq_fx(c: CanvasItem) -> void:
 			c.draw_line(p + Vector2(5, 0), p + Vector2(8, 0), _decor_hq_accent, 7.0, true)
 			c.draw_line(p + Vector2(8, -2.5), p + Vector2(8, 2.5), Color8(78, 111, 134), 2.0, true)
 		var night := time_tint_alpha(_day_minute) / 0.42
-		if night >= 0.08:
+		if _sign_lights_enabled and night >= 0.08:
 			var sign := _hq_company_sign(_decor_hq_lot)
 			_draw_warm_light(c, sign - Vector2(20, 0), night)
 			_draw_warm_light(c, sign + Vector2(20, 0), night)

@@ -199,6 +199,9 @@ func _run() -> void:
 		return
 	_click(app.menu_settings_back.get_global_rect().get_center())
 	await process_frame
+	# Il percorso verifica le etichette delle scorte a tariffa base: isola
+	# questa fixture da un primo blocco di inflazione estratto a caso.
+	app.seed_input.text = "42"
 	_click(app.menu_new_game.get_global_rect().get_center())
 	if app.menu_root.visible or not app.playing:
 		_finish("Il clic su Nuova partita non ha avviato il gioco.")
@@ -1500,7 +1503,7 @@ func _run() -> void:
 		_finish("I prodotti preferiti del luogo vanno evidenziati nella domanda (issue #12).")
 		return
 
-	# Rifornisce lo slot 2 dal pannello (caffè: capienza × €0.50).
+	# Rifornisce lo slot 2 dal pannello (caffè: capienza × costo del giorno).
 	var restock12 := _find_button(app.panel, "Compra scorte")
 	if restock12 == null or restock12.disabled:
 		_finish("«Compra scorte» dello slot selezionato deve essere raggiungibile (issue #12).")
@@ -1513,7 +1516,7 @@ func _run() -> void:
 	if int(game.machine_at("gym", 0)["stock"]) != 0:
 		_finish("Il rifornimento non deve toccare gli altri slot (issue #12).")
 		return
-	var coffee12_cost := float(GameData.MACHINE_CAPACITY) * 0.50
+	var coffee12_cost := snappedf(GameData.MACHINE_CAPACITY * 0.50 * float(game.event_modifiers()["cost_mult"]), 0.01)
 	if not is_equal_approx(game.cash, cash_restock - coffee12_cost):
 		_finish("Il rifornimento del Caffè deve scalare €%.2f (issue #12)." % coffee12_cost)
 		return
@@ -1741,10 +1744,144 @@ func _run() -> void:
 	if not bank_error.is_empty():
 		_finish(bank_error)
 		return
+	var calendar_error: String = await _test_eventi_citta(app, game)
+	if not calendar_error.is_empty():
+		_finish(calendar_error)
+		return
 	_finish(await _test_rinnova_visibile(app, game))
 
 
 # --- Helper -------------------------------------------------------------------
+
+func _test_eventi_citta(app, game) -> String:
+	root.size = Vector2i(1280, 720)
+	# Cerca un seme con due notizie il primo giorno e almeno un annuncio.
+	var seed_value := 0
+	for candidate in range(1, 257):
+		game.seed = candidate
+		if game.active_events(1).size() == 2 and not game.upcoming_events(2).is_empty():
+			seed_value = candidate
+			break
+	if seed_value == 0:
+		return "#31: fixture del calendario iniziale non trovata."
+	app.seed_input.text = str(seed_value)
+	app._start_new_game()
+	if game.daily_briefing()["available"]:
+		return "#31: il resoconto del giorno 1 non deve già essere disponibile."
+	var today: Array = game.active_events()
+	var tomorrow: Array = game.upcoming_events()
+	for vp_size in [Vector2i(1280, 720), Vector2i(430, 930)]:
+		root.size = vp_size
+		await process_frame
+		await process_frame
+		var band: PanelContainer = app.city_events_band
+		var label: RichTextLabel = app.city_events_label
+		var viewport := Rect2(Vector2.ZERO, Vector2(vp_size))
+		if not band.is_visible_in_tree() or not viewport.encloses(band.get_global_rect()) \
+				or label.get_content_height() <= 0 or label.get_content_height() > label.size.y + 1.0:
+			return "#31: fascia eventi non leggibile in %s." % str(vp_size)
+		var expected_hud := PackedStringArray()
+		for entry: Dictionary in today:
+			var title := String(entry["name"])
+			if entry["kind"] == "cycle":
+				title += " · ancora %d gg" % int(entry["days_left"])
+			expected_hud.append(title)
+			if not String(entry["description"]) in band.tooltip_text:
+				return "#31: descrizione di oggi assente dal tooltip HUD."
+		if label.get_parsed_text() != " · ".join(expected_hud) or not "Domani" in band.tooltip_text:
+			return "#31: fascia HUD incoerente con il calendario."
+		for entry: Dictionary in tomorrow:
+			if not ("%s: %s" % [entry["name"], entry["description"]]) in band.tooltip_text:
+				return "#31: annuncio di domani assente dal tooltip HUD."
+
+		_click(app.btn_gazette.get_global_rect().get_center())
+		await process_frame
+		await process_frame
+		var portrait: bool = vp_size.y > vp_size.x
+		var fit := _portrait_modal_error(app, true) if portrait else _modal_fit_error(app, true)
+		if not fit.is_empty():
+			return "#31: Gazzetta %s: %s" % [str(vp_size), fit]
+		for caption in ["Oggi in città", "Domani", "Evento", "Ciclo",
+				"La gazzetta arriva dopo il primo giorno di attività."]:
+			if not _modal_has_text(app, caption):
+				return "#31: sezione o voce Gazzetta mancante al giorno 1: " + caption
+		for i in range(today.size()):
+			if _modal_label_with(app, expected_hud[i]) == null or not _modal_has_text(app, today[i]["description"]):
+				return "#31: notizia di oggi assente dalla Gazzetta."
+		for entry: Dictionary in tomorrow:
+			if not _modal_has_text(app, entry["name"]) or not _modal_has_text(app, entry["description"]):
+				return "#31: annuncio di domani assente dalla Gazzetta."
+		app._hide_modal()
+
+	app._on_next_day()
+	if game.day != 2 or app._city_events_day != 2 \
+			or app.city_events_band.visible != (not game.active_events().is_empty()):
+		return "#31: la fascia non segue l'avanzamento del giorno."
+
+	const CityMapScript := preload("res://src/map/CityMap.gd")
+	var blackout_day := 0
+	var neutral_day := 0
+	var inflation_day := 0
+	var inspection_eve := 0
+	for date in range(2, 731):
+		var events: Array = game.active_events(date)
+		if blackout_day == 0 and not CityMapScript.sign_lights_enabled(events):
+			blackout_day = date
+		if neutral_day == 0 and events.is_empty():
+			neutral_day = date
+		for entry: Dictionary in events:
+			if inflation_day == 0 and entry["id"] == "inflation":
+				inflation_day = date
+		for entry: Dictionary in game.upcoming_events(date + 1):
+			if inspection_eve == 0 and entry["id"] == "health_inspection":
+				inspection_eve = date
+		if blackout_day > 0 and neutral_day > 0 and inflation_day > 0 and inspection_eve > 0:
+			break
+	if mini(mini(blackout_day, neutral_day), mini(inflation_day, inspection_eve)) <= 0:
+		return "#31: fixture per blackout, neutralità, inflazione o ispezione non trovata."
+	for date in [blackout_day, neutral_day]:
+		game.day = date
+		game.changed.emit()
+		app.city_map.set_time_of_day(1440, 3)
+		if app.city_map._sign_lights_enabled != (date != blackout_day):
+			return "#31: le luci delle insegne non rispettano il giorno della mappa."
+	if app.city_events_band.visible:
+		return "#31: la fascia deve sparire con calendario neutro."
+
+	game.day = inflation_day
+	game.cash = 6000.0
+	game.sign_agreement("gym")
+	if not game.buy_hq("hq_centro") or not game.manage_warehouse("buy") \
+			or not game.buy_machine("gym"):
+		return "#31: sede, concessione e macchina necessarie per le scorte."
+	var water := GameData.product_by_id("water")
+	var unit: float = game.stock_unit_cost(water, game.day)
+	var total: float = game.stock_purchase_cost(water, GameData.MACHINE_CAPACITY, game.day)
+	game.cash = total - 0.01
+	app._on_machine_clicked("gym", 0)
+	var cta_text := "Compra scorte — €%.2f" % total
+	var restock := _find_button(app.panel, cta_text)
+	if unit <= float(water["cost"]) or restock == null or not restock.disabled \
+			or not _panel_has_text(app, "Costo unitario €%.2f · totale €%.2f" % [unit, total]) \
+			or not _panel_has_text(app, "Fondi insufficienti: servono €%.2f" % total):
+		return "#31: costo, CTA o spiegazione rifornimento non coerenti con l'inflazione."
+	app._hide_panel()
+
+	game.day = inspection_eve
+	game.cash = 6000.0
+	game._location("gym")["concessione"]["scade_al"] = game.day + 10
+	game.machine_at("gym", 0)["broken"] = true
+	game.changed.emit()
+	var forecast: Dictionary = game.forecast_next_day()
+	var tip: String = app.forecast_label.tooltip_text
+	if forecast["neutral"] or forecast["fines"] <= 0.0 \
+			or not ("multe €%.2f" % forecast["fines"]) in tip \
+			or not (" = %+.2f €" % forecast["delta"]) in tip \
+			or app.forecast_label.text != ("Prev. %+.2f €" % forecast["delta"]) \
+			or app.cash_label.tooltip_text != tip:
+		return "#31: multe o delta incoerenti nel tooltip previsione."
+	return ""
+
 
 func _test_gazzetta_dati_citta(app, game) -> String:
 	const CityMapScript := preload("res://src/map/CityMap.gd")
@@ -2510,7 +2647,7 @@ func _finish(failure: String) -> void:
 		if FileAccess.file_exists(path):
 			DirAccess.remove_absolute(path)
 	if failure.is_empty():
-		print("OK: menu e bando, rete e pannello multi-distributore, layout e navigazione touch, città viva, elenco e salto allo slot (#36), previsione e formule (#37), fine partita e ripresa (#39), contabilità (#40).")
+		print("OK: menu e bando, rete e pannello multi-distributore, layout e navigazione touch, città viva, eventi della città (#31), elenco e salto allo slot (#36), previsione e formule (#37), fine partita e ripresa (#39), contabilità (#40).")
 		quit()
 	else:
 		push_error(failure)

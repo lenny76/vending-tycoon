@@ -2,6 +2,10 @@
 
 Le novità e le correzioni rilevanti per chi gioca vengono raccolte sotto **In sviluppo** fino al prossimo rilascio. Al rilascio, le voci passano in una sezione con numero di versione e data.
 
+## In sviluppo
+
+- **Eventi della città e cicli economici (issue #31):** calendario deterministico (stesso seme e giorno → stessi eventi) con eventi giornalieri — ondata di calore, giorno di pioggia, concerto allo Stadio, esami all'Università, blackout serale, controllo igienico con multa, sciopero dei furgoni — e cicli di 7 giorni (boom, crisi, inflazione). Gli eventi sono annunciati il giorno prima nella Gazzetta e mostrati in HUD; durante il blackout le insegne restano spente, l'inflazione aumenta il costo delle scorte e i prezzi mostrati nel pannello seguono il costo effettivo.
+
 ## 0.15 - 2026-12-25
 
 - **Gazzetta del giorno, advisor e pendenti (issue #30):** nuovo pulsante «Gazzetta» con badge delle decisioni pendenti; il riepilogo dell'ultimo giorno mostra incassi, spese, margine, cliente migliore e da migliorare, note e un consiglio contestuale (es. prezzo troppo alto), con l'elenco cliccabile delle cose da fare prima del turno (scadenze, guasti, scorte, magazzino) e le ultime notizie. Badge delle decisioni pendenti anche su «Avanza giorno».
