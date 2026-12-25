@@ -2,6 +2,10 @@
 
 Le novità e le correzioni rilevanti per chi gioca vengono raccolte sotto **In sviluppo** fino al prossimo rilascio. Al rilascio, le voci passano in una sezione con numero di versione e data.
 
+## 0.12 - 2026-12-25
+
+- **Grafica flat moderno completata:** la città usa gli atlas moderni per edifici dei quartieri, lotti sede e tessuto urbano (`edifici_citta_moderno.png`, `edifici_quartiere_moderno.png`, `tessuto_quartieri_moderno.png`), i tasselli di superficie (`tiles_moderno.png`: erba, asfalto, marciapiede, acqua), la palette evoluta (terreno, strade, fiume, 24 quartieri, sedi), strade con marciapiedi e corsia, ombre morbide blu-notte e facciate sud più scure; il layer animato (LED, pop-up, acqua, folla, meteo) resta sopra. Gli SVG 8-bit precedenti restano nel repo come legacy.
+
 ## 0.11 - 2026-12-25
 
 - **Nuovi asset città viva (creati e integrati):** LED di stato sui distributori (`assets/prototipi/led_stato.png`: attivo/scariche basse/guasto), popup fluttuante «+€» (`assets/ui/popup_plus_euro.png`) e acqua animata con riflessi in movimento (`assets/mappa/acqua_moderno.png`, 4 frame).
@@ -29,10 +33,6 @@ Le novità e le correzioni rilevanti per chi gioca vengono raccolte sotto **In s
 - **Link «Codice su GitHub»:** nel menu principale, in basso a sinistra, apre la pagina della repo del progetto.
 - **Distributori multipli per cliente (core):** ogni locazione accetta fino a `max_machines` (espliciti in GameData); acquisto (€250) o rimozione con rimborso; consegne una sosta per cliente con righe per macchina; domanda per prodotto con bacino condiviso quando più macchine dello stesso prodotto; snapshot con `machines` (alias legacy compatibile).
 - **UI pannello multi-distributore:** il pannello del lotto mostra il potenziale, k/max, la selezione macchina (prodotto, scorte, stato), le stime domanda per prodotto (coperti/non coperti), installazione (€250 o dal magazzino) e rimozione con rimborso; bando/accordo con max distribori; magazzino e Rete aggiornati.
-
-## In sviluppo
-
-- **Grafica flat moderno completata:** la città usa gli atlas moderni per edifici dei quartieri, lotti sede e tessuto urbano (`edifici_citta_moderno.png`, `edifici_quartiere_moderno.png`, `tessuto_quartieri_moderno.png`), i tasselli di superficie (`tiles_moderno.png`: erba, asfalto, marciapiede, acqua), la palette evoluta (terreno, strade, fiume, 24 quartieri, sedi), strade con marciapiedi e corsia, ombre morbide blu-notte e facciate sud più scure; il layer animato (LED, pop-up, acqua, folla, meteo) resta sopra. Gli SVG 8-bit precedenti restano nel repo come legacy.
 
 ## 0.9 - 2026-12-24
 
