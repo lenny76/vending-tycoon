@@ -805,10 +805,11 @@ func _test_citta_viva_helpers() -> void:
 			"LED: distributore guasto => frame rosso (2)")
 	_check(CityMapScript.machine_led_frame({"broken": false, "stock": 0}) == 1,
 			"LED: distributore vuoto => frame giallo (1)")
-	_check(CityMapScript.machine_led_frame({"broken": false, "stock": 10}) == 1,
-			"LED: stock al limite 1/4 della capacità (10) => frame giallo (1)")
-	_check(CityMapScript.machine_led_frame({"broken": false, "stock": 11}) == 0,
-			"LED: stock sopra 1/4 della capacità (11) => frame verde (0)")
+	var soglia_led := int(GameData.MACHINE_CAPACITY / 4.0)
+	_check(CityMapScript.machine_led_frame({"broken": false, "stock": soglia_led}) == 1,
+			"LED: stock al limite 1/4 della capacità (%d) => frame giallo (1)" % soglia_led)
+	_check(CityMapScript.machine_led_frame({"broken": false, "stock": soglia_led + 1}) == 0,
+			"LED: stock sopra 1/4 della capacità (%d) => frame verde (0)" % (soglia_led + 1))
 	_check(CityMapScript.machine_led_frame({"broken": true, "stock": 0}) == 2,
 			"LED: il guasto ha la precedenza sulle scorte")
 	# Tinta serale: 0 di giorno, smoothstep monotono fino a 0.42 a mezzanotte.
@@ -849,6 +850,22 @@ func _test_citta_viva_helpers() -> void:
 			"Folla: seme 0.2 visibile anche a transito nullo (base 25%)")
 	_check(CityMapScript.crowd_visible(0.99, 1.0),
 			"Folla: al picco (share 1.0) ogni seme < 1 è visibile")
+	# Passanti (issue #41): il foglio passanti_moderno.png è 4×2 = 8 varianti
+	# DISTINTE (non fotogrammi): ogni variante mappa su una cella diversa e i
+	# passanti tengono una variante fissa (niente lampeggio tra due celle).
+	var celle := {}
+	var celle_ok := true
+	for v in range(8):
+		var o: Vector2 = CityMapScript.citizen_cell_origin(v)
+		celle[o] = true
+		if o.x < 0.0 or o.y < 0.0 or o.x > 192.0 or o.y > 64.0:
+			celle_ok = false
+	_check(celle.size() == 8 and celle_ok, "Passanti: 8 varianti su 8 celle distinte del foglio 4×2 (issue #41)")
+	_check(CityMapScript.citizen_cell_origin(0) == Vector2(0, 0) \
+			and CityMapScript.citizen_cell_origin(5) == Vector2(64, 64) \
+			and CityMapScript.citizen_cell_origin(-3) == CityMapScript.citizen_cell_origin(0) \
+			and CityMapScript.citizen_cell_origin(99) == CityMapScript.citizen_cell_origin(7),
+			"Passanti: variante → cella (col = v%4, riga = v/4) e clamp fuori range")
 
 
 # --- Helper -------------------------------------------------------------------

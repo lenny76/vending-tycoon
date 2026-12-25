@@ -210,6 +210,16 @@ static func crowd_visible(crowd_seed: float, share: float) -> bool:
 	return crowd_seed < 0.25 + 0.75 * clampf(share, 0.0, 1.0)
 
 
+# Origine in pixel della cella del foglio passanti (passanti_moderno.png,
+# 4×2 = 8 varianti distinte, NON fotogrammi di camminata) per la variante
+# [0..7] (issue #41: ogni passante tiene la sua variante fissa, niente
+# lampeggio tra celle). Varianti fuori range vengono clampate a [0, 7].
+static func citizen_cell_origin(variant: int) -> Vector2:
+	var v := clampi(variant, 0, 7)
+	@warning_ignore("integer_division")
+	return Vector2((v % 4) * CITIZEN_CELL_SIZE.x, (v / 4) * CITIZEN_CELL_SIZE.y)
+
+
 # --- Layer di disegno (v0.8.0) ------------------------------------------------
 # _static: geometria (rilasciata solo al rebuild). _fx: animati/eventi
 # (rilasciati a ogni frame da _process e dagli hover).
@@ -614,6 +624,10 @@ func _seed_citizens() -> void:
 		# dei passanti segue il transito del quartiere (issue #18).
 		c["district"] = _nearest_district_id(c["pos"])
 		c["crowd_seed"] = rng.randf()
+		# Variante fissa del foglio 4×2 (8 look distinti): prima il disegno
+		# alternava due celle come fotogrammi e il passante "lampeggiava" tra
+		# due abiti (issue #41).
+		c["variant"] = rng.randi_range(0, 7)
 		_citizens.append(c)
 
 
@@ -1758,8 +1772,10 @@ func _draw_citizens(c: CanvasItem) -> void:
 			if not crowd_visible(float(ct.get("crowd_seed", 0.0)), share):
 				continue
 		var center: Vector2 = ct["pos"]
-		var frame := int((_walk_clock + float(ct["walk_offset"])) * 8.0) % 2
-		var source := Rect2(Vector2(frame * CITIZEN_CELL_SIZE.x, 0), CITIZEN_CELL_SIZE)
+		# Variante fissa per passante nel foglio 4×2 (issue #41): niente più
+		# alternanza tra due celle (lampeggio rosso/blu); il movimento resta
+		# dato dallo scorrimento sulla corsia.
+		var source := Rect2(citizen_cell_origin(int(ct.get("variant", 0))), CITIZEN_CELL_SIZE)
 		c.draw_texture_rect_region(CITIZEN_SHEET, Rect2(center - CITIZEN_FRAME_SIZE / 2.0, CITIZEN_FRAME_SIZE), source)
 
 
