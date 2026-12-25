@@ -224,24 +224,30 @@ static func responsive_menu_width(vp_size: Vector2) -> float:
 	return minf(280.0, vp_size.x - 32.0)
 
 
-# Dimensioni del testo dei modali (issue #23): titoli, corpo, dettagli
+# Dimensioni del testo dei modali (issue #23, #27): titoli, corpo, dettagli
 # secondari e CTA. Più contenuti nella stessa altezza 500×490, senza
-# overflow e con una gerarchia chiara (titolo > corpo > dettagli).
-const MODAL_TITLE_SIZE := 17
+# overflow e con una gerarchia chiara (titolo > corpo > dettagli). Titolo a
+# 16 px (issue #27: prima 17, anche in mobile risultava grande).
+const MODAL_TITLE_SIZE := 16
 const MODAL_BODY_SIZE := 13
 const MODAL_SMALL_SIZE := 12
 const MODAL_CTA_SIZE := 15
 
 
-# --- Target touch portrait (v0.7.0, audit P1-5) ------------------------------
+# --- Target touch portrait (v0.7.0, audit P1-5; testo #27) -------------------
 # In PORTRAIT i controlli interattivi della card menu, dei modal e dei
 # pannelli raggiungono un'altezza minima di 44 px (linea guida industry per
 # il dito); in LANDSCAPE il look e le size restano INVARIATI (mouse).
 # L'altezza si applica scansionando gli alberi live (menu, modal, pannello)
 # sia quando il layout viene applicato (resize) sia dopo ogni rebuild, così
 # i controlli costruiti DOPO una rotazione ricevono comunque la misura.
+# Testo (issue #27): in portrait i minimi sono 12 px per le etichette e
+# 14 px per i pulsanti — NON più 15 — così i modali mantengono la gerarchia
+# del desktop (titolo 16, corpo 13, dettagli 12, CTA 15) invece di forzare
+# tutto a 15 px su schermo mobile.
 const TOUCH_MIN_HEIGHT := 44.0
-const MOBILE_TEXT_SIZE := 15
+const MOBILE_TEXT_SIZE := 12
+const MOBILE_BUTTON_TEXT_SIZE := 14
 # BaseButton copre Button; LineEdit/OptionButton/CheckBox/HSlider sono a loro
 # volta target touch (il seed input, il selettore prodotto, gli slider).
 const TOUCH_CLASSES := ["BaseButton", "LineEdit", "OptionButton", "CheckBox", "HSlider"]
@@ -266,7 +272,7 @@ func _apply_touch_heights(portrait: bool) -> void:
 					label.set_meta("desktop_wrap", label.autowrap_mode)
 				label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if portrait else int(label.get_meta("desktop_wrap"))
 		for node in root.find_children("*", "Button", true, false):
-			_scale_mobile_text(node as Button, portrait, 15)
+			_scale_mobile_text(node as Button, portrait, MOBILE_BUTTON_TEXT_SIZE)
 
 
 func _scale_mobile_text(control: Control, portrait: bool, minimum: int) -> void:
@@ -2069,11 +2075,13 @@ func _new_modal_contents(dismissible := true) -> VBoxContainer:
 		modal_panel.remove_child(child)
 		child.queue_free()
 	var contents := VBoxContainer.new()
-	# Separazione compatta (issue #7): 8 px tra le righe del modal.
-	contents.add_theme_constant_override("separation", 8)
-	if is_portrait_vp(get_viewport_rect().size):
+	# Separazione compatta (issue #7): 8 px tra le righe del modal; in
+	# portrait 6 px (issue #27) per alleggerire la scheda mobile.
+	var portrait_modal := is_portrait_vp(get_viewport_rect().size)
+	contents.add_theme_constant_override("separation", 6 if portrait_modal else 8)
+	if portrait_modal:
 		var sheet := VBoxContainer.new()
-		sheet.add_theme_constant_override("separation", 8)
+		sheet.add_theme_constant_override("separation", 6)
 		modal_panel.add_child(sheet)
 		if dismissible:
 			_add_mobile_sheet_close(sheet, _hide_modal)

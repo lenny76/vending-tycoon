@@ -702,6 +702,35 @@ func _run() -> void:
 		if app.seed_label.visible:
 			_finish("In portrait la label del seme deve sparire dalla barra top.")
 			return
+		# Modali mobile (issue #27): in portrait NON si forza più tutto il testo
+		# a 15 px — resta la gerarchia del desktop (titolo 16, corpo 13,
+		# dettagli 12, CTA 15) e i pulsanti mantengono l'area touch da 44 px.
+		app._show_network()
+		await process_frame
+		await process_frame
+		var net_title := _modal_label_with(app, "La tua rete · ultimi 7 giorni")
+		if net_title == null or net_title.get_theme_font_size("font_size") != MainApp.MODAL_TITLE_SIZE:
+			_finish("In portrait il titolo dei modali deve restare a %d px (issue #27)." \
+					% MainApp.MODAL_TITLE_SIZE)
+			return
+		var net_desc := _modal_label_with(app, "Margine: incassi meno scorte")
+		if net_desc == null or net_desc.get_theme_font_size("font_size") != MainApp.MODAL_BODY_SIZE:
+			_finish("In portrait il corpo dei modali deve restare a %d px (issue #27)." \
+					% MainApp.MODAL_BODY_SIZE)
+			return
+		for node in app.modal_panel.find_children("*", "Label", true, false):
+			var ml := node as Label
+			if ml != null and ml.visible and ml != net_title \
+					and ml.get_theme_font_size("font_size") > 14:
+				_finish("In portrait nessun testo dei modali oltre 14 px (issue #27): «%s» a %d px." \
+						% [ml.text.left(30), ml.get_theme_font_size("font_size")])
+				return
+		for node in app.modal_panel.find_children("*", "Button", true, false):
+			var mb := node as Button
+			if mb != null and mb.visible and mb.custom_minimum_size.y < 44.0:
+				_finish("In portrait i pulsanti dei modali mantengono l'area touch da 44 px (issue #27).")
+				return
+		app._hide_modal()
 	else:
 		print("Nota: il resize headless non ha avuto effetto — verifica coperta dagli helper puri.")
 	root.size = Vector2i(1100, 720)
