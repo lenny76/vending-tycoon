@@ -1148,7 +1148,11 @@ func manage_hq(action: String, preview := false) -> bool:
 			if not preview:
 				hq_vehicles -= 1
 		"hire":
-			if hq_staff >= int(offer["staff"]) or cash < GameData.STAFF_HIRE_COST:
+			# Issue #48: nessun operatore senza furgone. Le squadre sono
+			# min(furgoni, operatori): serve un furgone libero, oltre ai posti
+			# della sede e alla cassa.
+			if hq_staff >= int(offer["staff"]) or hq_staff >= hq_vehicles \
+					or cash < GameData.STAFF_HIRE_COST:
 				return false
 			delta = -GameData.STAFF_HIRE_COST
 			category = "invest_staff"

@@ -204,6 +204,7 @@ func _run() -> void:
 			_check(false, "azione per acquistare un distributore dal magazzino")
 	_check_starter_budget(game)
 	_check_transfer_ui(app, game)
+	_check_operatori_senza_furgone(app, game)
 	for suffix in ["", ".tmp", ".bak"]:
 		var path := SaveSystem.save_path + String(suffix)
 		if FileAccess.file_exists(path):
@@ -242,8 +243,9 @@ func _check_transfer_ui(app: MainApp, game: Node) -> void:
 	_check(game.buy_hq("hq_periferia"), "fixture trasferimento: sede periferica acquistata")
 	for i in range(3):
 		game.manage_hq("buy_van")
-	for i in range(4):
+	for i in range(3):
 		game.manage_hq("hire")
+	_check(not game.manage_hq("hire"), "Capannone periferico: niente più operatori dei furgoni (issue #48)")
 	for i in range(3):
 		game.manage_hq("hire_tech")
 	for i in range(6):
@@ -253,7 +255,7 @@ func _check_transfer_ui(app: MainApp, game: Node) -> void:
 			"il lotto libero propone il trasferimento della sede (issue #44)")
 	_check(_has_label(app, "Permuta Capannone periferico (70%): €336.00 · Nuova sede: €180.00 · Rimborso a tuo favore: €156.00"),
 			"il riepilogo mostra permuta e rimborso (issue #44)")
-	_check(_has_label(app, "Per trasferire qui riduci prima: 2 furgoni, 3 operatori, 2 tecnici, 4 distributori in magazzino"),
+	_check(_has_label(app, "Per trasferire qui riduci prima: 2 furgoni, 2 operatori, 2 tecnici, 4 distributori in magazzino"),
 			"il blocco verso una sede più piccola elenca le eccedenze (issue #44)")
 	var blocked := _button(app, "Trasferisci sede qui")
 	_check(blocked != null and blocked.disabled,
@@ -263,7 +265,6 @@ func _check_transfer_ui(app: MainApp, game: Node) -> void:
 	# Riduce entro i limiti del Garage centrale (1 furgone, 1 operatore, 1 tecnico, 2 magazzino).
 	game.manage_hq("sell_van")
 	game.manage_hq("sell_van")
-	game.manage_hq("dismiss")
 	game.manage_hq("dismiss")
 	game.manage_hq("dismiss")
 	game.manage_hq("dismiss_tech")
@@ -324,6 +325,47 @@ func _check_transfer_ui(app: MainApp, game: Node) -> void:
 	var poor := _button(app, "Trasferisci sede qui")
 	_check(poor != null and poor.disabled and game.hq_site_id == "hq_quartiere",
 			"conguaglio non coperto: trasferimento disabilitato e sede invariata (issue #44)")
+	app._hide_modal()
+
+
+# Issue #48: nessun operatore senza furgone (dati coerenti, assunzione bloccata
+# senza un furgone libero, motivo mostrato in «Squadra e capacità consegne»).
+func _check_operatori_senza_furgone(app: MainApp, game: Node) -> void:
+	var coerenti := true
+	for sid in GameData.HQ_SITES:
+		var site: Dictionary = GameData.HQ_SITES[sid]
+		if int(site["staff"]) > int(site["vehicles"]):
+			coerenti = false
+	_check(coerenti, "dati delle sedi coerenti: operatori ≤ furgoni (issue #48)")
+	_check(int(GameData.HQ_SITES["hq_periferia"]["staff"]) == 3,
+			"Capannone periferico: 3 operatori come i 3 furgoni (issue #48)")
+	game.start_new_game(12345)
+	game.cash = 5000.0
+	_check(game.buy_hq("hq_periferia"), "fixture regola operatori/furgoni: Capannone periferico")
+	_check(not game.manage_hq("hire") and game.hq_staff == 0,
+			"senza furgoni non si assume un operatore (issue #48)")
+	_check(game.manage_hq("buy_van") and game.manage_hq("hire"),
+			"con un furgone si assume un operatore (issue #48)")
+	_check(not game.manage_hq("hire") and game.hq_staff == 1,
+			"niente secondo operatore senza un secondo furgone (issue #48)")
+	app._on_hq_site_clicked("hq_periferia")
+	var team := _button(app, "Squadra e capacità consegne")
+	_check(team != null, "fixture: la sede apre Squadra e capacità consegne")
+	if team != null:
+		team.pressed.emit()
+		var hire_btn := _button(app, "Assumi operatore")
+		_check(hire_btn != null and hire_btn.disabled,
+				"pulsante Assumi operatore disabilitato senza furgone libero (issue #48)")
+		_check(_has_label(app, "Per assumere un altro operatore serve prima un furgone."),
+				"la sede spiega perché non si può assumere (issue #48)")
+		var buy_van_btn := _button(app, "Compra furgone")
+		_check(buy_van_btn != null and not buy_van_btn.disabled,
+				"si può comprare un altro furgone (issue #48)")
+		if buy_van_btn != null:
+			buy_van_btn.pressed.emit()
+		hire_btn = _button(app, "Assumi operatore")
+		_check(hire_btn != null and not hire_btn.disabled,
+				"con il secondo furgone si può assumere un altro operatore (issue #48)")
 	app._hide_modal()
 
 

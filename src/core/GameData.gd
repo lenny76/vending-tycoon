@@ -72,7 +72,9 @@ const HQ_SITES := {
 	# alla Stazione sola entro i 30 giorni del bando.
 	"hq_centro": {"name": "Garage centrale", "price": 180.0, "upkeep": 9.0, "vehicles": 1, "staff": 1, "storage": 2, "technicians": 1},
 	"hq_quartiere": {"name": "Deposito di quartiere", "price": 400.0, "upkeep": 8.0, "vehicles": 2, "staff": 2, "storage": 4, "technicians": 2},
-	"hq_periferia": {"name": "Capannone periferico", "price": 480.0, "upkeep": 6.0, "vehicles": 3, "staff": 4, "storage": 6, "technicians": 3},
+	# Issue #48: staff = vehicles (3 operatori per 3 furgoni): un operatore
+	# senza furgone non può lavorare ma costa lo stipendio.
+	"hq_periferia": {"name": "Capannone periferico", "price": 480.0, "upkeep": 6.0, "vehicles": 3, "staff": 3, "storage": 6, "technicians": 3},
 }
 # Unità consegnabili per veicolo in un giro giornaliero (capienza furgone).
 # Issue #38: 160 = due distributori pieni da 80 (MACHINE_CAPACITY).

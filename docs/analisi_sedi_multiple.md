@@ -84,7 +84,9 @@ In `src/core/GameState.gd`, le variabili alle righe 120–150 descrivono una sol
 |---|---:|---:|---:|---:|---:|---:|
 | `hq_centro` — Garage centrale | 180 | 9 | 1 | 1 | 2 | 1 |
 | `hq_quartiere` — Deposito di quartiere | 400 | 8 | 2 | 2 | 4 | 2 |
-| `hq_periferia` — Capannone periferico | 480 | 6 | 3 | 4 | 6 | 3 |
+| `hq_periferia` — Capannone periferico | 480 | 6 | 3 | 3 | 6 | 3 |
+
+> **Nota v0.14 (#48):** il Capannone periferico ha **3 operatori** (come i 3 furgoni) e non si può assumere un operatore senza un furgone libero. Le tabelle di scenario sotto sono già aggiornate.
 
 Cassa iniziale: **€1.200**. Furgone: €180, rivendita €126, €4/g, 160 unità e 4 fermate/g per squadra. Operatore: €25 di assunzione e €14/g. Tecnico: €40 di assunzione, €18/g e una riparazione/g, €40 a intervento. Distributore pronto: €250, rivendita €175; installato tiene 80 unità, vende al massimo 40/g. Le scorte di prodotto costano €0,25–1,20 a unità.
 
@@ -92,12 +94,12 @@ Cassa iniziale: **€1.200**. Furgone: €180, rivendita €126, €4/g, 160 uni
 
 | Scenario | Prezzo lotti | Posti (furgoni/op./mag./tec.) | Squadre e tetti/g | Costo/g: vuote → solo squadre complete → tutti i posti di personale e flotta occupati |
 |---|---:|---|---|---|
-| Solo Capannone (riferimento) | €480 | 3/4/6/3 | 3 · 480 unità · 12 soste | €6 → €60 → €128 |
-| Garage + Capannone | €660 | 4/5/8/4 | 4 · 640 unità · 16 soste | €15 → €87 → €173 |
-| Deposito + Capannone | €880 | 5/6/10/5 | 5 · 800 unità · 20 soste | €14 → €104 → €208 |
-| Tutti e tre i lotti attuali | €1.060 | 6/7/12/6 | 6 · 960 unità · 24 soste | €23 → €131 → €253 |
-| 2× Capannone (**ipotetico**, oggi esiste un solo lotto di quel tipo) | €960 | 6/8/12/6 | 6 · 960 unità · 24 soste | €12 → €120 → €256 |
-| 3× Capannone (**stress test ipotetico**) | €1.440 | 9/12/18/9 | 9 · 1.440 unità · 36 soste | €18 → €180 → €384 |
+| Solo Capannone (riferimento) | €480 | 3/3/6/3 | 3 · 480 unità · 12 soste | €6 → €60 → €114 |
+| Garage + Capannone | €660 | 4/4/8/4 | 4 · 640 unità · 16 soste | €15 → €87 → €159 |
+| Deposito + Capannone | €880 | 5/5/10/5 | 5 · 800 unità · 20 soste | €14 → €104 → €194 |
+| Tutti e tre i lotti attuali | €1.060 | 6/6/12/6 | 6 · 960 unità · 24 soste | €23 → €131 → €239 |
+| 2× Capannone (**ipotetico**, oggi esiste un solo lotto di quel tipo) | €960 | 6/6/12/6 | 6 · 960 unità · 24 soste | €12 → €120 → €228 |
+| 3× Capannone (**stress test ipotetico**) | €1.440 | 9/9/18/9 | 9 · 1.440 unità · 36 soste | €18 → €180 → €342 |
 
 Il costo «solo squadre» assume un operatore per furgone, zero tecnici. I massimi non includono scorte, canoni, riparazioni né investimenti. Per esempio Deposito + Capannone con 5 squadre richiede **€1.905** di lotti, furgoni e assunzioni (€880 + 5 × €205), prima di comprare distributori. Allo stesso tempo tutti e tre i lotti vuoti costano solo €1.060: senza sblocco si può immobilizzare quasi tutta la cassa il primo giorno. Le 24 soste teoriche con 6 squadre equivalgono al numero di concessioni, ma il carico, gli slot multipli, i picchi e gli eventuali doppi passaggi possono lasciare domanda scoperta. Il Capannone ha l'utenza più bassa nonostante i posti maggiori: moltiplicarne gli esemplari renderebbe poco competitivi i lotti piccoli se la posizione resta irrilevante.
 

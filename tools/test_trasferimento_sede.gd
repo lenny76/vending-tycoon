@@ -13,7 +13,7 @@ extends SceneTree
 #     libero (owned false, can_buy false finché si possiede l'altro).
 #  2. Fondi insufficienti per il conguaglio: can_transfer false,
 #     transfer_hq false, stato invariato (no-op atomico); confine esatto.
-#  3. Blocco downsize Periferia → Garage con 3 furgoni/4 operatori/3 tecnici/
+#  3. Blocco downsize Periferia → Garage con 3 furgoni/3 operatori/3 tecnici/
 #     6 distributori: excess corretti (2/3/2/4), transfer_fits false,
 #     transfer_hq false, stato invariato (nessuna azione distruttiva);
 #     dopo aver ridotto entro i limiti (1/1/1/2) il trasferimento riesce.
@@ -177,16 +177,16 @@ func _test_blocco_downsize() -> void:
 	var g = _new_game()
 	g.world_version = GameData.CURRENT_WORLD
 	_check(g.buy_hq("hq_periferia"), "fixture: Capannone periferico acquistato (€480)")
-	# Fixture: al massimo dei limiti periferia (3 furgoni/4 operatori/3 tecnici/
-	# 6 distributori in magazzino).
+	# Fixture: al massimo dei limiti periferia (3 furgoni/3 operatori/3 tecnici/
+	# 6 distributori in magazzino, issue #48: operatori = furgoni).
 	g.hq_vehicles = 3
-	g.hq_staff = 4
+	g.hq_staff = 3
 	g.hq_technicians = 3
 	g.hq_machines = 6
 	var offer: Dictionary = g.hq_offer("hq_centro")
 	var excess: Dictionary = offer["excess"]
 	_check(int(excess["vehicles"]) == 2, "excess furgoni = 3 − 1 = 2")
-	_check(int(excess["staff"]) == 3, "excess operatori = 4 − 1 = 3")
+	_check(int(excess["staff"]) == 2, "excess operatori = 3 − 1 = 2")
 	_check(int(excess["technicians"]) == 2, "excess tecnici = 3 − 1 = 2")
 	_check(int(excess["machines"]) == 4, "excess distributori = 6 − 2 = 4")
 	_check(not bool(offer["transfer_fits"]), "transfer_fits false verso sede più piccola")
@@ -198,8 +198,8 @@ func _test_blocco_downsize() -> void:
 	_check(not g.transfer_hq("hq_centro"), "transfer_hq false con eccedenze")
 	_check(g.hq_site_id == site_before and is_equal_approx(g.cash, cash_before) \
 			and g.log_lines.size() == log_before, "stato invariato (nessuna modifica)")
-	_check(g.hq_vehicles == 3 and g.hq_staff == 4 and g.hq_technicians == 3 and g.hq_machines == 6, \
-			"nessuna azione distruttiva automatica (3/4/3/6 intatti)")
+	_check(g.hq_vehicles == 3 and g.hq_staff == 3 and g.hq_technicians == 3 and g.hq_machines == 6, \
+			"nessuna azione distruttiva automatica (3/3/3/6 intatti)")
 	# Dopo aver ridotto entro i limiti del Garage (1/1/1/2) il trasferimento riesce.
 	g.hq_vehicles = 1
 	g.hq_staff = 1
@@ -222,7 +222,7 @@ func _test_conguaglio_negativo() -> void:
 	# Fixture: al massimo dei limiti periferia, poi riduzione entro i limiti
 	# del Garage (come nella vita reale: il modal elenca cosa ridurre).
 	g.hq_vehicles = 3
-	g.hq_staff = 4
+	g.hq_staff = 3
 	g.hq_technicians = 3
 	g.hq_machines = 6
 	_setup_station(g)

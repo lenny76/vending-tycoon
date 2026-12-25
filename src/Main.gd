@@ -2383,6 +2383,10 @@ func _show_delivery_team(site_id: String) -> void:
 		# in forza: con 0 tecnici la riga è rumore e il modal resta compatto
 		# (issue #23) anche quando il registro consegne è lungo.
 		lines.append("Ogni tecnico ripara una macchina guasta al giorno (€%.2f a riparazione)." % GameData.REPAIR_COST)
+	# Issue #48: motivo esplicito se l'assunzione è bloccata dall'assenza di un
+	# furgone libero (non dal limite della sede).
+	if int(game.hq_staff) < int(offer["staff"]) and int(game.hq_staff) >= int(game.hq_vehicles):
+		lines.append("Per assumere un altro operatore serve prima un furgone.")
 	if int(report["requested"]) == 0:
 		lines.append("Nessun distributore da rifornire.")
 	elif int(report["teams"]) == 0:
