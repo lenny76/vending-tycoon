@@ -2,7 +2,7 @@
 
 Le novità e le correzioni rilevanti per chi gioca vengono raccolte sotto **In sviluppo** fino al prossimo rilascio. Al rilascio, le voci passano in una sezione con numero di versione e data.
 
-## In sviluppo
+## 0.23 - 2026-12-26
 
 - **Mappa ancora più grande — world v3 (issue #62):** la città passa a **192×232 tile** (circa 2,3× l'area precedente) con **7 fasce orizzontali** di lotti (le 4 esistenti più 3 nuove fasce a sud), **3 ponti** sul fiume allargato, **72 locazioni** (24 nuove: aeroporto, liceo, studio dentistico, mediateca, negozio elettronica, libreria, centro civico, clinica veterinaria, acquario, museo della scienza, mercato coperto, bowling, sala giochi, live club, skate park, ostello, parco aziendale, centro logistico, data center, parco solare, tipografia, asilo, parco acquatico, marina) e **12 lotti sede** (4 nuovi: Lotto nord, Lotto lungofiume, Lotto sud D e Lotto sud E). Le nuove partite usano il world v3; i salvataggi v1/v2 esistenti restano caricabili e giocabili sulla loro mappa, con validazione separata per mondo. Mappa adattata con blocchi urbani a vocazione, 150 passanti, etichette quartiere con LOD/anti-collisione, minimappa aggiornata con 12 sedi, picker e liste Rete scrollabili con 72 locazioni. Economia verificata con sonda dedicata (864 collegamenti stradali, nessun ritocco alle costanti).
 
