@@ -2,6 +2,10 @@
 
 Le novità e le correzioni rilevanti per chi gioca vengono raccolte sotto **In sviluppo** fino al prossimo rilascio. Al rilascio, le voci passano in una sezione con numero di versione e data.
 
+## In sviluppo
+
+- **Scorrimento touch sulle liste di pulsanti (issue #59):** su mobile gli elenchi fatti di soli pulsanti (es. Rete → Distributori) ora si scorrono trascinando anche partendo da un pulsante: i pulsanti nelle liste scorrevoli lasciano passare il trascinamento, un deadzone di 12 px distingue tap e scroll e, durante lo scorrimento, i pulsanti vengono sospesi per evitare click accidentali al rilascio del dito.
+
 ## 0.19 - 2026-12-25
 
 - **Sedi multiple con lotti uguali, livelli 1–6, raggio d'azione e costi di trasporto (issue #56):** tutti i lotti sede sono 10×6 (3 storici + 5 nuovi, 3 a sud e 2 esterni), si acquistano senza limiti; ogni sede sale di livello (1–6) con upgrade a pagamento, più furgoni/operatori/tecnici/magazzino, utenza e raggio maggiori (fino a 50 tile). La distanza stradale conta: efficienza a fasce (100/85/70/55%), costo di trasporto per fermata (voce «Trasporti» in Contabilità/bilancio/previsione) e capacità consumata in proporzione; con più sedi le consegne si ripartiscono per efficienza. Risorse per sede, spostamento gratuito tra sedi, vendita/trasferimento per singola sede, salvataggi schema 2 con migrazione automatica; nuove grafiche della sede per ogni livello.

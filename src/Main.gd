@@ -340,8 +340,81 @@ func _apply_touch_heights(portrait: bool) -> void:
 				label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if portrait else int(label.get_meta("desktop_wrap"))
 		for node in root.find_children("*", "Button", true, false):
 			_scale_mobile_text(node as Button, portrait, MOBILE_BUTTON_TEXT_SIZE)
+		_prepare_touch_scrolls(root)
 	for chip in data_chips:
 		chip.custom_minimum_size.y = TOUCH_MIN_HEIGHT if portrait else 0.0
+
+
+# --- Scorrimento touch su liste di pulsanti (issue #59) ----------------------
+# Su mobile un Button con mouse_filter STOP (default) intercetta il tocco e
+# lo ScrollContainer non riceve il trascinamento: gli elenchi fatti di soli
+# pulsanti non scorrono. I pulsanti dentro uno ScrollContainer passano a
+# MOUSE_FILTER_PASS (il click resta) e il deadzone distingue tap e scroll;
+# quando parte lo scorrimento i pulsanti della lista vengono sospesi per
+# evitare click accidentali al rilascio del dito.
+const SCROLL_DEADZONE := 12
+
+
+func _make_scroll_touch_friendly(scroll: ScrollContainer) -> void:
+	if scroll == null:
+		return
+	scroll.scroll_deadzone = maxi(scroll.scroll_deadzone, SCROLL_DEADZONE)
+	if not bool(scroll.get_meta("touch_scroll_wired", false)):
+		scroll.set_meta("touch_scroll_wired", true)
+		scroll.scroll_started.connect(_on_scroll_started.bind(scroll))
+		scroll.scroll_ended.connect(_on_scroll_ended.bind(scroll))
+
+
+func _prepare_touch_scrolls(root: Node) -> void:
+	if root == null:
+		return
+	var scrolls: Array = []
+	if root is ScrollContainer:
+		scrolls.append(root)
+	scrolls.append_array(root.find_children("*", "ScrollContainer", true, false))
+	for node in scrolls:
+		var scroll := node as ScrollContainer
+		if scroll == null:
+			continue
+		_make_scroll_touch_friendly(scroll)
+		for child in scroll.find_children("*", "", true, false):
+			if child is OptionButton:
+				continue
+			if child is Button:
+				var b := child as Button
+				b.mouse_filter = Control.MOUSE_FILTER_PASS
+				b.action_mode = BaseButton.ACTION_MODE_BUTTON_RELEASE
+
+
+func _on_scroll_started(scroll: ScrollContainer) -> void:
+	# Solo trascinamento (touch o mouse premuto), non la rotellina desktop.
+	if not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) \
+			and not DisplayServer.is_touchscreen_available():
+		return
+	_scroll_guard_suspend(scroll)
+
+
+# Sospende i pulsanti della lista mentre si scorre (usata anche dai test).
+func _scroll_guard_suspend(scroll: ScrollContainer) -> void:
+	var saved: Array = []
+	for node in scroll.find_children("*", "", true, false):
+		if node is OptionButton:
+			continue
+		if node is Button:
+			var b := node as Button
+			if b.visible and not b.disabled:
+				saved.append(b)
+				b.disabled = true
+	scroll.set_meta("scroll_guard_disabled", saved)
+
+
+func _on_scroll_ended(scroll: ScrollContainer) -> void:
+	var saved: Variant = scroll.get_meta("scroll_guard_disabled", [])
+	if saved is Array:
+		for item in saved:
+			if is_instance_valid(item):
+				(item as Button).disabled = false
+	scroll.set_meta("scroll_guard_disabled", [])
 
 
 func _scale_mobile_text(control: Control, portrait: bool, minimum: int) -> void:
@@ -924,6 +997,7 @@ func _build_menu() -> void:
 	# gli assi (P1-1: senza x la card non si centrava): centratura quando la
 	# card è più corta, scroll quando è più alta.
 	menu_scroll = ScrollContainer.new()
+	_make_scroll_touch_friendly(menu_scroll)
 	menu_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	menu_root.add_child(menu_scroll)
 	menu_scroll.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -1529,6 +1603,7 @@ func _rebuild_panel() -> void:
 	# Scroll di sicurezza: il pannello resta entro il viewport anche se il
 	# contenuto cresce (avvisi in più), senza mai tagliare le azioni.
 	var scroll := ScrollContainer.new()
+	_make_scroll_touch_friendly(scroll)
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	var portrait := is_portrait_vp(get_viewport_rect().size)
 	if portrait:
@@ -2278,6 +2353,7 @@ func _new_modal_contents(dismissible := true) -> VBoxContainer:
 		if dismissible:
 			_add_mobile_sheet_close(sheet, _hide_modal)
 		var scroll := ScrollContainer.new()
+		_make_scroll_touch_friendly(scroll)
 		scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 		scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		contents.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -2344,6 +2420,7 @@ func _add_rows_block(contents: VBoxContainer, rows: VBoxContainer, wrap: bool, m
 		contents.add_child(rows)
 		return
 	var scroll := ScrollContainer.new()
+	_make_scroll_touch_friendly(scroll)
 	scroll.custom_minimum_size.y = min_height
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED

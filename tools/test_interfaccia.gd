@@ -2453,6 +2453,26 @@ func _test_distributori_contabilita_previsione(app, game) -> String:
 						HORIZONTAL_ALIGNMENT_LEFT, -1, details.get_theme_font_size("font_size")).x
 				if text_width > details.size.x:
 					return "#36 portrait: il riepilogo della riga non è leggibile per intero: " + details.text
+			# Issue #59: scorrimento touch anche partendo da un pulsante.
+			var scrolls: Array = app.modal_panel.find_children("*", "ScrollContainer", true, false)
+			if scrolls.is_empty():
+				return "#59: in portrait il modal deve avere uno ScrollContainer."
+			var sheet_scroll := scrolls[0] as ScrollContainer
+			if sheet_scroll.scroll_deadzone < MainApp.SCROLL_DEADZONE:
+				return "#59: lo scroll del modal deve avere un deadzone per il tocco (trovato %d)." \
+						% sheet_scroll.scroll_deadzone
+			var touch_rows := _machine_rows(app)
+			if not touch_rows.is_empty():
+				for row in touch_rows:
+					if row.mouse_filter != Control.MOUSE_FILTER_PASS \
+							or row.action_mode != BaseButton.ACTION_MODE_BUTTON_RELEASE:
+						return "#59: i pulsanti nelle liste scorrevoli devono lasciare passare il trascinamento (PASS + rilascio)."
+				app._scroll_guard_suspend(sheet_scroll)
+				if not touch_rows[0].disabled:
+					return "#59: durante lo scorrimento i pulsanti della lista devono essere sospesi (niente click accidentali)."
+				app._on_scroll_ended(sheet_scroll)
+				if touch_rows[0].disabled:
+					return "#59: a fine scorrimento i pulsanti della lista devono riattivarsi."
 	app._hide_modal()
 	root.size = Vector2i(1280, 720)
 	await process_frame

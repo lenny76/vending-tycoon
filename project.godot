@@ -37,3 +37,7 @@ window/stretch/mode="disabled"
 renderer/rendering_method="gl_compatibility"
 renderer/rendering_method.mobile="gl_compatibility"
 environment/defaults/default_clear_color=Color(0.11, 0.12, 0.15, 1)
+
+[gui]
+
+common/default_scroll_deadzone=12
