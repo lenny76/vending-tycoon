@@ -5,8 +5,8 @@ config_version=5
 [application]
 
 config/name="Vending Tycoon"
-config/version="0.19"
-config/build_timestamp="25/12/2026 22:42 UTC"
+config/version="0.20"
+config/build_timestamp="26/12/2026 08:11 UTC"
 run/main_scene="res://src/Main.tscn"
 ; Tasto Indietro Android (issue #42): gestito da Main (annulla conferme, chiude
 ; pannello/modale, torna dal menu impostazioni, apre il menu in partita); esce
