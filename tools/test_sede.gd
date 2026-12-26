@@ -18,13 +18,14 @@ func _run() -> void:
 	_check(game.hq_offer("hq_centro").is_empty(), "nessuna sede acquistabile nella mappa storica")
 	app.seed_input.text = "12345"
 	app._start_new_game()
-	_check(game.world_version == 2, "nuova partita sulla città espansa")
+	_check(game.world_version == 3, "nuova partita sulla città espansa v3")
 	var map = app.city_map
 	var camera = map.camera
 	var sites: Array = map._layout.get("hq_sites", [])
-	_check(sites.size() == 8 and sites.size() == GameData.HQ_SITES.size(), "otto lotti sede visibili nella mappa attiva")
+	_check(sites.size() == 12 and sites.size() == GameData.hq_sites_for_world(game.world_version).size(),
+			"dodici lotti sede visibili nella mappa attiva")
 	var districts: Array = map._layout["districts"]
-	_check(districts.size() == 48, "impronta compatta verificata su tutti i 48 quartieri")
+	_check(districts.size() == 72, "impronta compatta verificata su tutti i 72 quartieri")
 	for candidate in sites + districts:
 		var tiles: Rect2 = candidate["rect"]
 		var bounds := Rect2(tiles.position * MapData.TILE, tiles.size * MapData.TILE)
@@ -33,7 +34,7 @@ func _run() -> void:
 				"edificio compatto nel lotto: " + String(candidate["id"]))
 	for candidate in sites:
 		var id := String(candidate["id"])
-		_check(GameData.HQ_SITES.has(id), "lotto con offerta: " + id)
+		_check(GameData.hq_sites_for_world(game.world_version).has(id), "lotto con offerta: " + id)
 		var lot: Rect2 = candidate["rect"]
 		# Anche il terreno libero vicino al bordo apre il lotto.
 		var world := (lot.position + Vector2(1.0, 1.0)) * float(MapData.TILE)

@@ -35,11 +35,11 @@ func _run() -> void:
 	_check(app.city_map._district_by_id("stadium").is_empty(), "la città storica non mostra le strutture nuove")
 	app.seed_input.text = "12345"
 	app._start_new_game()
-	_check(app.playing and game.world_version == 2 and game.locations.size() == 48, "nuova partita: 48 strutture")
+	_check(app.playing and game.world_version == 3 and game.locations.size() == 72, "nuova partita: 72 strutture (world v3)")
 	var map = app.city_map
-	_check(map._layout["grid_w"] == MapData.GRID_W2 and map._layout["grid_h"] == MapData.GRID_H2 \
-			and map.camera.position == Vector2(MapData.WORLD_W2 / 2.0, MapData.WORLD_H2 / 2.0),
-			"la camera si centra sulla nuova griglia (128×152, issue #55)")
+	_check(map._layout["grid_w"] == MapData.GRID_W3 and map._layout["grid_h"] == MapData.GRID_H3 \
+			and map.camera.position == Vector2(MapData.WORLD_W3 / 2.0, MapData.WORLD_H3 / 2.0),
+			"la camera si centra sulla nuova griglia (192×232, issue #62)")
 	var viewport_center := root.get_visible_rect().size / 2.0
 	map._zoom_at(viewport_center, 1.8)
 	for location in game.locations:
@@ -70,7 +70,7 @@ func _run() -> void:
 	_check(total == game.traffic_for_day("stadium", 6), "le fasce orarie ripartiscono il passaggio senza alterare la domanda giornaliera")
 	_check(game.city_activity(6, 0)["station"] > game.city_activity(6, 3)["station"] \
 			and game.city_activity(6, 3)["gym"] > game.city_activity(6, 0)["gym"], "Stazione al mattino e Palestra la sera")
-	_check(SaveSystem.load_snapshot()["snapshot"].get("world_version") == 2, "versione città persistita")
+	_check(SaveSystem.load_snapshot()["snapshot"].get("world_version") == 3, "versione città persistita")
 	# Un salvataggio della mappa espansa precedente contiene solo le prime
 	# dodici locazioni. Aprendolo, i lotti nuovi devono partire liberi.
 	var old_expanded: Dictionary = game._build_snapshot()
@@ -79,7 +79,7 @@ func _run() -> void:
 	_check(SaveSystem.write_snapshot(old_expanded) == OK and game.load_saved_game() == OK,
 			"caricamento di un salvataggio v2 con dodici lotti")
 	var new_location: Dictionary = game._location("market")
-	_check(game.locations.size() == 48 and not new_location.is_empty() and not bool(new_location["unlocked"]),
+	_check(game.locations.size() == 72 and not new_location.is_empty() and not bool(new_location["unlocked"]),
 			"il vecchio salvataggio riceve i nuovi lotti senza contratti attivi")
 	legacy["world_version"] = 999
 	_check(SaveSystem.validate_snapshot(legacy) == ERR_FILE_CORRUPT, "versione ignota rifiutata")
@@ -157,23 +157,23 @@ func _run() -> void:
 	var fit_view: Rect2 = map.camera_world_view()
 	for step in range(8):
 		app.map_zoom_in.pressed.emit()
-		if map.camera_world_view().size.x < float(MapData.WORLD_W2) \
-				and map.camera_world_view().size.y < float(MapData.WORLD_H2):
+		if map.camera_world_view().size.x < float(MapData.WORLD_W3) \
+				and map.camera_world_view().size.y < float(MapData.WORLD_H3):
 			break
 	var zoom_view: Rect2 = map.camera_world_view()
 	_check(map.camera.zoom.x > fit and zoom_view.size.y < fit_view.size.y, "pulsante + restringe il riquadro di vista")
 	var mini: Rect2 = app.minimap_view._map_rect()
 	_check(app.minimap_panel.visible and mini.has_area(), "minimappa visibile durante la partita")
-	_check(is_equal_approx(mini.size.x / mini.size.y, 2048.0 / 2432.0),
-			"minimappa mantiene le proporzioni della mappa 128×152")
+	_check(is_equal_approx(mini.size.x / mini.size.y, 3072.0 / 3712.0),
+			"minimappa mantiene le proporzioni della mappa 192×232")
 	app.minimap_view._navigate(mini.position + mini.size * 0.95)
 	var camera_center: Vector2 = map.camera.position
-	_check(camera_center.x > MapData.WORLD_W2 / 2.0 and camera_center.y > MapData.WORLD_H2 / 2.0,
+	_check(camera_center.x > MapData.WORLD_W3 / 2.0 and camera_center.y > MapData.WORLD_H3 / 2.0,
 			"la minimappa permette di spostarsi su entrambi gli assi (centro %s, vista %s)" % [camera_center, zoom_view.size])
 	app.map_zoom_out.pressed.emit()
 	_check(map.camera_world_view().size.x > zoom_view.size.x, "pulsante − mostra più mappa")
 	app.map_zoom_reset.pressed.emit()
-	_check(map.camera.position.is_equal_approx(Vector2(MapData.WORLD_W2 / 2.0, MapData.WORLD_H2 / 2.0)),
+	_check(map.camera.position.is_equal_approx(Vector2(MapData.WORLD_W3 / 2.0, MapData.WORLD_H3 / 2.0)),
 			"Centra ripristina la vista iniziale")
 	_test_manual_save(app, game)
 	app._layout_responsive(Vector2(390, 844))

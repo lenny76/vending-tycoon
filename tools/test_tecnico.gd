@@ -272,7 +272,7 @@ func _test_snapshot() -> void:
 
 # Prepara le scorte di magazzino senza alterare la cassa del test.
 func _fixture_warehouse(game, count: int, add := false) -> void:
-	if game.world_version != GameData.CURRENT_WORLD:
+	if not GameData.is_expanded_world(game.world_version):
 		return  # Il mondo storico compra il distributore in cassa.
 	var site: Dictionary = game.hq_sites.get_or_add("hq_centro", game._new_hq(1))
 	if add:

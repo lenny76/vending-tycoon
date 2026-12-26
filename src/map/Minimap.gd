@@ -76,6 +76,24 @@ func _plot_tiles(area: Rect2, map: Rect2, world: Vector2) -> Rect2:
 	return _plot(Rect2(area.position * MapData.TILE, area.size * MapData.TILE), map, world)
 
 
+# Riempie un rettangolo sulla minimappa garantendo almeno 1 px per lato: a
+# 430×930 la scala del world v3 (3072×3712) è ~0,04 e molti lotti/strade
+# resterebbero sotto il pixel — il clamp li mantiene visibili senza
+# spessi contorni. I rettangoli vuoti (area nulla) vengono saltati: nessun
+# draw_rect degenerato.
+func _fill(color: Color, r: Rect2) -> void:
+	if r.size.x <= 0.0 or r.size.y <= 0.0:
+		return
+	var rr := r
+	if rr.size.x < 1.0:
+		rr.position.x -= (1.0 - rr.size.x) * 0.5
+		rr.size.x = 1.0
+	if rr.size.y < 1.0:
+		rr.position.y -= (1.0 - rr.size.y) * 0.5
+		rr.size.y = 1.0
+	draw_rect(rr, color)
+
+
 func _draw() -> void:
 	var map := _map_rect()
 	if not map.has_area():
@@ -83,20 +101,28 @@ func _draw() -> void:
 	var world := _world_size()
 	draw_rect(map, BG)
 	if city._layout.has("river"):
-		draw_rect(_plot_tiles(city._layout["river"], map, world), WATER)
+		_fill(WATER, _plot_tiles(city._layout["river"], map, world))
 	for road in city._layout.get("roads", []):
-		draw_rect(_plot_tiles(road, map, world), STREET)
+		_fill(STREET, _plot_tiles(road, map, world))
+	# I 72 quartieri: quelli sbloccati più vividi, i bloccati scuriti —
+	# a colpo d'occhio si legge la parte explorata della città (issue #62).
 	for district in city._layout.get("districts", []):
 		var color: Color = district["color"]
-		draw_rect(_plot_tiles(district["rect"], map, world), color.lerp(BG, 0.35))
+		var loc: Dictionary = city._location_of(String(district["id"]))
+		var unlocked := not loc.is_empty() and bool(loc["unlocked"])
+		_fill(color.lerp(BG, 0.30 if unlocked else 0.62),
+				_plot_tiles(district["rect"], map, world))
 	for site in city._layout.get("hq_sites", []):
 		var r := _plot_tiles(site["rect"], map, world)
 		var id := String(site.get("id", ""))
 		if id in owned_hq_ids:
-			# Sede posseduta: colore distintivo + bordo accent.
-			var accent: Color = CityMapScript.HQ_COLS[id]
-			draw_rect(r.grow(1.0), BG)
-			draw_rect(r, accent.lightened(0.20))
+			# Sede posseduta: pieno d'accento (lookup SAFE per id v3), bordo
+			# scuro per il contrasto e puntino chiaro al centro: resta
+			# leggibile anche con più sedi e a 430×930.
+			var accent: Color = CityMapScript.hq_col(id)
+			_fill(Color8(26, 30, 40), r.grow(0.5))
+			_fill(accent.lightened(0.20), r)
+			_fill(Color8(255, 240, 200), Rect2(r.get_center() - Vector2.ONE, Vector2(2, 2)))
 		else:
 			draw_rect(r, Color8(179, 147, 79), false, 1.0)
 	draw_rect(map, Color8(107, 138, 139), false, 1.0)

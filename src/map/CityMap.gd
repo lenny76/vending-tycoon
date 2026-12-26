@@ -182,6 +182,9 @@ func _refresh_prestige() -> void:
 
 const CITIZEN_COUNT := 60
 const CITIZEN_COUNT_V2 := 120        # la città espansa è 4× più grande
+const CITIZEN_COUNT_V3 := 150        # world v3 (~2,3× l'area di v2): più
+                                     # passanti, la LOD del disegno resta
+                                     # invariata (vedono solo la vista)
 const ZOOM_MIN := 0.6
 const ZOOM_MAX := 4.0
 const DRAG_THRESHOLD := 6.0
@@ -235,6 +238,30 @@ const SOUTH_BUILDING_FRAMES := {
 	"fish_market": 6, "lido": 5, "harbor": 11, "bike_shop": 3,
 	"botanical": 2, "convention": 10, "brewery": 9, "observatory": 8,
 	"ice_rink": 7, "tech_hub": 1, "tram_depot": 0, "spa": 4,
+}
+# Issue #62 (world v3): le 24 nuove locazioni riusano le sagome degli atlanti
+# esistenti per famiglia (come le due fasce sud in v2): tinta dell'insegna,
+# nome e colore del lotto le distinguono. Nessuna asset nuova.
+const V3_NEIGHBORHOOD_FRAMES := {
+	"dental_clinic": 1, "veterinary": 1,        # sanità → clinic
+	"media_library": 2, "bookstore": 2,         # cultura → library
+	"food_hall": 0,                             # mercato → market
+	"science_museum": 3,                        # museo
+	"bowling": 4, "skate_park": 4,              # sport → sports_center
+	"arcade": 6,                                # intrattenimento → cinema
+	"live_club": 10, "hostel": 10,              # notte/ospitalità → hotel
+	"community_center": 9,                      # civico → post_office
+	"print_shop": 7,                            # stampa → workshop
+	"aquarium": 8, "water_park": 8,             # acque → swimming_pool
+}
+const V3_BUILDING_FRAMES := {
+	"airport": 0,                               # trasporti → station
+	"business_park": 1,                         # uffici → office
+	"high_school": 3, "kindergarten": 3,        # scuola
+	"electronics": 6,                           # commercio → supermarket
+	"logistics_hub": 9, "solar_farm": 9,        # industriale → factory
+	"data_center": 8,                           # tech → university
+	"marina": 11,                               # approdi → bus_terminal
 }
 const DISTRICT_SIGN_SIZE := Vector2(24, 24)
 const DISTRICT_SIGN_CELL_SIZE := Vector2(128, 128)
@@ -315,14 +342,18 @@ var _name_plates: Dictionary = {}
 var _traffic_peak := 0.0
 const NIGHT_SIGN_IDS := [&"gym", &"supermarket", &"mall", &"market", &"bakery", &"cinema",
 		&"hotel", &"stadium", &"sports_center", &"swimming_pool", &"theater", &"pizzeria",
-		&"metro", &"nightclub", &"convention", &"spa"]
+		&"metro", &"nightclub", &"convention", &"spa",
+		# Issue #62 (world v3): vita notturna e locali delle nuove fasce.
+		&"live_club", &"arcade", &"food_hall"]
 var _front_pads: Dictionary = {}
 var _slot_pads: Dictionary = {}
 enum StreetProp { LAMP, SHELTER, PLANTER, SIGN }
 
-# Palette dei lotti sede (solo v2): colore d'accento per lotto (cartelli,
-# capannoni). I nomi dei lotti stanno in MapData.HQ_SITES_V2 /
-# GameData.HQ_SITES (id e nomi combaciano).
+# Palette dei lotti sede: colore d'accento per lotto (cartelli, capannoni).
+# I nomi dei lotti stanno in MapData.HQ_SITES_V2 / HQ_SITES_V3_NEW /
+# GameData.HQ_SITES (id e nomi combaciano). Issue #62 (world v3): i 4 nuovi
+# lotti hanno accenti propri; hq_col(id) è la lookup SAFE per id ignoti
+# (fallback deterministico sull'oro del lotto centrale).
 const HQ_COLS := {
 	"hq_centro": Color8(216, 158, 84),      # #D89E54 ambra
 	"hq_quartiere": Color8(110, 147, 200),  # #6E93C8 azzurro
@@ -332,7 +363,17 @@ const HQ_COLS := {
 	"hq_sud_c": Color8(117, 194, 146),
 	"hq_ovest": Color8(202, 141, 177),
 	"hq_est": Color8(157, 151, 221),
+	"hq_nord": Color8(126, 170, 214),       # azzurro nord (v3)
+	"hq_lungofiume": Color8(96, 186, 178),  # teal lungofiume (v3)
+	"hq_sud_d": Color8(214, 158, 118),      # terracotta sud D (v3)
+	"hq_sud_e": Color8(150, 190, 120),      # verde oliva sud E (v3)
 }
+
+
+# Accento di un lotto sede: la palette HQ con fallback deterministico (mai
+# crash su id ignoti — es. salvataggi con lotti di world diversi).
+static func hq_col(id: String) -> Color:
+	return HQ_COLS.get(id, HQ_COLS["hq_centro"])
 
 # --- Helper puri di adattamento (v0.6.0) -------------------------------------
 # Funzioni STATICHE e PURE (nessuna dipendenza da nodi live): verificabili
@@ -807,11 +848,11 @@ func _rebuild_city_details(seed_value: int) -> void:
 		for i in range(pads.size()):
 			pads[i] = _tile_rect(pads[i])
 		_slot_pads[id] = pads
-		if _layout_wv == 2 and not _name_plates.has(col):
+		if _layout_wv >= 2 and not _name_plates.has(col):
 			_name_plates[col] = _rounded_box(Color("#152131ed"), 6, Color(col.lightened(0.22), 0.84),
 				1, 3, SOFT_SHADOW)
 		var lot := _tile_rect(d["rect"])
-		var body := compact_footprint(lot, id) if _layout_wv == 2 else lot.grow(-10.0)
+		var body := compact_footprint(lot, id) if _layout_wv >= 2 else lot.grow(-10.0)
 		if id not in [&"park", &"stadium", &"swimming_pool", &"sports_center"]:
 			_window_rows.append(body.get_center() + Vector2(-body.size.x * 0.13, body.size.y * 0.21))
 		if id == &"park":
@@ -1110,7 +1151,7 @@ func _seed_citizens() -> void:
 	# Seme della folla derivato dal seme di partita (deterministico): stesso
 	# seme => stessi passanti, semi diversi => folla diversa.
 	rng.seed = 20261222 + int(game.seed)
-	var n := CITIZEN_COUNT_V2 if _layout_wv == 2 else CITIZEN_COUNT
+	var n := CITIZEN_COUNT_V3 if _layout_wv >= 3 else (CITIZEN_COUNT_V2 if _layout_wv == 2 else CITIZEN_COUNT)
 	for i in range(n):
 		var lane := i % _lanes.size()  # distribuzione uniforme sulle strade
 		var l: Dictionary = _lanes[lane]
@@ -1581,7 +1622,7 @@ func _draw_static_content(c: CanvasItem) -> void:
 		c.draw_texture_rect(grass, world, true)
 	else:
 		c.draw_rect(world, MapData.COL["ground"])
-	if _layout_wv == 2:
+	if _layout_wv >= 2:
 		_draw_river(c)
 		_draw_urban_blocks(c)
 	# Quartieri (lotti + edifici) — layout attivo
@@ -1681,7 +1722,10 @@ func _draw_urban_blocks(c: CanvasItem) -> void:
 		var lot := _tile_rect(block)
 		rng.seed = 70000 + int(game.seed) + int(block.position.x) * 157 + int(block.position.y) * 997
 		c.draw_rect(lot, MapData.COL["ground"].darkened(0.04))
-		match MapData.block_zone_v2(block):
+		# World v3 (issue #62): zone con le proprie soglie (i blocchi v2
+		# traslati restano coerenti con block_zone_v2 in coordinate locali).
+		var zone := MapData.block_zone_v3(block) if _layout_wv >= 3 else MapData.block_zone_v2(block)
+		match zone:
 			"residential":
 				_block_residential(c, lot, rng)
 			"commercial":
@@ -1870,11 +1914,14 @@ func _draw_district(c: CanvasItem, d: Dictionary) -> void:
 		_draw_park(c, lot)
 		return
 	var bld := lot.grow(-10.0)
-	if _layout_wv == 2:
+	if _layout_wv >= 2:
 		bld = compact_footprint(lot, id)
-		var neighborhood := NEIGHBORHOOD_FRAMES.has(id) or SOUTH_NEIGHBORHOOD_FRAMES.has(id)
-		var frame := int(NEIGHBORHOOD_FRAMES.get(id, SOUTH_NEIGHBORHOOD_FRAMES.get(id, -1))) if neighborhood \
-				else int(BUILDING_FRAMES.get(id, SOUTH_BUILDING_FRAMES.get(id, -1)))
+		var neighborhood := NEIGHBORHOOD_FRAMES.has(id) or SOUTH_NEIGHBORHOOD_FRAMES.has(id) \
+				or V3_NEIGHBORHOOD_FRAMES.has(id)
+		var frame := int(NEIGHBORHOOD_FRAMES.get(id, SOUTH_NEIGHBORHOOD_FRAMES.get(id,
+				V3_NEIGHBORHOOD_FRAMES.get(id, -1)))) if neighborhood \
+				else int(BUILDING_FRAMES.get(id, SOUTH_BUILDING_FRAMES.get(id,
+				V3_BUILDING_FRAMES.get(id, -1))))
 		if frame >= 0:
 			var front: Rect2 = _front_pads[id]
 			_draw_site_yard(c, bld, front.get_center())
@@ -1890,7 +1937,7 @@ func _draw_district(c: CanvasItem, d: Dictionary) -> void:
 			return
 	c.draw_rect(lot, col.darkened(0.62))
 	c.draw_rect(lot, col.darkened(0.30), false, 2.0)
-	if _layout_wv == 2:
+	if _layout_wv >= 2:
 		# Ombra proiettata morbida (blu-notte, offset 4 px in basso a destra).
 		var sh_d: Color = MapData.COL["shadow"]
 		c.draw_rect(Rect2(bld.position + Vector2(4.0, 4.0), bld.size), Color(sh_d.r, sh_d.g, sh_d.b, 0.24))
@@ -2070,7 +2117,7 @@ func _draw_bridge_rails(c: CanvasItem, rect: Rect2) -> void:
 # avvisi e hover.
 func _draw_fx_content(c: CanvasItem) -> void:
 	var view := camera_world_view().grow(24.0)
-	if _layout_wv == 2:
+	if _layout_wv >= 2:
 		_draw_water_shimmer(c, view)
 	# Tinta serale del ciclo giorno/notte (sopra al mondo, sotto a tutto il
 	# resto): le insegne si accendono dopo, nel disegno dei quartieri.
@@ -2099,10 +2146,14 @@ func _draw_fx_content(c: CanvasItem) -> void:
 	_draw_citizens(c, view)
 	# Pioggia deterministica nei giorni piovosi
 	_draw_rain(c, view)
-	# Nomi dei quartieri + overlay blocco (insegne illuminate di notte)
+	# Overlay di stato dei quartieri (lucchetto / concessione scaduta): sono
+	# informazione, non etichetta — restano a ogni zoom (issue #62).
 	for d in _layout["districts"]:
 		if view.intersects(_tile_rect(d["rect"])):
-			_draw_district_label(c, d)
+			_draw_district_status(c, d)
+	# Nomi dei quartieri + overlay blocco (insegne illuminate di notte), con
+	# LOD e anti-collisione (issue #62).
+	_draw_district_names(c, view)
 	# Avvisi sopra gli overlay dei quartieri, vicino al distributore.
 	for d in _layout["districts"]:
 		if view.intersects(_tile_rect(d["rect"])):
@@ -2566,6 +2617,76 @@ func _draw_citizens(c: CanvasItem, view: Rect2) -> void:
 		c.draw_texture_rect_region(CITIZEN_SHEET, Rect2(center - CITIZEN_DRAW_SIZE / 2.0, CITIZEN_DRAW_SIZE), source)
 
 
+# Overlay di stato del quartiere (lucchetto / concessione scaduta): è
+# informazione, non etichetta — viene disegnato per ogni lotto in vista a
+# QUALSIASI zoom (issue #62: la LOD dei nomi può saltare i cartelli, il
+# lucchetto mai). Il parco non ha più un corpo a cui applicare l'overlay
+# rettangolare; conserva comunque il lucchetto nel badge.
+func _draw_district_status(c: CanvasItem, d: Dictionary) -> void:
+	var lot := _tile_rect(d["rect"])
+	var loc: Dictionary = _location_of(String(d["id"]))
+	var locked := loc.is_empty() or not bool(loc["unlocked"])
+	var expired := not locked and bool(loc["concessione"]["scaduta"])
+	if locked and d["id"] != "park":
+		# Overlay scuro
+		if _layout_wv >= 2:
+			c.draw_rect(_fit_building(compact_footprint(lot, String(d["id"]))), Color8(26, 30, 40, 56))
+		else:
+			c.draw_rect(lot, MapData.COL["locked"])
+	elif expired:
+		# Concessione scaduta: overlay rosso, distributore sospeso
+		c.draw_rect(compact_footprint(lot, String(d["id"])) if _layout_wv >= 2 else lot, Color8(150, 40, 30, 120))
+
+
+# Nomi dei quartieri con LOD e anti-collisione (issue #62): con 72 lotti la
+# vista città non può mostrare tutto senza caos. Sotto la soglia di
+# leggibilità restano i soli quartieri SBLOCCATI (i bloccati conservano
+# l'overlay scuro di _draw_district_status); a zoom medio e oltre tutti i
+# nomi in vista, con placement greedy: i cartelli sovrapposti vengono
+# saltati, priorità agli sbloccati e a chi è più vicino alla camera
+# (deterministico: a parità, ordine del layout).
+const LABEL_LOD_ZOOM := 0.24
+
+
+func _draw_district_names(c: CanvasItem, view: Rect2) -> void:
+	var zoom := camera.zoom.x
+	var cands: Array = []
+	var idx := 0
+	for d in _layout["districts"]:
+		var lot := _tile_rect(d["rect"])
+		if view.intersects(lot):
+			var loc: Dictionary = _location_of(String(d["id"]))
+			var unlocked := not loc.is_empty() and bool(loc["unlocked"])
+			if zoom >= LABEL_LOD_ZOOM or unlocked:
+				cands.append({"d": d, "lot": lot, "pri": 0 if unlocked else 1,
+						"dist": lot.get_center().distance_squared_to(camera.position),
+						"idx": idx})
+		idx += 1
+	cands.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		if int(a["pri"]) != int(b["pri"]):
+			return int(a["pri"]) < int(b["pri"])
+		if float(a["dist"]) != float(b["dist"]):
+			return float(a["dist"]) < float(b["dist"])
+		return int(a["idx"]) < int(b["idx"]))
+	var placed: Array = []
+	for entry: Dictionary in cands:
+		var lot: Rect2 = entry["lot"]
+		# Il cartello resta dentro la larghezza del lotto (il nome viene
+		# troncato); la scatola di collisione è più grande per coprire anche
+		# insegna, marker e tag canone.
+		var plate := Rect2(lot.get_center().x - lot.size.x / 2.0 - 8.0,
+				lot.position.y - 6.0, lot.size.x + 16.0, 104.0)
+		var collides := false
+		for p in placed:
+			if plate.intersects(p):
+				collides = true
+				break
+		if collides:
+			continue
+		placed.append(plate)
+		_draw_district_label(c, entry["d"])
+
+
 func _draw_district_label(c: CanvasItem, d: Dictionary) -> void:
 	var lot := _tile_rect(d["rect"])
 	var id := String(d["id"])
@@ -2575,22 +2696,11 @@ func _draw_district_label(c: CanvasItem, d: Dictionary) -> void:
 	var label := str(d["name"])
 	var locked := loc.is_empty() or not bool(loc["unlocked"])
 	var expired := not locked and bool(loc["concessione"]["scaduta"])
-	# Il parco non ha più un corpo a cui applicare l'overlay rettangolare;
-	# conserva comunque il lucchetto nel badge.
-	if locked and d["id"] != "park":
-		# Overlay scuro + lucchetto
-		if _layout_wv == 2:
-			c.draw_rect(_fit_building(compact_footprint(lot, String(d["id"]))), Color8(26, 30, 40, 56))
-		else:
-			c.draw_rect(lot, MapData.COL["locked"])
-	elif expired:
-		# Concessione scaduta: overlay rosso, distributore sospeso
-		c.draw_rect(compact_footprint(lot, String(d["id"])) if _layout_wv == 2 else lot, Color8(150, 40, 30, 120))
 	var label_font := 13
-	var show_sign := DISTRICT_SIGN_FRAMES.has(d["id"]) or _layout_wv == 2
+	var show_sign := DISTRICT_SIGN_FRAMES.has(d["id"]) or _layout_wv >= 2
 	var sign_width := DISTRICT_SIGN_SIZE.x + 4.0
 	var marker_width := 16.0 if locked or expired else 0.0
-	if _layout_wv == 2:
+	if _layout_wv >= 2:
 		# Nei lotti più stretti il tetto è già l'icona. Lo spazio dell'insegna
 		# viene lasciato al nome e al solo indicatore della concessione.
 		show_sign = lot.size.x * camera.zoom.x >= 90.0
@@ -2609,7 +2719,7 @@ func _draw_district_label(c: CanvasItem, d: Dictionary) -> void:
 		label_y += 40.0
 	var label_baseline := label_y + 22.0 + maxf(float(label_font - 13), 0.0) * 0.45
 	var pos := Vector2(lot.get_center().x - (size.x + marker_width) / 2.0, label_baseline)
-	if _layout_wv == 2:
+	if _layout_wv >= 2:
 		var badge_w := size.x + marker_width + (sign_width if show_sign else 0.0) + 10.0
 		var badge_h := maxf(DISTRICT_SIGN_SIZE.y + 4.0, size.y + 5.0)
 		var badge := Rect2(lot.get_center().x - badge_w / 2.0,
@@ -2701,23 +2811,38 @@ func _draw_procedural_sign(c: CanvasItem, id: String, p: Vector2, col: Color) ->
 			for y in [-4, 2]:
 				c.draw_line(q + Vector2(-4, y + 3), q + Vector2(0, y), white, 2)
 				c.draw_line(q + Vector2(0, y), q + Vector2(4, y + 3), white, 2)
-		"theater", "gallery", "planetarium", "nightclub", "observatory":
+		# Issue #62 (world v3): svago delle nuove fasce.
+		"theater", "gallery", "planetarium", "nightclub", "observatory", "live_club", "arcade", "bowling", "skate_park":
 			# Spettacoli e cultura: una stella a pixel.
 			c.draw_rect(Rect2(q - Vector2(1, 6), Vector2(2, 12)), white)
 			c.draw_rect(Rect2(q - Vector2(6, 1), Vector2(12, 2)), white)
 			c.draw_rect(Rect2(q - Vector2(3, 3), Vector2(6, 6)), col.lightened(0.35))
-		"council", "academy", "research", "courthouse", "convention", "tech_hub":
+		# Issue #62 (world v3): istituzioni, uffici e cultura delle nuove fasce.
+		"council", "academy", "research", "courthouse", "convention", "tech_hub", "community_center", "business_park", "data_center", "media_library", "high_school", "kindergarten", "science_museum":
 			# Istituzioni e uffici: facciata con due finestre.
 			c.draw_rect(Rect2(q - Vector2(6, 4), Vector2(12, 9)), col.lightened(0.3))
 			c.draw_rect(Rect2(q - Vector2(4, 2), Vector2(3, 3)), white)
 			c.draw_rect(Rect2(q + Vector2(1, -2), Vector2(3, 3)), white)
-		"pharmacy", "florist", "botanical", "spa":
+		"pharmacy", "florist", "botanical", "spa", "dental_clinic", "veterinary":
 			c.draw_rect(Rect2(q - Vector2(1, 5), Vector2(2, 10)), white)
 			c.draw_rect(Rect2(q - Vector2(5, 1), Vector2(10, 2)), col.lightened(0.4))
-		"pizzeria", "fish_market", "brewery", "lido", "ice_rink":
+		# Issue #62 (world v3): botteghe e locali delle nuove fasce.
+		"pizzeria", "fish_market", "brewery", "lido", "ice_rink", "food_hall", "bookstore", "electronics", "print_shop", "hostel":
 			# Locali e svago: insegna a tendone.
 			c.draw_rect(Rect2(q - Vector2(6, 4), Vector2(12, 8)), white, false, 1)
 			c.draw_rect(Rect2(q - Vector2(6, 4), Vector2(12, 3)), col.lightened(0.35))
+		"aquarium", "water_park", "marina":
+			# Issue #62 (world v3): acque — due onde.
+			for y in [-2, 3]:
+				c.draw_line(q + Vector2(-6, y), q + Vector2(-2, y - 2), white, 2)
+				c.draw_line(q + Vector2(-2, y - 2), q + Vector2(2, y), white, 2)
+				c.draw_line(q + Vector2(2, y), q + Vector2(6, y - 2), white, 2)
+		"airport", "logistics_hub", "solar_farm":
+			# Issue #62 (world v3): logistica e industriale — container + trave.
+			c.draw_rect(Rect2(q - Vector2(6, 0), Vector2(12, 5)), col.lightened(0.3))
+			c.draw_rect(Rect2(q - Vector2(6, 0), Vector2(12, 5)), white, false, 1)
+			c.draw_line(q + Vector2(-6, -4), q + Vector2(6, -4), white, 2)
+			c.draw_line(q + Vector2(0, -4), q + Vector2(0, 0), white, 2)
 
 
 func _draw_district_marker(c: CanvasItem, p: Vector2, locked: bool) -> void:
@@ -2760,7 +2885,7 @@ func _update_hq_details() -> bool:
 			@warning_ignore("integer_division")
 			parking.append(Vector2(lot.get_center().x - side * (60.0 - 20.0 * (i / 3)),
 				lot.position.y + 45.0 + 14.0 * (i % 3)))
-		_decor_hq_sites[id] = {"lot": lot, "face": face, "accent": HQ_COLS[id],
+		_decor_hq_sites[id] = {"lot": lot, "face": face, "accent": hq_col(id),
 			"access": lot.get_center() + lot.size * face * 0.5,
 			"parking": parking, "level": level, "vans": vans}
 	return geometry_changed
@@ -2897,9 +3022,13 @@ func _draw_hq_label(c: CanvasItem, lot: Rect2, sid: String, level: int) -> void:
 	c.draw_string(font, tpos, tag, HORIZONTAL_ALIGNMENT_LEFT, -1, tag_size, MapData.COL["highlight"])
 
 
-# Nome del lotto sede dal catalogo MapData (nessuna dipendenza dall'economia).
+# Nome del lotto sede dai cataloghi MapData (nessuna dipendenza dall'economia):
+# prima i 8 lotti v2, poi i 4 nuovi di world v3 (issue #62).
 func _hq_site_name(sid: String) -> String:
 	for site in MapData.HQ_SITES_V2:
+		if String(site["id"]) == sid:
+			return String(site["name"])
+	for site in MapData.HQ_SITES_V3_NEW:
 		if String(site["id"]) == sid:
 			return String(site["name"])
 	return sid

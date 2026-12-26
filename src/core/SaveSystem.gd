@@ -24,6 +24,12 @@ extends RefCounted
 # Schema 2: "hq_sites" contiene tutte le sedi possedute. Lettura schema 1:
 # valida i limiti storici, poi converte la sede singola in una voce dell'array.
 #
+# Da issue #62 il campo "world_version" ammette anche il mondo 3 (LATEST):
+# la struttura dello schema non cambia, cambiano solo i cataloghi validi —
+# locazioni e lotti sede sono quelli del mondo (GameData.locations_for_world
+# / hq_sites_for_world). Uno snapshot schema 1 con sede non vuota su mondo 3
+# viene rifiutato: gli snapshot v3 sono sempre schema 2 (array hq_sites).
+#
 # Scrittura atomica: file temporaneo -> il salvataggio precedente diventa
 # backup -> sostituzione del file principale. Se la sostituzione fallisce il
 # salvataggio precedente viene ripristinato: non si perdono mai progressi.
@@ -206,8 +212,10 @@ static func validate_snapshot(data: Variant) -> Error:
 	if pri != null and not _validate_priorities(pri):
 		return ERR_FILE_CORRUPT
 	# Assente nei salvataggi precedenti: mantieni geometria e locazioni v1.
+	# Ammessi i mondi con dati completi (issue #62): 1 legacy, 2 espanso,
+	# 3 città v3. Un world_version fuori da questo insieme corrompe il file.
 	var world: Variant = dict.get("world_version", GameData.LEGACY_WORLD)
-	if not _is_int(world) or int(world) not in [GameData.LEGACY_WORLD, GameData.CURRENT_WORLD]:
+	if not _is_int(world) or int(world) not in [GameData.LEGACY_WORLD, GameData.CURRENT_WORLD, GameData.LATEST_WORLD]:
 		return ERR_FILE_CORRUPT
 	if dict.has("market_intel") and not _validate_market_intel(dict["market_intel"], int(world)):
 		return ERR_FILE_CORRUPT
@@ -224,10 +232,19 @@ static func validate_snapshot(data: Variant) -> Error:
 
 # --- Validazione interna -----------------------------------------------------
 
+# Schema 1 (sede singola legacy): i tre lotti storici esistono solo nei
+# mondi espansi v2/v3. Il mondo 3 non ha uno snapshot schema 1 con sede
+# (gli snapshot v3 sono sempre schema 2, array hq_sites): un hq_site_id non
+# vuoto su world 3 viene rifiutato, meglio un file corrotto che reinterpretare
+# un salvataggio v3 come partita moderna.
 static func _validate_legacy_hq(snapshot: Dictionary, world: int) -> bool:
 	var id: Variant = snapshot.get("hq_site_id", "")
-	if not id is String or (id != "" and (world != GameData.CURRENT_WORLD or not LEGACY_HQ_LEVELS.has(id))):
+	if not id is String:
 		return false
+	if id != "":
+		if world == GameData.LATEST_WORLD or not GameData.is_expanded_world(world) \
+				or not LEGACY_HQ_LEVELS.has(id):
+			return false
 	var capacity := GameData.hq_capacity(int(LEGACY_HQ_LEVELS.get(id, 0)))
 	for key in GameData.HQ_RESOURCE_KEYS:
 		var count: Variant = snapshot.get("hq_" + key, 0)
@@ -236,8 +253,12 @@ static func _validate_legacy_hq(snapshot: Dictionary, world: int) -> bool:
 	return true
 
 
+# Lotti sede validi per il mondo del salvataggio (issue #62): il catalogo è
+# quello del mondo (v1 vuoto, v2 8 lotti, v3 8 + 4 nuovi). Un id fuori dal
+# catalogo del mondo — es. hq_nord in un v2 o un lotto v2 in un v1 — corrompe.
 static func _validate_hq_sites(sites: Variant, world: int) -> bool:
-	if not sites is Array or (world != GameData.CURRENT_WORLD and not sites.is_empty()):
+	var catalog := GameData.hq_sites_for_world(world)
+	if not sites is Array or (catalog.is_empty() and not sites.is_empty()):
 		return false
 	var seen := {}
 	for site in sites:
@@ -245,7 +266,7 @@ static func _validate_hq_sites(sites: Variant, world: int) -> bool:
 			return false
 		var id: Variant = site.get("site_id")
 		var level: Variant = site.get("level")
-		if not id is String or not GameData.HQ_SITES.has(id) or seen.has(id):
+		if not id is String or not catalog.has(id) or seen.has(id):
 			return false
 		if not _is_int(level) or int(level) < 1 or int(level) > GameData.HQ_MAX_LEVEL:
 			return false
@@ -280,8 +301,10 @@ static func _normalize_snapshot(snapshot: Dictionary) -> Dictionary:
 			sites[entry["site_id"]] = entry
 	var normalized := snapshot.duplicate()
 	normalized["schema_version"] = SCHEMA_VERSION
+	# Ordine di catalogo del MONDO del salvataggio (issue #62): v2 => 8 lotti,
+	# v3 => 8 v2 + 4 nuovi, così un load riordina sempre in modo stabile.
 	var ordered := []
-	for id in GameData.HQ_SITES:
+	for id in GameData.hq_sites_for_world(int(snapshot.get("world_version", GameData.LEGACY_WORLD))):
 		if sites.has(id):
 			ordered.append(sites[id])
 	normalized["hq_sites"] = ordered
@@ -430,11 +453,9 @@ static func _validate_priorities(pri: Variant) -> bool:
 static func _validate_market_intel(intel: Variant, world: int) -> bool:
 	if not intel is Dictionary:
 		return false
-	var definitions := GameData.LOCATIONS
-	if world == GameData.CURRENT_WORLD:
-		definitions = GameData.LOCATIONS + GameData.EXPANDED_LOCATIONS
+	# Le chiavi sono id di locazione del mondo del salvataggio (issue #62).
 	var ids := {}
-	for loc in definitions:
+	for loc in GameData.locations_for_world(world):
 		ids[loc["id"]] = true
 	for id in intel:
 		if not id is String or not ids.has(id):

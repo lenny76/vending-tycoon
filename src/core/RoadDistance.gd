@@ -1,18 +1,21 @@
 extends RefCounted
 
-# Cache della sola geometria: tutti i seed del mondo corrente usano lo stesso
-# layout. Le distanze contano gli archi stradali tra le due celle d'accesso,
-# senza i segmenti fuori strada (dal centro del lotto/pad alla cella).
-static var _current_distances: Dictionary = {}
+# Cache della sola geometria, INDIPENDENTE PER MONDO (issue #62): tutti i
+# seed dello stesso mondo usano lo stesso layout. Le distanze contano gli
+# archi stradali tra le due celle d'accesso, senza i segmenti fuori strada
+# (dal centro del lotto/pad alla cella). Cache separate: passare da v2 a v3
+# e tornare a v2 non corrompe le distanze di nessuno dei due mondi.
+static var _distances_by_world: Dictionary = {}
 
 
 static func distance(world_version: int, site_id: String, location_id: String) -> int:
-	if world_version != GameData.CURRENT_WORLD:
+	# Solo i mondi espansi hanno sede su strada: v1 => -1 (come prima).
+	if not GameData.is_expanded_world(world_version):
 		return -1
-	if _current_distances.is_empty():
+	if not _distances_by_world.has(world_version):
 		var map_script: Script = load("res://src/map/MapData.gd")
-		_current_distances = build_distances(map_script.generate_layout(0, world_version))
-	var row: Dictionary = _current_distances.get(site_id, {})
+		_distances_by_world[world_version] = build_distances(map_script.generate_layout(0, world_version))
+	var row: Dictionary = _distances_by_world[world_version].get(site_id, {})
 	return int(row.get(location_id, -1))
 
 

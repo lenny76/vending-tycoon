@@ -28,6 +28,7 @@ func _run() -> void:
 	_test_split_guard_and_forecast()
 	_test_network_edge_cases()
 	_test_snapshots()
+	_test_world_v3()
 	for suffix in ["", ".bak", ".tmp"]:
 		DirAccess.remove_absolute(SaveSystem.save_path + suffix)
 	SaveSystem.save_path = original
@@ -349,4 +350,94 @@ func _test_network_edge_cases() -> void:
 	g._auto_repair_technicians()
 	_check(not g.machine_at("station", 0)["broken"] and not g.machine_at("station", 1)["broken"]
 		and g.cash == before - 2 * GameData.REPAIR_COST, "entrambi i tecnici riparano sulla stessa concessione")
+	g.free()
+
+
+# Issue #62 (fase core): il mondo v3 è una civiltà giocabile completa a livello
+# di dati — nuovi lotti sede, distanze su tutta la rete, salvataggi v3 con
+# compatibilità totale verso v1/v2.
+func _test_world_v3() -> void:
+	print("-- world v3: sedi, distanze e salvataggi (issue #62) --")
+	var g := _game()
+	# Fixture v2: i lotti nuovi sono fuori catalogo.
+	_check(g.hq_offer("hq_nord").is_empty(), "v2: hq_nord fuori dal catalogo")
+	_check(g.hq_road_distance(CENTER, "station") == 53 and g.hq_road_distance(SOUTH, "convention") == 2,
+		"ancore v2 invariate: centro→stazione 53, sud A→convention 2")
+	# Nuova partita: mondo v3 con 72 locazioni.
+	_check(g.start_new_game(55) == OK, "v3: nuova partita avviata")
+	_check(g.world_version == GameData.LATEST_WORLD and g.locations.size() == 72, "v3: mondo 3 con 72 locazioni")
+	var offer: Dictionary = g.hq_offer("hq_nord")
+	_check(not offer.is_empty() and String(offer["name"]) == "Lotto nord" \
+		and int(offer["level"]) == 0 and not bool(offer["owned"]),
+		"v3: hq_nord in offerta (nuovo lotto, non posseduto)")
+	g.cash = 5000.0
+	_check(g.buy_hq("hq_nord") and g.upgrade_hq("hq_nord") and int(g.hq_offer("hq_nord")["level"]) == 2,
+		"v3: acquisto e potenziamento di hq_nord")
+	# Rete v3: hq_nord raggiunge tutte le 72 locazioni (ponti inclusi).
+	var unreachable := 0
+	for loc in g.locations:
+		if g.hq_road_distance("hq_nord", String(loc["id"])) < 0:
+			unreachable += 1
+	_check(unreachable == 0, "v3: hq_nord collegata a tutte le 72 locazioni")
+	# Cache per mondo: v2 → v3 → v2 non corrompe le distanze di nessuno.
+	_check(Distance.distance(2, CENTER, "station") == 53, "cache: v2 centro→stazione 53 (prima del v3)")
+	_check(Distance.distance(3, "hq_nord", "station") >= 0, "cache: v3 hq_nord→stazione collegata")
+	_check(Distance.distance(2, CENTER, "station") == 53, "cache: v2 intatta dopo la costruzione v3")
+	_check(Distance.distance(1, CENTER, "station") == -1, "cache: mondo legacy sempre -1")
+	# Permuta tra lotti v3 e seconda sede per il test d'ordine.
+	_check(g.transfer_hq("hq_nord", "hq_lungofiume"), "v3: permuta hq_nord → hq_lungofiume")
+	_check(g.buy_hq("hq_sud_e"), "v3: seconda sede hq_sud_e")
+	_check(g.owned_hq_ids() == ["hq_lungofiume", "hq_sud_e"], "v3: owned_hq_ids in ordine di catalogo")
+	# Intel su id v3 e round-trip completo.
+	_check(g.buy_market_intel("airport"), "v3: indagine di mercato su aeroporto (id v3)")
+	var snap: Dictionary = g._build_snapshot()
+	_check(SaveSystem.write_snapshot(snap) == OK, "v3: scrittura snapshot")
+	var loaded := _game()
+	_check(loaded.load_saved_game() == OK and loaded.world_version == 3 and loaded.locations.size() == 72,
+		"v3: round-trip mondo e 72 locazioni")
+	_check(loaded.owned_hq_ids() == ["hq_lungofiume", "hq_sud_e"] \
+		and int(loaded.hq_offer("hq_lungofiume")["level"]) == 2, "v3: round-trip sedi e livello")
+	_check(loaded.has_market_intel("airport"), "v3: round-trip market intel su id v3")
+	loaded.free()
+	# Normalizzazione: un array sedi riordinato nel file resta valido e viene
+	# riordinato in catalogo al load (stesso snapshot dopo il round-trip).
+	var reordered: Dictionary = snap.duplicate(true)
+	var sites: Array = reordered["hq_sites"]
+	var first: Dictionary = sites[0]
+	sites[0] = sites[1]
+	sites[1] = first
+	_check(SaveSystem.validate_snapshot(reordered) == OK, "v3: array sedi riordinato accettato")
+	_check(SaveSystem.write_snapshot(reordered) == OK, "v3: scrittura snapshot riordinato")
+	var reloaded := _game()
+	_check(reloaded.load_saved_game() == OK and reloaded._build_snapshot() == snap,
+		"v3: load riordina le sedi in ordine di catalogo")
+	reloaded.free()
+	# Schema 1 con sede su v3: rifiutato (gli snapshot v3 sono sempre schema 2).
+	var legacy_v3: Dictionary = snap.duplicate(true)
+	legacy_v3["schema_version"] = 1
+	legacy_v3.erase("hq_sites")
+	legacy_v3["hq_site_id"] = "hq_lungofiume"
+	_check(SaveSystem.validate_snapshot(legacy_v3) == ERR_FILE_CORRUPT, "schema 1 con sede su v3 rifiutato")
+	legacy_v3["hq_site_id"] = ""
+	_check(SaveSystem.validate_snapshot(legacy_v3) == OK, "schema 1 senza sede su v3 accettato")
+	# Rifiuti: mondo ignoto, lotto v3 in snapshot v2, intel v3 in snapshot v2.
+	var bad: Dictionary = snap.duplicate(true)
+	bad["world_version"] = 4
+	_check(SaveSystem.validate_snapshot(bad) == ERR_FILE_CORRUPT, "v3: world_version 4 rifiutato")
+	bad["world_version"] = 0
+	_check(SaveSystem.validate_snapshot(bad) == ERR_FILE_CORRUPT, "v3: world_version 0 rifiutato")
+	var v2g := _game()
+	_check(v2g.buy_hq(CENTER), "v2: sede fixture per i rifiuti")
+	var v2snap: Dictionary = v2g._build_snapshot()
+	var injected: Dictionary = v2snap["hq_sites"][0].duplicate(true)
+	injected["site_id"] = "hq_nord"
+	v2snap["hq_sites"].append(injected)
+	_check(SaveSystem.validate_snapshot(v2snap) == ERR_FILE_CORRUPT, "v2: lotto hq_nord rifiutato")
+	v2snap["hq_sites"].pop_back()
+	v2snap["market_intel"]["airport"] = 30
+	_check(SaveSystem.validate_snapshot(v2snap) == ERR_FILE_CORRUPT, "v2: market intel id v3 rifiutato")
+	v2snap["market_intel"].erase("airport")
+	v2snap["market_intel"]["station"] = 30
+	_check(SaveSystem.validate_snapshot(v2snap) == OK, "v2: market intel id v2 accettato")
+	v2g.free()
 	g.free()

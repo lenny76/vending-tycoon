@@ -35,8 +35,15 @@ const TRIAL_SALES_TICKS := 9
 
 # Capacità teorica dei posti furgone, non il parco effettivamente acquistato.
 # Senza partita o senza possesso, un lotto valido mostra il livello iniziale.
+# Il catalogo dei lotti è quello del mondo (issue #62): con una partita si
+# usa il suo world_version, senza partita resta il mondo corrente (default).
 static func vehicle_capacity(site_id: String, game: Node = null) -> int:
-	if not GameData.HQ_SITES.has(site_id):
+	var world: int = GameData.CURRENT_WORLD
+	if game != null:
+		var raw: Variant = game.get("world_version")
+		if raw != null:
+			world = int(raw)
+	if not GameData.hq_sites_for_world(world).has(site_id):
 		return 0
 	var level := 1
 	if game != null:

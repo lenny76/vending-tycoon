@@ -85,8 +85,46 @@ const EXPANDED_LOCATIONS := [
 	{"id": "spa", "name": "Terme", "traffic": 80, "max_machines": 3, "tipo": "privato", "patto": 350.0, "durata": 45, "rep_min": 0, "preferiti": ["water", "sandwich"], "ritmo": [0.90, 1.35, 1.30]},
 ]
 
+# Le 24 nuove locazioni della città v3 (world_version 3, issue #62): tre
+# fasce sud (E/F/G) di MapData.DISTRICTS_V3_NEW. Id e nomi combaciano con
+# la geometria; i valori (traffico, costi, rep_min, preferiti, ritmo) dalla
+# tabella di docs/analisi_mappa_v3.md. Durata come in EXPANDED_LOCATIONS:
+# 30 giorni per il pubblico, 45 per il privato.
+const V3_LOCATIONS := [
+	# Fascia E.
+	{"id": "airport", "name": "Aeroporto", "traffic": 122, "max_machines": 4, "tipo": "pubblico", "canone": 18.0, "durata": 30, "rep_min": 64, "preferiti": ["coffee", "energy"], "ritmo": [1.15, 1.00, 0.85]},
+	{"id": "high_school", "name": "Liceo", "traffic": 96, "max_machines": 2, "tipo": "pubblico", "canone": 10.0, "durata": 30, "rep_min": 56, "preferiti": ["snack", "soda"], "ritmo": [1.15, 0.65, 0.30]},
+	{"id": "dental_clinic", "name": "Studio dentistico", "traffic": 68, "max_machines": 2, "tipo": "privato", "patto": 280.0, "durata": 45, "rep_min": 0, "preferiti": ["water", "coffee"], "ritmo": [1.20, 0.65, 0.45]},
+	{"id": "media_library", "name": "Mediateca", "traffic": 62, "max_machines": 2, "tipo": "pubblico", "canone": 6.0, "durata": 30, "rep_min": 52, "preferiti": ["coffee", "water"], "ritmo": [1.05, 0.95, 0.55]},
+	{"id": "electronics", "name": "Negozio elettronica", "traffic": 74, "max_machines": 2, "tipo": "privato", "patto": 300.0, "durata": 45, "rep_min": 0, "preferiti": ["energy", "soda"], "ritmo": [1.00, 1.35, 1.15]},
+	{"id": "bookstore", "name": "Libreria", "traffic": 56, "max_machines": 2, "tipo": "privato", "patto": 210.0, "durata": 45, "rep_min": 0, "preferiti": ["coffee", "sandwich"], "ritmo": [1.05, 1.05, 0.65]},
+	{"id": "community_center", "name": "Centro civico", "traffic": 78, "max_machines": 3, "tipo": "pubblico", "canone": 8.0, "durata": 30, "rep_min": 50, "preferiti": ["water", "coffee"], "ritmo": [1.10, 0.90, 0.60]},
+	{"id": "veterinary", "name": "Clinica veterinaria", "traffic": 60, "max_machines": 2, "tipo": "privato", "patto": 240.0, "durata": 45, "rep_min": 0, "preferiti": ["water", "snack"], "ritmo": [1.15, 0.75, 0.50]},
+	# Fascia F.
+	{"id": "aquarium", "name": "Acquario", "traffic": 92, "max_machines": 3, "tipo": "pubblico", "canone": 11.0, "durata": 30, "rep_min": 58, "preferiti": ["water", "snack"], "ritmo": [0.75, 1.55, 1.55]},
+	{"id": "science_museum", "name": "Museo della scienza", "traffic": 84, "max_machines": 3, "tipo": "pubblico", "canone": 9.0, "durata": 30, "rep_min": 56, "preferiti": ["coffee", "sandwich"], "ritmo": [0.95, 1.35, 1.30]},
+	{"id": "food_hall", "name": "Mercato coperto", "traffic": 88, "max_machines": 3, "tipo": "privato", "patto": 360.0, "durata": 45, "rep_min": 0, "preferiti": ["sandwich", "soda"], "ritmo": [0.95, 1.45, 1.20]},
+	{"id": "bowling", "name": "Bowling", "traffic": 80, "max_machines": 2, "tipo": "privato", "patto": 320.0, "durata": 45, "rep_min": 0, "preferiti": ["soda", "snack"], "ritmo": [0.70, 1.70, 1.45]},
+	{"id": "arcade", "name": "Sala giochi", "traffic": 78, "max_machines": 2, "tipo": "privato", "patto": 300.0, "durata": 45, "rep_min": 0, "preferiti": ["energy", "soda"], "ritmo": [0.70, 1.65, 1.50]},
+	{"id": "live_club", "name": "Live club", "traffic": 90, "max_machines": 2, "tipo": "privato", "patto": 370.0, "durata": 45, "rep_min": 0, "preferiti": ["energy", "soda"], "ritmo": [0.60, 1.90, 1.15]},
+	{"id": "skate_park", "name": "Skate park", "traffic": 66, "max_machines": 2, "tipo": "pubblico", "canone": 5.0, "durata": 30, "rep_min": 50, "preferiti": ["energy", "water"], "ritmo": [0.80, 1.55, 1.55]},
+	{"id": "hostel", "name": "Ostello", "traffic": 86, "max_machines": 3, "tipo": "privato", "patto": 340.0, "durata": 45, "rep_min": 0, "preferiti": ["water", "coffee"], "ritmo": [0.95, 1.30, 1.15]},
+	# Fascia G.
+	{"id": "business_park", "name": "Parco aziendale", "traffic": 98, "max_machines": 4, "tipo": "privato", "patto": 420.0, "durata": 45, "rep_min": 0, "preferiti": ["coffee", "energy"], "ritmo": [1.25, 0.55, 0.35]},
+	{"id": "logistics_hub", "name": "Centro logistico", "traffic": 104, "max_machines": 3, "tipo": "privato", "patto": 390.0, "durata": 45, "rep_min": 0, "preferiti": ["coffee", "water"], "ritmo": [1.20, 0.70, 0.40]},
+	{"id": "data_center", "name": "Data center", "traffic": 70, "max_machines": 2, "tipo": "privato", "patto": 330.0, "durata": 45, "rep_min": 0, "preferiti": ["coffee", "energy"], "ritmo": [1.25, 0.60, 0.35]},
+	{"id": "solar_farm", "name": "Parco solare", "traffic": 48, "max_machines": 2, "tipo": "privato", "patto": 190.0, "durata": 45, "rep_min": 0, "preferiti": ["water", "soda"], "ritmo": [1.00, 1.05, 1.00]},
+	{"id": "print_shop", "name": "Tipografia", "traffic": 64, "max_machines": 2, "tipo": "privato", "patto": 250.0, "durata": 45, "rep_min": 0, "preferiti": ["coffee", "snack"], "ritmo": [1.20, 0.80, 0.40]},
+	{"id": "kindergarten", "name": "Asilo", "traffic": 72, "max_machines": 2, "tipo": "pubblico", "canone": 6.0, "durata": 30, "rep_min": 50, "preferiti": ["water", "snack"], "ritmo": [1.15, 0.55, 0.30]},
+	{"id": "water_park", "name": "Parco acquatico", "traffic": 86, "max_machines": 3, "tipo": "pubblico", "canone": 10.0, "durata": 30, "rep_min": 57, "preferiti": ["water", "soda"], "ritmo": [0.55, 1.80, 1.80]},
+	{"id": "marina", "name": "Marina", "traffic": 94, "max_machines": 3, "tipo": "pubblico", "canone": 11.0, "durata": 30, "rep_min": 59, "preferiti": ["water", "sandwich"], "ritmo": [0.90, 1.45, 1.35]},
+]
+
 const LEGACY_WORLD := 1
 const CURRENT_WORLD := 2
+# Mondo più recente con dati completi (issue #62): le NUOVE partite usano
+# LATEST_WORLD; i mondi 1/2 restano validi per salvataggi e fixture.
+const LATEST_WORLD := 3
 const CITY_EVENTS := {
 	"heatwave": {"name": "Ondata di calore", "description": "Più richiesta di bevande fresche, meno di caffè, panini e snack.",
 		"effects": {"product_mult": {"water": 1.25, "soda": 1.25, "energy": 1.25,
@@ -322,6 +360,54 @@ const HQ_SITES := {
 	"hq_ovest": {"name": "Lotto ovest"},
 	"hq_est": {"name": "Lotto est"},
 }
+# I quattro nuovi lotti sede di world v3 (issue #62): stessi nomi di
+# MapData.HQ_SITES_V3_NEW (la geometria sta lì, qui solo il catalogo testi).
+# Il catalogo v3 = HQ_SITES + questi quattro, in questo ordine.
+const HQ_SITES_V3_NEW := {
+	"hq_nord": {"name": "Lotto nord"},
+	"hq_lungofiume": {"name": "Lotto lungofiume"},
+	"hq_sud_d": {"name": "Lotto sud D"},
+	"hq_sud_e": {"name": "Lotto sud E"},
+}
+
+# --- Cataloghi per mondo (issue #62) -----------------------------------------
+# Cache statiche dei cataloghi derivati: i dati sono costanti, la ricerca
+# lineare di location_def/hq_sites_for_world resta O(n) ma senza ricalcoli.
+static var _locations_by_world: Dictionary = {}
+static var _hq_catalog_cache: Dictionary = {}
+
+# I mondi "espansi" hanno lotti sede, magazzino e consegne su strada (v2+).
+static func is_expanded_world(world: int) -> bool:
+	return world == CURRENT_WORLD or world == LATEST_WORLD
+
+
+# Catalogo locazioni del mondo: 1 => LOCATIONS (6), 2 => +EXPANDED (48),
+# 3 => +V3 (72). Mondo ignoto => LOCATIONS (fallback conservativo v1).
+static func locations_for_world(world: int) -> Array:
+	if _locations_by_world.has(world):
+		return _locations_by_world[world]
+	var defs: Array = LOCATIONS
+	if world == CURRENT_WORLD:
+		defs = LOCATIONS + EXPANDED_LOCATIONS
+	elif world == LATEST_WORLD:
+		defs = LOCATIONS + EXPANDED_LOCATIONS + V3_LOCATIONS
+	_locations_by_world[world] = defs
+	return defs
+
+
+# Catalogo lotti sede del mondo, in ordine di catalogo: v1 => vuoto (nessun
+# lotto sede), v2 => HQ_SITES (8), v3 => HQ_SITES + HQ_SITES_V3_NEW (12).
+static func hq_sites_for_world(world: int) -> Dictionary:
+	if _hq_catalog_cache.has(world):
+		return _hq_catalog_cache[world]
+	var catalog: Dictionary = {}
+	if world == CURRENT_WORLD:
+		catalog = HQ_SITES
+	elif world == LATEST_WORLD:
+		catalog = HQ_SITES.merged(HQ_SITES_V3_NEW)
+	_hq_catalog_cache[world] = catalog
+	return catalog
+
 # Unità consegnabili per veicolo in un giro giornaliero (capienza furgone).
 # Issue #38: 160 = due distributori pieni da 80 (MACHINE_CAPACITY).
 const VEHICLE_CAPACITY := 160
@@ -443,14 +529,17 @@ static func machine_type_for_product(product_id: String) -> String:
 			return "drinks"
 
 
-# Definizione di una locazione per id (LOCATIONS + EXPANDED_LOCATIONS).
-# Helper di sola lettura usato da GameState/SaveSystem per lookup (es.
-# max_machines di una locazione salvata). Id sconosciuto => {}.
+# Definizione di una locazione per id (LOCATIONS + EXPANDED_LOCATIONS +
+# V3_LOCATIONS). Helper di sola lettura usato da GameState/SaveSystem per
+# lookup (es. max_machines di una locazione salvata). Id sconosciuto => {}.
 static func location_def(id: String) -> Dictionary:
 	for d in LOCATIONS:
 		if String(d["id"]) == id:
 			return d
 	for d in EXPANDED_LOCATIONS:
+		if String(d["id"]) == id:
+			return d
+	for d in V3_LOCATIONS:
 		if String(d["id"]) == id:
 			return d
 	return {}

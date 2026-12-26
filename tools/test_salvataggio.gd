@@ -146,7 +146,7 @@ func _test_ripresa_mondo_v2_24_locazioni() -> void:
 	print("-- Ripresa mondo v2 prima dell'espansione (#55) --")
 	_cleanup_files()
 	var g = _new_game()
-	_check(g.start_new_game(55) == OK, "nuova partita v2: OK")
+	_check(g.start_new_game(55) == OK, "nuova partita: OK")
 	g.sign_agreement("coworking")
 	_fixture_warehouse(g, 1, true)
 	g.buy_machine("coworking")
@@ -154,6 +154,7 @@ func _test_ripresa_mondo_v2_24_locazioni() -> void:
 	for count in [48, 24]:
 		var legacy: Dictionary = snap.duplicate(true)
 		legacy["schema_version"] = 1
+		legacy["world_version"] = GameData.CURRENT_WORLD  # fixture storica: mondo v2
 		legacy.erase("hq_sites")
 		legacy["hq_site_id"] = "hq_centro"
 		legacy["locations"] = legacy["locations"].slice(0, count)
@@ -646,6 +647,10 @@ func _test_manuale_legacy() -> void:
 		parsed["hq_site_id"] = "hq_quartiere"
 		parsed["hq_vehicles"] = 2
 		parsed["hq_staff"] = 1
+		# Schema 1 con sede è una forma valida solo nel mondo 2 (gli snapshot
+		# v3 sono sempre schema 2, vedi SaveSystem). start_new_game ora produce
+		# v3, quindi la fixture fissa esplicitamente il mondo espanso corrente.
+		parsed["world_version"] = GameData.CURRENT_WORLD
 		# Anche il recupero del manuale dal backup valida e normalizza
 		# prima di copiare sullo slot automatico.
 		_write_raw(SaveSystem.manual_save_path + ".bak", JSON.stringify(parsed))
@@ -778,7 +783,7 @@ func _read_raw(path: String) -> String:
 
 # Prepara le scorte di magazzino senza alterare la cassa del test.
 func _fixture_warehouse(game, count: int, add := false) -> void:
-	if game.world_version != GameData.CURRENT_WORLD:
+	if not GameData.is_expanded_world(game.world_version):
 		return  # Il mondo storico compra il distributore in cassa.
 	var site: Dictionary = game.hq_sites.get_or_add("hq_centro", game._new_hq(1))
 	if add:

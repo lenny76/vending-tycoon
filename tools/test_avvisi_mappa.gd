@@ -27,8 +27,10 @@ func _init() -> void:
 	print("=== Test avvisi mappa ===")
 	var layout_v2 := MapData.layout_for_seed(0, 2)
 	var layout_v1 := MapData.layout_for_seed(0, 1)
+	var layout_v3 := MapData.layout_for_seed(0, 3)
 	_test_layout("v2", layout_v2)
 	_test_layout("legacy", layout_v1)
+	_test_layout("v3", layout_v3)
 	_test_larghezza_minima()
 	_test_lati_sintetici()
 	print("=== Fine test: %d fallimenti ===" % _failures)
@@ -39,7 +41,12 @@ func _test_layout(nome: String, layout: Dictionary) -> void:
 	print("-- %s: badge ancorato al proprio lotto --" % nome)
 	var font := ThemeDB.fallback_font
 	var districts: Array = layout["districts"]
-	var expected_count := 48 if int(layout["world_version"]) == 2 else 6
+	var wv := int(layout["world_version"])
+	var expected_count := 6
+	if wv == 2:
+		expected_count = 48
+	elif wv == 3:
+		expected_count = 72
 	check(districts.size() == expected_count, "%s: avvisi verificati per tutti i %d lotti" % [nome, expected_count])
 	var problemi_totali := 0
 	var controlli := 0

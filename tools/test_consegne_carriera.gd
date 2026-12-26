@@ -52,7 +52,7 @@ func _run() -> void:
 		_check(false, "nuova partita avviata")
 		_finish(original)
 		return
-	_check(game.world_version == 2, "partita sulla città espansa")
+	_check(game.world_version == 3, "partita sulla città espansa v3")
 	_sede_senza_squadre(game)
 	_furgone_senza_operatore(game)
 	_acquisti_e_stipendi(game)

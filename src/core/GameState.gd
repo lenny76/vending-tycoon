@@ -204,6 +204,11 @@ func start_new_game(seed: int = 0) -> Error:
 	var previous_intel: Dictionary = market_intel.duplicate()
 	var previous_report: Dictionary = last_delivery_report.duplicate(true)
 	_reset_state()
+	# Nuova partita (issue #62): mondo più recente disponibile. Il salvataggio
+	# subito sotto viene riscritto con questo mondo; se la scrittura fallisce,
+	# il rollback ripristina anche mondo e locazioni precedenti.
+	world_version = GameData.LATEST_WORLD
+	_init_locations()
 	self.seed = _resolve_seed(seed)
 	_log_calendar()
 	var err := SaveSystem.write_snapshot(_build_snapshot())
@@ -561,9 +566,8 @@ func _apply_priorities(pri: Variant) -> void:
 
 func _init_locations() -> void:
 	locations.clear()
-	var definitions := GameData.LOCATIONS
-	if world_version == GameData.CURRENT_WORLD:
-		definitions = GameData.LOCATIONS + GameData.EXPANDED_LOCATIONS
+	# Catalogo del mondo (issue #62): v1 => 6, v2 => 48, v3 => 72 locazioni.
+	var definitions := GameData.locations_for_world(world_version)
 	for loc in definitions:
 		locations.append({
 			"id": loc["id"],
@@ -670,7 +674,7 @@ func remove_machine(location_id: String, slot := 0, site_id := "") -> bool:
 		return false
 	if slot < 0 or slot >= int(loc["machines"].size()):
 		return false
-	if world_version != GameData.CURRENT_WORLD:
+	if not GameData.is_expanded_world(world_version):
 		var legacy_machines: Array = loc["machines"]
 		legacy_machines.remove_at(slot)
 		_sync_machine_alias(loc)
@@ -989,15 +993,17 @@ static func _new_hq(level: int) -> Dictionary:
 
 func owned_hq_ids() -> Array:
 	var ids := []
-	if world_version == GameData.CURRENT_WORLD:
-		for id in GameData.HQ_SITES:
-			if hq_sites.has(id):
-				ids.append(id)
+	# Catalogo del mondo in ordine (issue #62): v2 => 8 lotti, v3 => 8 + 4
+	# nuovi; v1 catalogo vuoto => nessuna sede (come prima).
+	var catalog := GameData.hq_sites_for_world(world_version)
+	for id in catalog:
+		if hq_sites.has(id):
+			ids.append(id)
 	return ids
 
 
 func has_hq() -> bool:
-	return world_version == GameData.CURRENT_WORLD and not hq_sites.is_empty()
+	return not GameData.hq_sites_for_world(world_version).is_empty() and not hq_sites.is_empty()
 
 
 func _hq_resource_total(key: String) -> int:
@@ -1012,7 +1018,8 @@ func _hq_teams(site: Dictionary) -> int:
 
 
 func hq_offer(site_id: String) -> Dictionary:
-	if world_version != GameData.CURRENT_WORLD or not GameData.HQ_SITES.has(site_id):
+	var catalog := GameData.hq_sites_for_world(world_version)
+	if not catalog.has(site_id):
 		return {}
 	var owned := hq_sites.has(site_id)
 	var site: Dictionary = hq_sites.get(site_id, _new_hq(0))
@@ -1031,7 +1038,7 @@ func hq_offer(site_id: String) -> Dictionary:
 			+ int(site["machines"]) * GameData.MACHINE_WAREHOUSE_RESALE)
 	return {
 		"owned": owned, "level": level, "max_level": GameData.HQ_MAX_LEVEL,
-		"name": GameData.HQ_SITES[site_id]["name"], "price": GameData.HQ_LOT_PRICE,
+		"name": catalog[site_id]["name"], "price": GameData.HQ_LOT_PRICE,
 		"can_buy": not owned and cash >= GameData.HQ_LOT_PRICE, "resale": resale,
 		"upgrade_cost": upgrade, "can_upgrade": upgrade > 0.0 and cash >= upgrade,
 		"capacity": GameData.hq_capacity(level), "resources": resources,
@@ -1077,9 +1084,10 @@ func sell_hq(site_id: String) -> bool:
 
 
 func transfer_hq(from_id: String, to_id: String) -> bool:
+	var catalog := GameData.hq_sites_for_world(world_version)
 	var trade_in := _round2(GameData.HQ_LOT_PRICE * GameData.HQ_RESALE_FRACTION)
-	if not has_hq() or not hq_sites.has(from_id) or hq_sites.has(to_id) \
-			or not GameData.HQ_SITES.has(to_id) or cash < GameData.HQ_LOT_PRICE - trade_in:
+	if not has_hq() or not catalog.has(from_id) or not hq_sites.has(from_id) or hq_sites.has(to_id) \
+			or not catalog.has(to_id) or cash < GameData.HQ_LOT_PRICE - trade_in:
 		return false
 	hq_sites[to_id] = hq_sites[from_id]
 	hq_sites.erase(from_id)
@@ -1087,8 +1095,8 @@ func transfer_hq(from_id: String, to_id: String) -> bool:
 	_accounting["resale"] += trade_in
 	_accounting["invest_hq"] += GameData.HQ_LOT_PRICE
 	_update_cash(cash - (GameData.HQ_LOT_PRICE - trade_in))
-	_log("Sede trasferita da %s a %s (-€%.2f)." % [GameData.HQ_SITES[from_id]["name"],
-		GameData.HQ_SITES[to_id]["name"], GameData.HQ_LOT_PRICE - trade_in])
+	_log("Sede trasferita da %s a %s (-€%.2f)." % [catalog[from_id]["name"],
+		catalog[to_id]["name"], GameData.HQ_LOT_PRICE - trade_in])
 	changed.emit()
 	return true
 
@@ -1561,7 +1569,7 @@ func hq_service_info(site_id: String, location_id: String) -> Dictionary:
 	var distance := hq_road_distance(site_id, location_id)
 	var site: Dictionary = hq_sites.get(site_id, {})
 	var radius := GameData.hq_radius(int(site.get("level", 1))) \
-		if world_version == GameData.CURRENT_WORLD and GameData.HQ_SITES.has(site_id) else 0
+		if GameData.hq_sites_for_world(world_version).has(site_id) else 0
 	return {"distance": distance, "efficiency": RoadDistance.efficiency(distance, radius),
 		"transport_cost": RoadDistance.transport_cost(distance), "reachable": distance >= 0, "radius": radius}
 
@@ -1632,7 +1640,7 @@ func buy_machine(location_id: String, site_id := "") -> bool:
 		_log("Limite di distributori raggiunto per %s." % loc["name"])
 		changed.emit()
 		return false
-	var from_warehouse := world_version == GameData.CURRENT_WORLD
+	var from_warehouse := GameData.is_expanded_world(world_version)
 	if from_warehouse:
 		var warehouse := _warehouse_for_install(site_id)
 		if warehouse.is_empty():
@@ -2241,8 +2249,14 @@ func _surprise_for_day(date: int) -> Dictionary:
 	row["description"] = GameData.surprise_description(id, fx)
 	if fx.has("traffic_mult"):
 		# La meta non cambia comprando/vendendo una macchina o dopo un load.
-		# La città legacy sceglie fra le sole locazioni disponibili.
-		var defs := GameData.EXPANDED_LOCATIONS if world_version == GameData.CURRENT_WORLD else GameData.LOCATIONS
+		# La città legacy sceglie fra le sole locazioni disponibili; la
+		# città espansa v2 dal suo catalogo storico; il mondo v3 (issue #62)
+		# da tutto il catalogo del mondo.
+		var defs: Array = GameData.LOCATIONS
+		if world_version == GameData.CURRENT_WORLD:
+			defs = GameData.EXPANDED_LOCATIONS
+		elif world_version == GameData.LATEST_WORLD:
+			defs = GameData.locations_for_world(world_version)
 		var loc: Dictionary = defs[GameData.surprise_target_index(seed, date, defs.size())]
 		row["loc_ids"] = [loc["id"]]
 		row["description"] += " Zona: %s." % loc["name"]
@@ -2791,7 +2805,7 @@ func stall_indicator() -> Dictionary:
 		var machines: Array = loc["machines"] if loc.has("machines") else []
 		if machines.is_empty():
 			var machine_cost := 0.0 if stored > 0 else GameData.MACHINE_COST
-			if world_version == GameData.CURRENT_WORLD and not has_hq():
+			if GameData.is_expanded_world(world_version) and not has_hq():
 				machine_cost += GameData.HQ_LOT_PRICE
 			needed = minf(needed, machine_cost + _cheapest_restock())
 			continue

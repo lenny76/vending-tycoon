@@ -563,6 +563,13 @@ func _ready() -> void:
 		# Nessuna sessione di salvataggio: il demo non sovrascrive i progressi.
 		game._reset_state()
 		game.seed = 12345
+		# Issue #62 (world v3): il demo gira sulla mappa più grande, come una
+		# partita nuova. _reset_state riporta al world dei salvataggi
+		# (CURRENT_WORLD), quindi si forza LATEST_WORLD e si reiniziano le
+		# locazioni PRIMA di bando/sede/macchina. Solo con VT_DEMO: il flusso
+		# normale e i test headless restano invariati.
+		game.world_version = GameData.LATEST_WORLD
+		game._init_locations()
 		game.submit_bid("station", game.rival_bid("station"))
 		game.buy_hq("hq_centro")
 		game.manage_warehouse("hq_centro", "buy")

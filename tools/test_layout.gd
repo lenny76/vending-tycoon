@@ -1,9 +1,10 @@
 extends SceneTree
 
 # ---------------------------------------------------------------------------
-# Test headless della generazione deterministica dei layout di mappa (v0.5.0)
-# e della città espansa 128×152 (issue #55, world_version 2; dalla v0.8.5 con la
-# classificazione a zone dei blocchi urbani).
+# Test headless della generazione deterministica dei layout di mappa (v0.5.0),
+# della città espansa 128×152 (issue #55, world_version 2; dalla v0.8.5 con la
+# classificazione a zone dei blocchi urbani) e del world v3 192×232 (issue
+# #62, world_version 3 — fase geometria).
 # Eseguire con:
 #   godot --headless --path . -s tools/test_layout.gd
 # Esce con codice 1 se qualche asserzione fallisce.
@@ -77,6 +78,8 @@ func _init() -> void:
 	_test_v2_validita_50_semi()
 	_test_v2_validatore_negativo()
 	_test_v2_zone_blocchi()
+	_test_v3_geometria()
+	_test_v3_zone_blocchi()
 	_test_geometria_snapshot()
 	_test_v1_nuovi_id_assenti()
 	_test_citta_viva_helpers()
@@ -804,6 +807,602 @@ func _test_v2_zone_blocchi() -> void:
 		if not zone_keys.has(MapData.block_zone_v2(p)):
 			probes_ok = false
 	_check(probes_ok, "rect arbitrarî/degeneri: sempre una chiave valida")
+
+
+# --- World v3 (issue #62, geometria + dati core) -------------------------------
+
+# Tabella LOCALE delle 24 nuove locazioni v3: nome italiano e max_machines
+# attesi (docs/analisi_mappa_v3.md). Le definizioni economiche sono arrivate
+# in fase core (GameData.V3_LOCATIONS): qui l'allineamento tra geometria
+# (MapData.DISTRICTS_V3_NEW), dati (GameData) e questa tabella.
+const _V3_NEW_EXPECTED := {
+	"airport":          {"name": "Aeroporto",           "max": 4},
+	"high_school":      {"name": "Liceo",               "max": 2},
+	"dental_clinic":    {"name": "Studio dentistico",   "max": 2},
+	"media_library":    {"name": "Mediateca",           "max": 2},
+	"electronics":      {"name": "Negozio elettronica", "max": 2},
+	"bookstore":        {"name": "Libreria",            "max": 2},
+	"community_center": {"name": "Centro civico",       "max": 3},
+	"veterinary":       {"name": "Clinica veterinaria", "max": 2},
+	"aquarium":         {"name": "Acquario",            "max": 3},
+	"science_museum":   {"name": "Museo della scienza", "max": 3},
+	"food_hall":        {"name": "Mercato coperto",     "max": 3},
+	"bowling":          {"name": "Bowling",             "max": 2},
+	"arcade":           {"name": "Sala giochi",         "max": 2},
+	"live_club":        {"name": "Live club",           "max": 2},
+	"skate_park":       {"name": "Skate park",          "max": 2},
+	"hostel":           {"name": "Ostello",             "max": 3},
+	"business_park":    {"name": "Parco aziendale",     "max": 4},
+	"logistics_hub":    {"name": "Centro logistico",    "max": 3},
+	"data_center":      {"name": "Data center",         "max": 2},
+	"solar_farm":       {"name": "Parco solare",        "max": 2},
+	"print_shop":       {"name": "Tipografia",          "max": 2},
+	"kindergarten":     {"name": "Asilo",               "max": 2},
+	"water_park":       {"name": "Parco acquatico",     "max": 3},
+	"marina":           {"name": "Marina",              "max": 3},
+}
+
+# L'arteria della fascia di un lotto nuovo: strisce E y 152, F y 184, G y 212.
+func _v3_band_artery(lot: Rect2) -> Rect2:
+	if lot.position.y == 152.0:
+		return MapData.ARTERY_E_V3
+	if lot.position.y == 184.0:
+		return MapData.ARTERY_F_V3
+	return MapData.ARTERY_G_V3
+
+
+func _test_v3_geometria() -> void:
+	print("-- v3: geometria fissa 192×232, 72 quartieri, 3 ponti, 78 blocchi, 12 lotti sede --")
+	var layout := MapData.expanded_v3_layout()
+	_check(int(layout["grid_w"]) == 192 and int(layout["grid_h"]) == 232, "griglia 192×232 tile")
+	_check(int(layout["world_w"]) == 3072 and int(layout["world_h"]) == 3712, "mondo 3072×3712 px")
+	_check(int(layout["world_version"]) == 3, "layout v3: world_version == 3")
+	# Determinismo: geometria fissa come v2, indipendente dal seme.
+	var sig := _signature(layout)
+	_check(_signature(MapData.layout_for_seed(5, 3)) == sig, "layout_for_seed(5, 3) == expanded_v3_layout()")
+	_check(_signature(MapData.layout_for_seed(9, 3)) == sig, "layout_for_seed(9, 3) == expanded_v3_layout()")
+	var same := true
+	for s in _semi_di_test():
+		if _signature(MapData.layout_for_seed(s, 3)) != sig:
+			same = false
+			break
+	_check(same, "50 semi: layout v3 identici (geometria fissa)")
+	_check(_signature(MapData.generate_layout(12345, 3)) == sig,
+			"generate_layout(seme, 3) == layout_for_seed(seme, 3): geometria fissa")
+	# v3 non coincide con v2 né con il legacy.
+	_check(sig != _signature(MapData.expanded_layout()), "layout v3 NON coincide con la città v2")
+	_check(sig != _signature(MapData.legacy_layout()), "layout v3 NON coincide con il legacy")
+
+	# --- Quartieri: 72 (48 v2 traslati + 24 nuovi), id unici ---
+	var districts: Array = layout["districts"]
+	_check(districts.size() == 72, "72 quartieri (trovati %d)" % districts.size())
+	var ids := {}
+	for d in districts:
+		ids[String(d["id"])] = true
+	_check(ids.size() == 72, "72 id unici (trovati %d)" % ids.size())
+	var lots_by_id := {}
+	for d in districts:
+		lots_by_id[String(d["id"])] = d["rect"]
+	# I 48 quartieri v2 sono traslati di +V3_OX in x, con nome/colore fissi.
+	var shifted_ok := true
+	for src in MapData.DISTRICTS_V2:
+		var sid := String(src["id"])
+		var got: Rect2 = lots_by_id.get(sid, Rect2())
+		var want: Rect2 = src["rect"]
+		want.position.x += MapData.V3_OX
+		if got != want:
+			shifted_ok = false
+			print("  FAIL  quartiere v2 '%s': rect atteso %s, ottenuto %s" % [sid, str(want), str(got)])
+	_check(shifted_ok, "i 48 quartieri v2 sono traslati di +32 in x (rect esatti)")
+	# Le 24 nuove locazioni: rect del catalogo, nome italiano della tabella
+	# locale, striscia di 8 tile che tocca l'arteria della propria fascia e
+	# capacità fisica da contratto (max della tabella).
+	var new_names_ok := true
+	var new_rects_ok := true
+	var new_bands_ok := true
+	var new_capacity_ok := true
+	for id in _V3_NEW_EXPECTED:
+		var exp: Dictionary = _V3_NEW_EXPECTED[id]
+		var ref := MapData._district_v3_ref(id)
+		if not lots_by_id.has(id):
+			new_rects_ok = false
+			continue
+		var lot: Rect2 = lots_by_id[id]
+		var d_entry: Dictionary = {}
+		for d in districts:
+			if String(d["id"]) == id:
+				d_entry = d
+				break
+		if String(d_entry.get("name", "")) != String(exp["name"]) \
+				or String(d_entry.get("name", "")) != String(ref.get("name", "")):
+			new_names_ok = false
+		if lot != ref["rect"] or int(lot.size.y) != 8:
+			new_rects_ok = false
+		if _rect_dist(lot, _v3_band_artery(lot)) > 0.001:
+			new_bands_ok = false
+		var max_slots := MapData.max_slots_for_in(layout, d_entry)
+		var pads: Array = MapData.pads_for_in(layout, d_entry, int(exp["max"]))
+		if max_slots < int(exp["max"]) or pads.size() != int(exp["max"]):
+			new_capacity_ok = false
+			print("  FAIL  '%s': slot fisici %d, pad richieste %d (attese %d)" \
+					% [id, max_slots, pads.size(), int(exp["max"])])
+	_check(new_names_ok, "le 24 nuove locazioni: nomi italiani della tabella v3")
+	_check(new_rects_ok, "le 24 nuove locazioni: rect del catalogo DISTRICTS_V3_NEW, strisce di 8 tile")
+	_check(new_bands_ok, "le 24 nuove locazioni: ogni striscia tocca l'arteria della propria fascia")
+	_check(new_capacity_ok, "le 24 nuove locazioni: capacità fisica >= max della tabella v3")
+	# Fase core: le 24 nuove locazioni ESISTONO in GameData e combaciano con
+	# la geometria (id/nomi di DISTRICTS_V3_NEW) e con la tabella locale.
+	var defs_ok := true
+	var align_ok := true
+	for id in _V3_NEW_EXPECTED:
+		var def := GameData.location_def(id)
+		var exp: Dictionary = _V3_NEW_EXPECTED[id]
+		if def.is_empty() or String(def.get("name", "")) != String(exp["name"]) \
+				or int(def.get("max_machines", -1)) != int(exp["max"]):
+			defs_ok = false
+			print("  FAIL  GameData.location_def('%s'): definizione inattesa %s" % [id, str(def)])
+		var ref := MapData._district_v3_ref(id)
+		if ref.is_empty() or String(ref.get("name", "")) != String(def.get("name", "")):
+			align_ok = false
+	_check(defs_ok, "fase core: GameData.location_def definisce le 24 nuove locazioni (nome + max_machines)")
+	_check(align_ok, "fase core: id/nomi delle 24 nuove locazioni combaciano con MapData.DISTRICTS_V3_NEW")
+	var v3_defs: Array = GameData.V3_LOCATIONS
+	_check(v3_defs.size() == MapData.DISTRICTS_V3_NEW.size() and v3_defs.size() == 24,
+			"V3_LOCATIONS ha 24 voci come DISTRICTS_V3_NEW (trovate %d)" % v3_defs.size())
+	var cat_ok := true
+	for def in v3_defs:
+		if MapData._district_v3_ref(String(def["id"])).is_empty():
+			cat_ok = false
+	_check(cat_ok, "ogni id di GameData.V3_LOCATIONS esiste in MapData.DISTRICTS_V3_NEW")
+
+	# --- Strade: 16 nell'ordine esatto (7 arterie + 6 locali + 3 ponti) ---
+	var roads: Array = layout["roads"]
+	_check(roads.size() == 16, "16 strade (7 arterie + 6 locali + 3 ponti; trovati %d)" % roads.size())
+	var roads_ok := true
+	var artery_ys := [30, 72, 104, 122, 150, 182, 210]
+	for i in range(7):
+		if roads[i] != Rect2(0, artery_ys[i], 192, 2):
+			roads_ok = false
+	var north_locals := [Rect2(46, 0, 2, 48), Rect2(90, 0, 2, 48), Rect2(138, 0, 2, 48)]
+	var south_locals := [Rect2(46, 56, 2, 176), Rect2(90, 56, 2, 176), Rect2(138, 56, 2, 176)]
+	for i in range(3):
+		if roads[7 + i] != north_locals[i] or roads[10 + i] != south_locals[i]:
+			roads_ok = false
+	var bridge_axes := [Rect2(62, 0, 2, 104), Rect2(118, 0, 2, 104), Rect2(172, 0, 2, 104)]
+	for i in range(3):
+		if roads[13 + i] != bridge_axes[i]:
+			roads_ok = false
+	_check(roads_ok, "rete v3 nell'ordine esatto: arterie N/S/C/D/E/F/G a tutta larghezza, locali nord y 0..48 e sud y 56..232, ponti fino a y 104")
+	# Fiume: a tutta larghezza, 8 tile (issue #62: righe 48..55).
+	var river: Rect2 = layout["river"]
+	_check(river == MapData.RIVER_V3 and int(river.size.x) == 192 and int(river.size.y) == 8,
+			"fiume Rect2(0,48,192,8)")
+	# Ponti: esattamente 3, verticali, si fermano a y 104 e attraversano il fiume.
+	var bridges: Array = layout["bridges"]
+	_check(bridges.size() == 3, "esattamente 3 ponti (trovati %d)" % bridges.size())
+	var bridges_ok := true
+	for b in bridges:
+		var bridge: Rect2 = b
+		if int(bridge.size.x) != 2 or int(bridge.size.y) != 104 \
+				or bridge.position.y != 0.0 or bridge.end.y != 104.0 \
+				or not _strict_overlap(bridge, river):
+			bridges_ok = false
+	_check(bridges_ok, "i 3 ponti sono larghi 2 tile da y 0 a y 104 e attraversano il fiume")
+	# Strade locali (indici 7..12) mai sul fiume.
+	var locals_on_river := 0
+	for i in range(7, 13):
+		if _strict_overlap(roads[i], river):
+			locals_on_river += 1
+	_check(locals_on_river == 0, "nessuna strada locale attraversa il fiume")
+
+	# --- Blocchi urbani: 78 (45 v2 traslati/ritagliati + 33 nuovi) ---
+	var blocks: Array = layout["blocks"]
+	_check(blocks.size() == 78, "78 blocchi urbani (trovati %d)" % blocks.size())
+	var blk_ok := true
+	for blk in blocks:
+		var br: Rect2 = blk
+		if not Rect2(0, 0, 192, 232).encloses(br) or not br.has_area():
+			blk_ok = false
+		for d in districts:
+			if _strict_overlap(br, d["rect"]):
+				blk_ok = false
+		for r in roads:
+			if _strict_overlap(br, r):
+				blk_ok = false
+		if _strict_overlap(br, river):
+			blk_ok = false
+	_check(blk_ok, "blocchi urbani dentro la griglia, senza sovrapposizioni (quartieri/strade/fiume)")
+	# I blocchi v2 che arrivavano all'arteria E sono ritagliati a y 150: nessun
+	# blocco deve penetrare la fascia E (y 150..152 è l'arteria, 152..160 i lotti).
+	var clipped_ok := true
+	for blk in blocks:
+		var br: Rect2 = blk
+		if br.end.y > 150.0 and br.position.y < 150.0:
+			clipped_ok = false
+	_check(clipped_ok, "nessun blocco varca l'arteria E (ritaglio a y 150 dei blocchi v2 traslati)")
+
+	# --- Lotti sede: 12 (8 v2 traslati + 4 nuovi), id/nomi/rect fissi ---
+	var hq_sites: Array = layout.get("hq_sites", [])
+	_check(hq_sites.size() == 12, "12 lotti sede (trovati %d)" % hq_sites.size())
+	var hq_ids := {}
+	var hq_geom_ok := true
+	var hq_adjacent_ok := true
+	for site in hq_sites:
+		var sid := String(site["id"])
+		if hq_ids.has(sid):
+			hq_geom_ok = false
+		hq_ids[sid] = true
+		var ref := MapData._hq_site_v3_ref(sid)
+		if ref.is_empty() or site["rect"] != ref["rect"] \
+				or String(site["name"]) != String(ref["name"]):
+			hq_geom_ok = false
+		var lot: Rect2 = site["rect"]
+		if lot.size != Vector2(10, 6):
+			hq_geom_ok = false
+		for d in districts:
+			if _strict_overlap(lot, d["rect"]):
+				hq_geom_ok = false
+		for r in roads:
+			if _strict_overlap(lot, r):
+				hq_geom_ok = false
+		if _strict_overlap(lot, river):
+			hq_geom_ok = false
+		for blk in blocks:
+			if _strict_overlap(lot, blk):
+				hq_geom_ok = false
+		var nearest := INF
+		for r in roads:
+			nearest = minf(nearest, _rect_dist(lot, r))
+		if nearest > 2.0:
+			hq_adjacent_ok = false
+	_check(hq_ids.size() == 12, "12 id lotto sede unici (trovati %d)" % hq_ids.size())
+	_check(hq_ids.has("hq_nord") and hq_ids.has("hq_lungofiume") \
+			and hq_ids.has("hq_sud_d") and hq_ids.has("hq_sud_e"),
+			"i 4 nuovi lotti sede (hq_nord, hq_lungofiume, hq_sud_d, hq_sud_e) sono presenti")
+	_check(hq_geom_ok, "lotti sede: rect/nomi del catalogo v3, senza sovrapposizioni")
+	_check(hq_adjacent_ok, "ogni lotto sede è adiacente a una strada")
+
+	# --- Pad: 3×2 dentro il lotto e la griglia, rivolto a un'arteria (0..6) ---
+	var pads_ok := true
+	for d in districts:
+		var pad: Rect2 = MapData.pad_for_in(layout, d)
+		var lot: Rect2 = d["rect"]
+		if pad.size != Vector2(3, 2) \
+				or pad.position.x < lot.position.x or pad.position.y < lot.position.y \
+				or pad.end.x > lot.end.x or pad.end.y > lot.end.y \
+				or pad.position.x < 0 or pad.position.y < 0 \
+				or pad.end.x > MapData.GRID_W3 or pad.end.y > MapData.GRID_H3:
+			pads_ok = false
+			continue
+		var on_artery := false
+		for k in range(7):
+			if _rect_dist(pad, roads[k]) <= 0.001:
+				on_artery = true
+		if not on_artery:
+			pads_ok = false
+		for r in roads:
+			if _strict_overlap(pad, r):
+				pads_ok = false
+	_check(pads_ok, "72 pad 3×2 validi: dentro lotto e griglia, rivolti a un'arteria, mai su una strada")
+
+	# --- Validatore e invarianti diretti ---
+	var problems: Array = _direct_invariant_violations_v3(layout)
+	var errors: Array = MapData.layout_errors(layout)
+	if not problems.is_empty():
+		for p in problems:
+			print("  FAIL  v3 (diretto): %s" % String(p))
+	if not errors.is_empty():
+		for e in errors:
+			print("  FAIL  v3 (validatore): %s" % String(e))
+	_failures += problems.size() + errors.size()
+	_check(problems.is_empty() and errors.is_empty(),
+			"layout v3: invarianti diretti e validatore coerenti (%d + %d problemi)" \
+					% [problems.size(), errors.size()])
+
+	# --- Validatore v3 negativo: layout manomotti segnalati in italiano ---
+	# Quartiere che attraversa un viale.
+	var n1 := MapData.expanded_v3_layout()
+	n1["districts"][0]["rect"] = Rect2(0, 29, 10, 6)  # sopra il viale nord (y 30..32)
+	_check(_has_error(n1, "sovrapposto alla strada"), "v3: quartiere sul viale: errore di sovrapposizione")
+	# Id sconosciuto per il world v3.
+	var n2 := MapData.expanded_v3_layout()
+	n2["districts"][50]["id"] = "zoo"
+	_check(_has_error(n2, "id sconosciuto"), "v3: id 'zoo': errore 'id sconosciuto'")
+	# Id duplicato.
+	var n3 := MapData.expanded_v3_layout()
+	n3["districts"][49]["id"] = String(n3["districts"][48]["id"])
+	_check(_has_error(n3, "id duplicato"), "v3: id duplicato segnalato")
+	# Nome non fisso.
+	var n4 := MapData.expanded_v3_layout()
+	n4["districts"][50]["name"] = "Zoo"
+	_check(_has_error(n4, "nome non fisso"), "v3: nome del quartiere modificato: errore 'nome non fisso'")
+	# Strada locale spostata (non più l'asse atteso).
+	var n5 := MapData.expanded_v3_layout()
+	n5["roads"][7] = Rect2(14, 30, 2, 40)
+	_check(_has_error(n5, "strada locale attesa"), "v3: strada locale spostata: errore di asse")
+	# Fiume mancante.
+	var n6 := MapData.expanded_v3_layout()
+	n6.erase("river")
+	_check(_has_error(n6, "manca la chiave 'river'"), "v3: senza fiume: errore 'manca la chiave river'")
+	# Ponti: solo due.
+	var n7 := MapData.expanded_v3_layout()
+	n7["bridges"] = [n7["bridges"][0], n7["bridges"][1]]
+	_check(_has_error(n7, "bridges"), "v3: solo due ponti: errore sul numero di ponti")
+	# Ponte con asse diverso da y 0..104.
+	var n8 := MapData.expanded_v3_layout()
+	n8["bridges"][0] = Rect2(30, 0, 2, 36)
+	_check(_has_error(n8, "ponti: attesi tre assi"), "v3: ponte con asse sbagliato rifiutato")
+	# Griglia sbagliata.
+	var n9 := MapData.expanded_v3_layout()
+	n9["grid_w"] = 128
+	_check(_has_error(n9, "griglia attesa"), "v3: grid_w 128: errore 'griglia attesa'")
+	# Due quartieri sovrapposti.
+	var n10 := MapData.expanded_v3_layout()
+	n10["districts"][1]["rect"] = n10["districts"][0]["rect"]
+	_check(_has_error(n10, "sovrapposti"), "v3: due quartieri sullo stesso lotto: errore di sovrapposizione")
+	# Chiave hq_sites mancante.
+	var n11 := MapData.expanded_v3_layout()
+	n11.erase("hq_sites")
+	_check(_has_error(n11, "manca la chiave 'hq_sites'"), "v3: senza hq_sites: errore 'manca la chiave hq_sites'")
+	# Numero sbagliato di lotti sede.
+	var n12 := MapData.expanded_v3_layout()
+	n12["hq_sites"] = [n12["hq_sites"][0], n12["hq_sites"][1]]
+	_check(_has_error(n12, "attesi 12, trovati 2"), "v3: 2 lotti sede: errore sul numero")
+	# Id lotto sede sconosciuto / duplicato / nome non fisso.
+	var n13 := MapData.expanded_v3_layout()
+	n13["hq_sites"][0]["id"] = "hq_zoo"
+	_check(_has_error(n13, "id sconosciuto"), "v3: id lotto sede sconosciuto: errore 'id sconosciuto'")
+	var n14 := MapData.expanded_v3_layout()
+	n14["hq_sites"][1]["id"] = String(n14["hq_sites"][0]["id"])
+	_check(_has_error(n14, "id duplicato"), "v3: id lotto sede duplicato: errore 'id duplicato'")
+	var n15 := MapData.expanded_v3_layout()
+	n15["hq_sites"][0]["name"] = "Zoo"
+	_check(_has_error(n15, "nome non fisso"), "v3: nome del lotto sede modificato: errore 'nome non fisso'")
+	# Lotto sede sovrapposto a un quartiere e a una strada.
+	var n16 := MapData.expanded_v3_layout()
+	n16["hq_sites"][0]["rect"] = n16["districts"][2]["rect"]
+	_check(_has_error(n16, "sovrapposto al quartiere"), "v3: lotto sede su quartiere: errore di sovrapposizione")
+	var n17 := MapData.expanded_v3_layout()
+	n17["hq_sites"][0]["rect"] = Rect2(44, 41, 4, 6)  # tocca la locale nord x=46..48 (y 0..48)
+	_check(_has_error(n17, "sovrapposto alla strada"), "v3: lotto sede su strada: errore di sovrapposizione")
+	# Lotto sede isolato (lontano da strade, ponti e arterie).
+	var n18 := MapData.expanded_v3_layout()
+	n18["hq_sites"][0]["rect"] = Rect2(100, 165, 10, 6)
+	_check(_has_error(n18, "non adiacente a una strada"), "v3: lotto sede isolato: errore 'non adiacente'")
+	# Due lotti sede sovrapposti fra loro.
+	var n19 := MapData.expanded_v3_layout()
+	n19["hq_sites"][1]["rect"] = n19["hq_sites"][0]["rect"]
+	_check(_has_error(n19, "sovrapposti"), "v3: due lotti sede sovrapposti: errore di sovrapposizione")
+	# Blocco mancante.
+	var n20 := MapData.expanded_v3_layout()
+	n20["blocks"].pop_back()
+	_check(_has_error(n20, "blocchi: attesi 78"), "v3: blocco mancante segnalato")
+	# Arteria E spostata (non più a tutta larghezza).
+	var n21 := MapData.expanded_v3_layout()
+	n21["roads"][4] = Rect2(32, 150, 128, 2)
+	_check(_has_error(n21, "arteria assiale attesa"), "v3: arteria E spostata rifiutata")
+
+
+func _test_v3_zone_blocchi() -> void:
+	print("-- v3: zone dei blocchi urbani (block_zone_v3) --")
+	var blocks: Array = MapData._blocks_v3()
+	_check(blocks.size() == 78, "78 blocchi da classificare (trovati %d)" % blocks.size())
+	var zone_keys := {}
+	for k in MapData.BLOCK_ZONES_V2:
+		zone_keys[String(k)] = true
+	# Ogni blocco riceve una chiave valida.
+	var invalid := 0
+	for blk in blocks:
+		if not zone_keys.has(MapData.block_zone_v3(blk)):
+			invalid += 1
+	_check(invalid == 0, "ogni blocco v3 riceve una chiave valida (%d non valide)" % invalid)
+	# I 45 blocchi v2 traslati mantengono la zona v2 (coordinate locali).
+	var shifted_ok := true
+	for i in range(MapData.BLOCKS_V2.size()):
+		var dst: Rect2 = blocks[i]
+		var local := Rect2(dst.position.x - MapData.V3_OX, dst.position.y,
+				dst.size.x, dst.size.y)
+		if MapData.block_zone_v3(dst) != MapData.block_zone_v2(local):
+			shifted_ok = false
+			print("  FAIL  blocco v2 #%d: zona v3 '%s' != zona v2 '%s'" \
+					% [i, MapData.block_zone_v3(dst), MapData.block_zone_v2(local)])
+	_check(shifted_ok, "i 45 blocchi v2 traslati hanno la stessa zona di block_zone_v2 (coordinate locali)")
+	# Geografia dei 33 blocchi nuovi.
+	var new_blocks: Array = MapData.BLOCKS_V3_NEW
+	var west_ok := true
+	var east_ok := true
+	var band_e_ok := true
+	var band_f_ok := true
+	var band_g_ok := true
+	for blk in new_blocks:
+		var br: Rect2 = blk
+		var c := br.get_center()
+		var z := MapData.block_zone_v3(br)
+		if br.end.y <= 150.0:
+			if c.x < 32.0:
+				# Margine ovest: residenziale a nord (y < 100), verde a sud.
+				if (c.y < 100.0 and z != "residential") or (c.y >= 100.0 and z != "green"):
+					west_ok = false
+			elif c.x >= 160.0 and z != "commercial":
+				east_ok = false
+		elif c.y < 190.0:
+			# Fascia E (y 160..182): ovest residenziale, centro commerciale, est industriale.
+			var want := "residential" if c.x < 46.0 else ("industrial" if c.x >= 140.0 else "commercial")
+			if z != want:
+				band_e_ok = false
+		elif c.y < 214.0:
+			# Fascia F (y 192..210): ovest verde, centro commerciale, est industriale.
+			var want_f := "green" if c.x < 46.0 else ("industrial" if c.x >= 140.0 else "commercial")
+			if z != want_f:
+				band_f_ok = false
+		else:
+			# Fascia G bassa (y >= 220): ovest/centro verde, est industriale.
+			if (c.x < 90.0 and z != "green") or (c.x >= 90.0 and z != "industrial"):
+				band_g_ok = false
+	_check(west_ok, "margine ovest: residenziale a nord, verde cuscinetto a sud")
+	_check(east_ok, "margine est: commerciale (lungofiume/sud-est)")
+	_check(band_e_ok, "fascia E: residenziale ovest / commerciale centrale / industriale est")
+	_check(band_f_ok, "fascia F: verde ovest / commerciale centrale / industriale est")
+	_check(band_g_ok, "fascia G: verde ovest-centro / industriale est")
+	# Conteggi: tutte e quattro le zone presenti, ≥4 per zona principale.
+	var counts := {}
+	for blk in blocks:
+		var z := MapData.block_zone_v3(blk)
+		counts[z] = int(counts.get(z, 0)) + 1
+	_check(int(counts.get("residential", 0)) >= 4, "residenziale ≥ 4 blocchi (trovati %d)" % int(counts.get("residential", 0)))
+	_check(int(counts.get("commercial", 0)) >= 4, "commerciale ≥ 4 blocchi (trovati %d)" % int(counts.get("commercial", 0)))
+	_check(int(counts.get("industrial", 0)) >= 4, "industriale ≥ 4 blocchi (trovati %d)" % int(counts.get("industrial", 0)))
+	_check(int(counts.get("green", 0)) >= 2, "verde presente (trovati %d)" % int(counts.get("green", 0)))
+	var total := 0
+	for z in counts:
+		total += int(counts[z])
+	_check(total == 78, "conteggi: somma == 78 blocchi")
+	# Determinismo: stessa geometria fissa => stesse zone per ogni seme.
+	var seed_ok := true
+	for s in [0, 1, 42, 777, 2000000000]:
+		var lay := MapData.layout_for_seed(s, 3)
+		var lay_blocks: Array = lay["blocks"]
+		if lay_blocks.size() != blocks.size():
+			seed_ok = false
+			continue
+		for i in range(blocks.size()):
+			if lay_blocks[i] != blocks[i] \
+					or MapData.block_zone_v3(lay_blocks[i]) != MapData.block_zone_v3(blocks[i]):
+				seed_ok = false
+	_check(seed_ok, "zone identiche per tutti i semi (nessuna assegnazione casuale)")
+	# Difensivo: rect arbitrarî/degeneri producono comunque una chiave valida.
+	var probes_ok := true
+	for p in [Rect2(), Rect2(-10, -10, 4, 4), Rect2(200, 300, 10, 10), Rect2(64, 40, 0, 0)]:
+		if not zone_keys.has(MapData.block_zone_v3(p)):
+			probes_ok = false
+	_check(probes_ok, "rect arbitrarî/degeneri: sempre una chiave valida")
+
+
+# Controlli strutturali DIRETTI per il world v3 (indipendenti da
+# MapData.layout_errors): gli invarianti del piano urbano v3 verificati a mano.
+# Ritorna la lista (vuota se tutto a posto) delle violazioni.
+func _direct_invariant_violations_v3(layout: Dictionary) -> Array:
+	var out: Array = []
+	var roads: Array = layout.get("roads", [])
+	var districts: Array = layout.get("districts", [])
+	var river: Rect2 = layout.get("river", Rect2())
+	var blocks: Array = layout.get("blocks", [])
+	# 72 quartieri, id unici del catalogo v3 (48 v2 + 24 nuovi).
+	if districts.size() != 72:
+		out.append("attesi 72 quartieri, trovati %d" % districts.size())
+	var ids := {}
+	for d in districts:
+		var id := String(d.get("id", ""))
+		if MapData._district_v3_ref(id).is_empty():
+			out.append("id inatteso '%s'" % id)
+		if ids.has(id):
+			out.append("id duplicato '%s'" % id)
+		ids[id] = true
+	# Strade: dentro la griglia, assiali, larghezza 2; locali mai sul fiume.
+	var bridges: Array = layout.get("bridges", [])
+	for r in roads:
+		var rect: Rect2 = r
+		if rect.position.x < 0 or rect.position.y < 0 \
+				or rect.end.x > MapData.GRID_W3 or rect.end.y > MapData.GRID_H3:
+			out.append("strada fuori dalla griglia: %s" % str(rect))
+		if int(rect.size.x) != 2 and int(rect.size.y) != 2:
+			out.append("strada non larga 2 tile: %s" % str(rect))
+		if int(rect.size.x) == 2 and not bridges.has(rect) \
+				and _strict_overlap(rect, river):
+			out.append("strada verticale sul fiume: %s" % str(rect))
+	# Quartieri: dentro la griglia, senza overlap (fra loro, strade, fiume, blocchi),
+	# adiacenti a una strada, pad 3×2 valido e rivolto a un'arteria.
+	for i in range(districts.size()):
+		var lot: Rect2 = districts[i]["rect"]
+		var id := String(districts[i]["id"])
+		if lot.position.x < 0 or lot.position.y < 0 \
+				or lot.end.x > MapData.GRID_W3 or lot.end.y > MapData.GRID_H3:
+			out.append("quartiere '%s' fuori dalla griglia" % id)
+		for j in range(i + 1, districts.size()):
+			if _strict_overlap(lot, districts[j]["rect"]):
+				out.append("quartieri '%s' e '%s' sovrapposti" % [id, String(districts[j]["id"])])
+		for r in roads:
+			var road: Rect2 = r
+			if _strict_overlap(lot, road):
+				out.append("quartiere '%s' sovrapposto alla strada" % id)
+		if _strict_overlap(lot, river):
+			out.append("quartiere '%s' sovrapposto al fiume" % id)
+		for blk in blocks:
+			if _strict_overlap(lot, blk):
+				out.append("quartiere '%s' sovrapposto a un blocco urbano" % id)
+		var nearest := INF
+		for r in roads:
+			nearest = minf(nearest, _rect_dist(lot, r))
+		if nearest > 2.0:
+			out.append("quartiere '%s' non adiacente a una strada (%.1f)" % [id, nearest])
+		var pad: Rect2 = MapData.pad_for_in(layout, districts[i])
+		if pad.size != Vector2(3, 2):
+			out.append("quartiere '%s': pad non 3×2" % id)
+		elif pad.position.x < lot.position.x or pad.position.y < lot.position.y \
+				or pad.end.x > lot.end.x or pad.end.y > lot.end.y:
+			out.append("quartiere '%s': pad fuori dal lotto" % id)
+		elif pad.position.x < 0 or pad.position.y < 0 \
+				or pad.end.x > MapData.GRID_W3 or pad.end.y > MapData.GRID_H3:
+			out.append("quartiere '%s': pad fuori dalla griglia" % id)
+		else:
+			# Il pad deve affacciarsi su una delle sette arterie (indici 0..6).
+			var on_artery := false
+			for k in range(7):
+				if _rect_dist(pad, roads[k]) <= 0.001:
+					on_artery = true
+			if not on_artery:
+				out.append("quartiere '%s': pad non rivolto a un'arteria" % id)
+			for r in roads:
+				if _strict_overlap(pad, r):
+					out.append("quartiere '%s': pad sovrapposto alla strada" % id)
+	# Ponti: esattamente 3, attraversano il fiume e terminano a y 104.
+	if bridges.size() != 3:
+		out.append("attesi 3 ponti, trovati %d" % bridges.size())
+	for b in bridges:
+		var bridge: Rect2 = b
+		if bridge.position.y != 0.0 or bridge.end.y != 104.0:
+			out.append("asse del ponte diverso da y 0..104: %s" % str(bridge))
+		if not _strict_overlap(bridge, river):
+			out.append("ponte che non attraversa il fiume: %s" % str(bridge))
+	# Lotti sede: esattamente 12, id unici del catalogo v3, rect pari a
+	# _hq_site_v3_ref, dentro la griglia, senza overlap e adiacenti a una strada.
+	var hq_sites: Array = layout.get("hq_sites", [])
+	if hq_sites.size() != 12:
+		out.append("attesi 12 lotti sede, trovati %d" % hq_sites.size())
+	var hq_ids := {}
+	for i in range(hq_sites.size()):
+		var sid := String(hq_sites[i].get("id", ""))
+		if MapData._hq_site_v3_ref(sid).is_empty():
+			out.append("hq_sites: id inatteso '%s'" % sid)
+		if hq_ids.has(sid):
+			out.append("hq_sites: id duplicato '%s'" % sid)
+		hq_ids[sid] = true
+		var lot: Rect2 = hq_sites[i]["rect"]
+		if lot.position.x < 0 or lot.position.y < 0 \
+				or lot.end.x > MapData.GRID_W3 or lot.end.y > MapData.GRID_H3:
+			out.append("hq_sites '%s' fuori dalla griglia" % sid)
+		for d in districts:
+			if _strict_overlap(lot, d["rect"]):
+				out.append("hq_sites '%s' sovrapposto al quartiere '%s'" % [sid, String(d["id"])])
+		for r in roads:
+			if _strict_overlap(lot, r):
+				out.append("hq_sites '%s' sovrapposto alla strada" % sid)
+		if _strict_overlap(lot, river):
+			out.append("hq_sites '%s' sovrapposto al fiume" % sid)
+		for blk in blocks:
+			if _strict_overlap(lot, blk):
+				out.append("hq_sites '%s' sovrapposto a un blocco urbano" % sid)
+		var nearest := INF
+		for r in roads:
+			nearest = minf(nearest, _rect_dist(lot, r))
+		if nearest > 2.0:
+			out.append("hq_sites '%s' non adiacente a una strada (%.1f)" % [sid, nearest])
+	for i in range(hq_sites.size()):
+		for j in range(i + 1, hq_sites.size()):
+			if _strict_overlap(hq_sites[i]["rect"], hq_sites[j]["rect"]):
+				out.append("hq_sites '%s' e '%s' sovrapposti" \
+						% [String(hq_sites[i]["id"]), String(hq_sites[j]["id"])])
+	return out
 
 
 func _test_geometria_snapshot() -> void:

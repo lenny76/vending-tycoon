@@ -26,8 +26,9 @@ extends RefCounted
 #                sede; ogni lotto v0.8.0 è stato ridotto alla sua metà ovest
 #                (vicolo di 1 tile) e la metà est è un nuovo lotto.
 #   "grid_w"/"grid_h"/"world_w"/"world_h": dimensioni della griglia (tile) e
-#                del mondo (px). v1: 64×40 / 1024×640; v2: 128×152 / 2048×2432.
-#   "world_version": 1 (legacy) oppure 2 (città espansa).
+#                del mondo (px). v1: 64×40 / 1024×640; v2: 128×152 / 2048×2432;
+#                v3: 192×232 / 3072×3712.
+#   "world_version": 1 (legacy), 2 (città espansa) oppure 3 (world v3, issue #62).
 #   Solo v2: "river" (Rect2 fiume), "bridges" (Array di 2 Rect2), "blocks"
 #                (Array di Rect2 — blocchi urbani interni decorativi, zona
 #                posizionale via block_zone_v2/BLOCK_ZONES_V2 dalla v0.8.5),
@@ -292,6 +293,124 @@ const HQ_SITES_V2 := [
 	{"id": "hq_est", "name": "Lotto est", "rect": Rect2(108, 84, 10, 6)},
 ]
 
+# --- Città ancora più grande (world_version = 3) -------------------------------
+# Issue #62 (world v3): la regione v2 (y 0..152) è traslata di V3_OX=32 verso
+# est e a sud si aggiungono tre fasce di lotti (E y 152, F y 184, G y 212) con
+# le proprie arterie orizzontali a tutta larghezza. Griglia 192×232 tile
+# (mondo 3072×3712 px, ~2,3× l'area di v2). Geometria FISSA come in v2: il
+# seme non ne varia nulla. Le costanti v1/v2 restano intatte: i dati v3 sono
+# derivati da DISTRICTS_V2/HQ_SITES_V2/BLOCKS_V2/ROADS_V2 con offset
+# (vedi expanded_v3_layout) più le costanti nuove qui sotto.
+const V3_OX := 32                     # offset OVEST della regione v2 in v3
+const GRID_W3 := 192                  # mappa v3 in tile — larghezza
+const GRID_H3 := 232                  # mappa v3 in tile — altezza
+const WORLD_W3 := TILE * GRID_W3      # 3072
+const WORLD_H3 := TILE * GRID_H3      # 3712
+
+const RIVER_V3 := Rect2(0, 48, GRID_W3, 8)   # fiume esteso a tutta larghezza
+const BRIDGE_W_V3 := Rect2(62, 0, 2, 104)    # ponte ovest (v2 30 + V3_OX)
+const BRIDGE_E_V3 := Rect2(118, 0, 2, 104)   # ponte est (v2 86 + V3_OX)
+const BRIDGE_E2_V3 := Rect2(172, 0, 2, 104)  # nuovo ponte est
+const ARTERY_N_V3 := Rect2(0, 30, GRID_W3, 2)   # viale nord (esteso)
+const ARTERY_S_V3 := Rect2(0, 72, GRID_W3, 2)   # viale sud (esteso)
+const ARTERY_C_V3 := Rect2(0, 104, GRID_W3, 2)  # viale fascia C (esteso)
+const ARTERY_D_V3 := Rect2(0, 122, GRID_W3, 2)  # viale fascia D (esteso)
+const ARTERY_E_V3 := Rect2(0, 150, GRID_W3, 2)  # nuova arteria fascia E
+const ARTERY_F_V3 := Rect2(0, 182, GRID_W3, 2)  # nuova arteria fascia F
+const ARTERY_G_V3 := Rect2(0, 210, GRID_W3, 2)  # nuova arteria fascia G
+
+# Strade v3: le sette arterie orizzontali precedono le locali e i ponti —
+# a parità di distanza il pad si orienta sull'arteria della propria fascia.
+const ROADS_V3 := [
+	ARTERY_N_V3, ARTERY_S_V3, ARTERY_C_V3, ARTERY_D_V3,
+	ARTERY_E_V3, ARTERY_F_V3, ARTERY_G_V3,
+	Rect2(46, 0, 2, 48), Rect2(90, 0, 2, 48), Rect2(138, 0, 2, 48),   # locali nord (0..48)
+	Rect2(46, 56, 2, GRID_H3 - 56), Rect2(90, 56, 2, GRID_H3 - 56), Rect2(138, 56, 2, GRID_H3 - 56),
+	BRIDGE_W_V3, BRIDGE_E_V3, BRIDGE_E2_V3,
+]
+
+# Le 24 nuove locazioni di world v3 (issue #62): tre fasce sud (E y 152,
+# F y 184, G y 212), otto lotti per fascia — due per colonna fra le verticali
+# x=46,90,138 (col0 x 0..46: 22+vicolo 1+23; col1 x 48..90: 20+1+21;
+# col2 x 92..138: 22+1+23; col3 x 140..192: 25+1+26). Strisce di 8 tile che
+# toccano l'arteria della propria fascia (distanza 0). Nomi in italiano,
+# colori per famiglia riusati dalla palette di DISTRICTS_V2. I max_machines
+# attesi (tabella docs/analisi_mappa_v3.md: airport/business_park 4;
+# community_center/aquarium/science_museum/food_hall/hostel/water_park/
+# marina/logistics_hub 3; gli altri 2) sono verificati dai test: ogni lotto
+# ha larghezza >= 3×max (7+ slot fisici). L'allineamento a GameData arriverà
+# in fase core (GameData.V3_LOCATIONS): il validatore v3 lo controlla solo
+# quando location_def(id) è non vuoto.
+const DISTRICTS_V3_NEW := [
+	# Fascia E (y 152..160), ovest→est.
+	{"id": "airport",          "name": "Aeroporto",           "rect": Rect2(0, 152, 22, 8),   "color": Color8(109, 146, 192)}, # pubblico #6D92C0
+	{"id": "high_school",      "name": "Liceo",               "rect": Rect2(23, 152, 23, 8),  "color": Color8(208, 130, 78)},  # scuola #D0824E
+	{"id": "dental_clinic",    "name": "Studio dentistico",   "rect": Rect2(48, 152, 20, 8),  "color": Color8(143, 196, 226)}, # sanità #8FC4E2
+	{"id": "media_library",    "name": "Mediateca",           "rect": Rect2(69, 152, 21, 8),  "color": Color8(180, 151, 103)}, # cultura #B49767
+	{"id": "electronics",      "name": "Negozio elettronica", "rect": Rect2(92, 152, 22, 8),  "color": Color8(88, 188, 200)},  # elettronica #58BCC8
+	{"id": "bookstore",        "name": "Libreria",            "rect": Rect2(115, 152, 23, 8), "color": Color8(208, 130, 78)},  # commercio #D0824E
+	{"id": "community_center", "name": "Centro civico",       "rect": Rect2(140, 152, 25, 8), "color": Color8(109, 146, 192)}, # pubblico #6D92C0
+	{"id": "veterinary",       "name": "Clinica veterinaria", "rect": Rect2(166, 152, 26, 8), "color": Color8(143, 196, 226)}, # sanità #8FC4E2
+	# Fascia F (y 184..192), ovest→est.
+	{"id": "aquarium",         "name": "Acquario",            "rect": Rect2(0, 184, 22, 8),   "color": Color8(88, 188, 200)},  # acque #58BCC8
+	{"id": "science_museum",   "name": "Museo della scienza", "rect": Rect2(23, 184, 23, 8),  "color": Color8(180, 151, 103)}, # cultura #B49767
+	{"id": "food_hall",        "name": "Mercato coperto",     "rect": Rect2(48, 184, 20, 8),  "color": Color8(208, 130, 78)},  # commercio #D0824E
+	{"id": "bowling",          "name": "Bowling",             "rect": Rect2(69, 184, 21, 8),  "color": Color8(168, 124, 196)}, # tempo libero #A87CC4
+	{"id": "arcade",           "name": "Sala giochi",         "rect": Rect2(92, 184, 22, 8),  "color": Color8(88, 188, 200)},  # arcade #58BCC8
+	{"id": "live_club",        "name": "Live club",           "rect": Rect2(115, 184, 23, 8), "color": Color8(168, 124, 196)}, # tempo libero #A87CC4
+	{"id": "skate_park",       "name": "Skate park",          "rect": Rect2(140, 184, 25, 8), "color": Color8(85, 168, 99)},   # sport/parchi #55A863
+	{"id": "hostel",           "name": "Ostello",             "rect": Rect2(166, 184, 26, 8), "color": Color8(208, 130, 78)},  # commercio #D0824E
+	# Fascia G (y 212..220), ovest→est.
+	{"id": "business_park",    "name": "Parco aziendale",     "rect": Rect2(0, 212, 22, 8),   "color": Color8(180, 151, 103)}, # uffici #B49767
+	{"id": "logistics_hub",    "name": "Centro logistico",    "rect": Rect2(23, 212, 23, 8),  "color": Color8(155, 160, 170)}, # logistica #9BA0AA
+	{"id": "data_center",      "name": "Data center",         "rect": Rect2(48, 212, 20, 8),  "color": Color8(106, 106, 192)}, # data center #6A6AC0
+	{"id": "solar_farm",       "name": "Parco solare",        "rect": Rect2(69, 212, 21, 8),  "color": Color8(232, 188, 85)},  # solare #E8BC55
+	{"id": "print_shop",       "name": "Tipografia",          "rect": Rect2(92, 212, 22, 8),  "color": Color8(120, 130, 143)}, # stampa #78828F
+	{"id": "kindergarten",     "name": "Asilo",               "rect": Rect2(115, 212, 23, 8), "color": Color8(208, 130, 78)},  # scuola #D0824E
+	{"id": "water_park",       "name": "Parco acquatico",     "rect": Rect2(140, 212, 25, 8), "color": Color8(88, 188, 200)},  # acque #58BCC8
+	{"id": "marina",           "name": "Marina",              "rect": Rect2(166, 212, 26, 8), "color": Color8(88, 188, 200)},  # acque #58BCC8
+]
+
+# I quattro nuovi lotti sede di world v3 (gli otto v2 sono traslati di +V3_OX):
+# hq_nord tocca il viale nord, hq_lungofiume il nuovo ponte est, hq_sud_d e
+# hq_sud_e l'arteria E. Stessa dimensione compatta 10×6 degli hq v2.
+const HQ_SITES_V3_NEW := [
+	{"id": "hq_nord",        "name": "Lotto nord",        "rect": Rect2(8, 24, 10, 6)},
+	{"id": "hq_lungofiume",  "name": "Lotto lungofiume",  "rect": Rect2(162, 40, 10, 6)},
+	{"id": "hq_sud_d",       "name": "Lotto sud D",       "rect": Rect2(20, 144, 10, 6)},
+	{"id": "hq_sud_e",       "name": "Lotto sud E",       "rect": Rect2(164, 144, 10, 6)},
+]
+
+# Blocchi urbani decorativi nuovi di world v3 (i 45 v2 traslati sono in
+# _blocks_v3): margine ovest x 0..32 attorno a hq_nord/hq_sud_d, margine est
+# x 160..192 attorno a hq_lungofiume/hq_sud_e, e le fasce centrali tra le
+# strisce E/F/G (y 160..182, 192..210, 220..232) spezzate dalle verticali
+# x=46,90,138. Nessun blocco nelle strisce dei lotti (152..160, 184..192,
+# 212..220) né oltre l'arteria E (y 150..152): i blocchi v2 che vi arrivavano
+# sono ritagliati da _blocks_v3.
+const BLOCKS_V3_NEW := [
+	# Margine ovest (x 0..32).
+	Rect2(0, 0, 32, 24),
+	Rect2(0, 24, 8, 6), Rect2(18, 24, 14, 6),   # attorno a hq_nord (8,24,10,6)
+	Rect2(0, 32, 32, 16),
+	Rect2(0, 56, 32, 16),
+	Rect2(0, 74, 32, 30),
+	Rect2(0, 106, 32, 16),
+	Rect2(0, 124, 32, 20),
+	Rect2(0, 144, 20, 6),                        # a ovest di hq_sud_d (20,144,10,6)
+	# Margine est (x 160..192).
+	Rect2(160, 0, 12, 30), Rect2(174, 0, 18, 30),
+	Rect2(174, 32, 18, 16),
+	Rect2(160, 56, 12, 16), Rect2(174, 56, 18, 16),
+	Rect2(160, 74, 12, 30), Rect2(174, 74, 18, 30),
+	Rect2(160, 106, 12, 16), Rect2(174, 106, 18, 16),
+	Rect2(160, 124, 4, 26), Rect2(164, 124, 10, 20), Rect2(174, 124, 18, 26), # attorno a hq_sud_e (164,144,10,6)
+	# Fasce centrali tra le strisce (spezzate dalle verticali x=46,90,138).
+	Rect2(0, 160, 46, 22), Rect2(48, 160, 42, 22), Rect2(92, 160, 46, 22), Rect2(140, 160, 52, 22),
+	Rect2(0, 192, 46, 18), Rect2(48, 192, 42, 18), Rect2(92, 192, 46, 18), Rect2(140, 192, 52, 18),
+	Rect2(0, 220, 46, 12), Rect2(48, 220, 42, 12), Rect2(92, 220, 46, 12), Rect2(140, 220, 52, 12),
+]
+
 # --- Parametri della generazione deterministica (v0.5.0) ---------------------
 # Spazio di variazione per seme (vedi layout_for_seed):
 const MAIN_Y_MIN := 15              # via principale: riga più alta consentita
@@ -334,10 +453,14 @@ static func district_by_id(id: String) -> Dictionary:
 # world_version (v0.8.0, OPZIONALE — default 1 per i chiamanti esistenti):
 #  - 1 => generatore storico 64×40 (corpo invariato);
 #  - 2 => città espansa 128×152 a geometria fissa (vedi expanded_layout): il
-#         seme non ne varia la geometria, solo i cosmetici gestiti da CityMap.
+#         seme non ne varia la geometria, solo i cosmetici gestiti da CityMap;
+#  - 3 => world v3 192×232 a geometria fissa (vedi expanded_v3_layout, issue
+#         #62): come v2 il seme non ne varia la geometria.
 static func layout_for_seed(s: int, world_version: int = 1) -> Dictionary:
 	if int(world_version) == 2:
 		return expanded_layout()
+	if int(world_version) == 3:
+		return expanded_v3_layout()
 	if s == 0:
 		return legacy_layout()
 	var rng := RandomNumberGenerator.new()
@@ -484,6 +607,79 @@ static func expanded_layout() -> Dictionary:
 		"world_h": WORLD_H2,
 		"world_version": 2,
 	}
+
+
+# Città ancora più grande (world_version 3, issue #62): piano urbano fisso
+# 192×232 — la regione v2 traslata di V3_OX=32 verso est (strade, 48 quartieri,
+# 8 lotti sede, blocchi, fiume), fiume e arterie N/S/C/D estesi a tutta
+# larghezza, nuovo ponte est, tre nuove arterie sud (E y 150, F y 182, G y
+# 210) e tre nuove fasce di lotti (E/F/G, 24 quartieri nuovi), 12 lotti sede e
+# tessuto urbano decorativo nei margini e nelle fasce centrali. Geometria FISSA
+# come in v2: deterministico e indipendente dal seme.
+static func expanded_v3_layout() -> Dictionary:
+	var districts: Array = []
+	for d in DISTRICTS_V2:
+		districts.append({
+			"id": String(d["id"]),
+			"name": String(d["name"]),
+			"rect": _shift_v3_rect(d["rect"]),
+			"color": d["color"],
+		})
+	for d in DISTRICTS_V3_NEW:
+		districts.append({
+			"id": String(d["id"]),
+			"name": String(d["name"]),
+			"rect": d["rect"],
+			"color": d["color"],
+		})
+	var hq_sites: Array = []
+	for s in HQ_SITES_V2:
+		hq_sites.append({
+			"id": String(s["id"]),
+			"name": String(s["name"]),
+			"rect": _shift_v3_rect(s["rect"]),
+		})
+	for s in HQ_SITES_V3_NEW:
+		hq_sites.append({
+			"id": String(s["id"]),
+			"name": String(s["name"]),
+			"rect": s["rect"],
+		})
+	return {
+		"roads": ROADS_V3.duplicate(),
+		"districts": districts,
+		"river": RIVER_V3,
+		"bridges": [BRIDGE_W_V3, BRIDGE_E_V3, BRIDGE_E2_V3],
+		"blocks": _blocks_v3(),
+		"hq_sites": hq_sites,
+		"grid_w": GRID_W3,
+		"grid_h": GRID_H3,
+		"world_w": WORLD_W3,
+		"world_h": WORLD_H3,
+		"world_version": 3,
+	}
+
+
+# Rettangolo di una voce v2 traslato nella regione v3 (offset OVEST V3_OX).
+static func _shift_v3_rect(r: Rect2) -> Rect2:
+	var out: Rect2 = r
+	out.position.x += V3_OX
+	return out
+
+
+# Blocchi urbani del layout v3: i 45 blocchi v2 traslati di +V3_OX in x —
+# quelli che arrivano all'arteria E (y + size > 150) sono ritagliati a y 150
+# (nessun blocco si sovrappone a nessuna strada) — più i blocchi decorativi
+# nuovi BLOCKS_V3_NEW. Deterministico: stessa lista per ogni seme.
+static func _blocks_v3() -> Array:
+	var blocks: Array = []
+	for blk in BLOCKS_V2:
+		var r: Rect2 = _shift_v3_rect(blk)
+		if r.end.y > ARTERY_E_V3.position.y:
+			r.size.y = ARTERY_E_V3.position.y - r.position.y
+		blocks.append(r)
+	blocks.append_array(BLOCKS_V3_NEW)
+	return blocks
 
 
 # Colonne libere tra le strade verticali: [x_iniziale, larghezza]. La via
@@ -723,6 +919,8 @@ static func validate_layout(layout: Dictionary) -> bool:
 static func layout_errors(layout: Dictionary) -> Array:
 	if typeof(layout) == TYPE_DICTIONARY and int(layout.get("world_version", 1)) == 2:
 		return _layout_errors_v2(layout)
+	if typeof(layout) == TYPE_DICTIONARY and int(layout.get("world_version", 1)) == 3:
+		return _layout_errors_v3(layout)
 	var errors: Array = []
 	if typeof(layout) != TYPE_DICTIONARY:
 		errors.append("layout: non è un Dictionary")
@@ -887,6 +1085,32 @@ static func _hq_site_ref(id: String) -> Dictionary:
 	return {}
 
 
+# Riferimento quartiere nel catalogo v3: i 48 quartieri v2 con rect traslato
+# di +V3_OX, poi i 24 nuovi di DISTRICTS_V3_NEW. Vuoto se assente.
+static func _district_v3_ref(id: String) -> Dictionary:
+	for d in DISTRICTS_V2:
+		if String(d["id"]) == id:
+			return {"id": String(d["id"]), "name": String(d["name"]),
+					"rect": _shift_v3_rect(d["rect"]), "color": d["color"]}
+	for d in DISTRICTS_V3_NEW:
+		if String(d["id"]) == id:
+			return d
+	return {}
+
+
+# Riferimento lotto sede nel catalogo v3: gli 8 hq v2 traslati di +V3_OX, poi
+# i 4 nuovi di HQ_SITES_V3_NEW. Vuoto se assente.
+static func _hq_site_v3_ref(id: String) -> Dictionary:
+	for s in HQ_SITES_V2:
+		if String(s["id"]) == id:
+			return {"id": String(s["id"]), "name": String(s["name"]),
+					"rect": _shift_v3_rect(s["rect"])}
+	for s in HQ_SITES_V3_NEW:
+		if String(s["id"]) == id:
+			return s
+	return {}
+
+
 # --- Zone dei blocchi urbani (v0.8.5) ------------------------------------------
 
 # Zona del blocco urbano `block` (Rect2 in tile, come BLOCKS_V2) per la città
@@ -932,6 +1156,45 @@ static func block_zone_v2(block: Rect2) -> String:
 	if c.y >= ARTERY_C_V2.position.y and c.x < 83.0:
 		return "commercial"
 	return "industrial"
+
+
+# Zone dei blocchi urbani di world v3 (issue #62). I 45 blocchi v2 traslati
+# di V3_OX (ritagliati all'arteria E) riusano block_zone_v2 con le
+# coordinate locali; i blocchi decorativi nuovi sono classificati per
+# posizione sulla griglia 192-wide, con le stesse soglie «tarate 128» di v2:
+# margine ovest residenziale a nord / verde a sud, margine est commerciale
+# (lungofiume), fascia E commerciale al centro con residenziale ovest e
+# industriale est, fasce F/G (basse) verde ovest / commerciale centrale /
+# industriale est. Stessi esiti per ogni seme (geometria fissa).
+static func block_zone_v3(block: Rect2) -> String:
+	var c := block.get_center()
+	if float(block.end.y) > float(ARTERY_E_V3.position.y):
+		# Fasce centrali sud (y >= 160), spezzate dalle verticali x=46,90,138.
+		if c.y < 190.0:
+			if c.x < 46.0:
+				return "residential"
+			if c.x >= 140.0:
+				return "industrial"
+			return "commercial"
+		if c.y < 214.0:
+			if c.x < 46.0:
+				return "green"
+			if c.x >= 140.0:
+				return "industrial"
+			return "commercial"
+		# Fasce basse (y >= 220): verde a ovest/centro, industriale a est.
+		if c.x < 90.0:
+			return "green"
+		return "industrial"
+	if c.x < float(V3_OX):
+		# Margine ovest (x 0..32): residenziale a nord, verde cuscinetto a sud.
+		return "residential" if c.y < 100.0 else "green"
+	if c.x >= float(V3_OX) + float(GRID_W2):
+		# Margine est (x 160..192): commerciale (lungofiume / sud-est).
+		return "commercial"
+	# Blocco v2 traslato: classificazione in coordinate locali.
+	return block_zone_v2(Rect2(block.position.x - V3_OX, block.position.y,
+			block.size.x, block.size.y))
 
 
 # Validazione della città espansa: dimensioni, rete stradale ordinata,
@@ -1162,6 +1425,283 @@ static func _layout_errors_v2(layout: Dictionary) -> Array:
 				continue
 			if srect.position.x < 0 or srect.position.y < 0 or srect.end.x > GRID_W2 or srect.end.y > GRID_H2:
 				errors.append("hq_sites '%s': fuori dalla griglia %dx%d" % [sid, GRID_W2, GRID_H2])
+				continue
+			if srect.size != Vector2(10, 6):
+				errors.append("hq_sites '%s': atteso lotto 10×6 (%s)" % [sid, str(srect.size)])
+			if srect != sref["rect"]:
+				errors.append("hq_sites '%s': geometria diversa dal catalogo" % sid)
+			# Nessuna sovrapposizione con quartieri, strade, fiume e blocchi.
+			for d in districts:
+				if typeof(d) == TYPE_DICTIONARY and typeof(d.get("rect", null)) == TYPE_RECT2 \
+						and _rects_overlap(srect, d["rect"]):
+					errors.append("hq_sites '%s': sovrapposto al quartiere '%s'" % [sid, String(d["id"])])
+			for j in range(roads.size()):
+				if typeof(roads[j]) == TYPE_RECT2 and _rects_overlap(srect, roads[j]):
+					errors.append("hq_sites '%s': sovrapposto alla strada %d" % [sid, j])
+			if typeof(layout.get("river", null)) == TYPE_RECT2 and _rects_overlap(srect, river):
+				errors.append("hq_sites '%s': sovrapposto al fiume" % sid)
+			if typeof(layout.get("blocks", null)) == TYPE_ARRAY:
+				for blk in layout.get("blocks", []):
+					if typeof(blk) == TYPE_RECT2 and _rects_overlap(srect, blk):
+						errors.append("hq_sites '%s': sovrapposto a un blocco urbano" % sid)
+			# Adiacenza a una strada.
+			var s_nearest := INF
+			for j in range(roads.size()):
+				if typeof(roads[j]) == TYPE_RECT2:
+					s_nearest = minf(s_nearest, _rect_distance(srect, roads[j]))
+			if s_nearest > ADJACENT_MAX:
+				errors.append("hq_sites '%s': non adiacente a una strada (distanza %.1f)" % [sid, s_nearest])
+		# Sovrapposizioni lotto-sede tra loro.
+		for i in range(hq_sites.size()):
+			var si: Variant = hq_sites[i]
+			if typeof(si) != TYPE_DICTIONARY or typeof(si.get("rect", null)) != TYPE_RECT2:
+				continue
+			for j in range(i + 1, hq_sites.size()):
+				var sj: Variant = hq_sites[j]
+				if typeof(sj) != TYPE_DICTIONARY or typeof(sj.get("rect", null)) != TYPE_RECT2:
+					continue
+				if _rects_overlap(si["rect"], sj["rect"]):
+					errors.append("hq_sites '%s' e '%s': sovrapposti" % [String(si["id"]), String(sj["id"])])
+	return errors
+
+
+# Validazione del world v3 (issue #62): dimensioni 192×232, rete stradale
+# ordinata (7 arterie + 6 locali + 3 ponti), fiume, catalogo fisso di 72
+# quartieri (48 v2 traslati + 24 nuovi) e 12 lotti sede; fronti, capacità
+# fisica, coordinate e sovrapposizioni come per v2. L'allineamento a
+# GameData è controllato solo per gli id già presenti in location_def (le 24
+# nuove locazioni arrivano in fase core con GameData.V3_LOCATIONS).
+static func _layout_errors_v3(layout: Dictionary) -> Array:
+	var errors: Array = []
+	if int(layout.get("grid_w", 0)) != GRID_W3 or int(layout.get("grid_h", 0)) != GRID_H3:
+		errors.append("layout: griglia attesa %dx%d" % [GRID_W3, GRID_H3])
+	if int(layout.get("world_w", 0)) != WORLD_W3 or int(layout.get("world_h", 0)) != WORLD_H3:
+		errors.append("layout: mondo attesa %dx%d px" % [WORLD_W3, WORLD_H3])
+	var roads_v: Variant = layout.get("roads", null)
+	var districts_v: Variant = layout.get("districts", null)
+	if typeof(roads_v) != TYPE_ARRAY:
+		errors.append("layout: manca la chiave 'roads' (Array)")
+		return errors
+	if typeof(districts_v) != TYPE_ARRAY:
+		errors.append("layout: manca la chiave 'districts' (Array)")
+		return errors
+	var roads: Array = roads_v
+	var districts: Array = districts_v
+
+	# --- Fiume ---
+	var river: Rect2 = Rect2()
+	if typeof(layout.get("river", null)) != TYPE_RECT2:
+		errors.append("layout: manca la chiave 'river' (Rect2)")
+	else:
+		river = layout["river"]
+		if river != RIVER_V3:
+			errors.append("fiume: atteso a tutta larghezza tra y 48 e y 56")
+
+	# --- Strade ---
+	if roads.size() != ROADS_V3.size():
+		errors.append("strade: attese %d, trovate %d" % [ROADS_V3.size(), roads.size()])
+	var roads_typed := true
+	for i in range(roads.size()):
+		var rv: Variant = roads[i]
+		if typeof(rv) != TYPE_RECT2:
+			errors.append("strada %d: non è un Rect2" % i)
+			roads_typed = false
+			continue
+		var road: Rect2 = rv
+		if i >= ROADS_V3.size() or road == ROADS_V3[i]:
+			continue
+		if i < 7:
+			errors.append("strada %d: arteria assiale attesa a tutta larghezza, rect %s" % [i, ROADS_V3[i]])
+		elif i < 13:
+			errors.append("strada %d: strada locale attesa, rect %s" % [i, ROADS_V3[i]])
+		else:
+			errors.append("strada %d: asse del ponte atteso fino a y 104, rect %s" % [i, ROADS_V3[i]])
+
+	# --- Ponti ---
+	var bridges_v: Variant = layout.get("bridges", null)
+	if typeof(bridges_v) != TYPE_ARRAY or (bridges_v as Array).size() != 3:
+		errors.append("layout: 'bridges' deve essere un Array di 3 ponti")
+	elif not bridges_v.has(BRIDGE_W_V3) or not bridges_v.has(BRIDGE_E_V3) or not bridges_v.has(BRIDGE_E2_V3):
+		errors.append("ponti: attesi tre assi verticali larghi 2 tile fino a y 104")
+
+	# --- Quartieri: numero, id unici, nomi/colori fissi del catalogo v3 ---
+	var expected_districts := DISTRICTS_V2.size() + DISTRICTS_V3_NEW.size()
+	if districts.size() != expected_districts:
+		errors.append("quartieri: attesi %d, trovati %d" % [expected_districts, districts.size()])
+	var seen: Dictionary = {}
+	for i in range(districts.size()):
+		var dv: Variant = districts[i]
+		if typeof(dv) != TYPE_DICTIONARY:
+			errors.append("quartiere %d: non è un Dictionary" % i)
+			continue
+		var d: Dictionary = dv
+		var id := String(d.get("id", ""))
+		var ref := _district_v3_ref(id)
+		if ref.is_empty():
+			errors.append("quartiere %d: id sconosciuto per il world v3 '%s'" % [i, id])
+			continue
+		if seen.has(id):
+			errors.append("quartiere %d: id duplicato '%s'" % [i, id])
+			continue
+		seen[id] = true
+		var definition := GameData.location_def(id)
+		if String(d.get("name", "")) != String(ref["name"]):
+			errors.append("quartiere '%s': nome non fisso ('%s')" % [id, String(d.get("name", ""))])
+		# Allineamento economico solo per gli id già in GameData (fase 1: le 24
+		# nuove locazioni non esistono ancora in GameData.location_def).
+		if not definition.is_empty() and String(d.get("name", "")) != String(definition["name"]):
+			errors.append("quartiere '%s': id/nome non allineati a GameData" % id)
+		var col: Variant = d.get("color", null)
+		if typeof(col) != TYPE_COLOR or col != ref["color"]:
+			errors.append("quartiere '%s': colore non fisso" % id)
+		var rectv: Variant = d.get("rect", null)
+		if typeof(rectv) != TYPE_RECT2:
+			errors.append("quartiere '%s': manca il rect (Rect2)" % id)
+			continue
+		var rect: Rect2 = rectv
+		if not _is_tile_int(rect.position) or not _is_tile_int(rect.size):
+			errors.append("quartiere '%s': coordinate non intere" % id)
+			continue
+		if rect.position.x < 0 or rect.position.y < 0 or rect.end.x > GRID_W3 or rect.end.y > GRID_H3:
+			errors.append("quartiere '%s': fuori dalla griglia %dx%d" % [id, GRID_W3, GRID_H3])
+			continue
+		if rect.size.x < 4 or rect.size.y < 4:
+			errors.append("quartiere '%s': lotto troppo piccolo (%s)" % [id, str(rect.size)])
+			continue
+		if rect != ref["rect"]:
+			errors.append("quartiere '%s': geometria diversa dal catalogo" % id)
+		# Nessuna sovrapposizione con strade, fiume e blocchi urbani.
+		for j in range(roads.size()):
+			if typeof(roads[j]) == TYPE_RECT2 and _rects_overlap(rect, roads[j]):
+				errors.append("quartiere '%s': sovrapposto alla strada %d" % [id, j])
+		if typeof(layout.get("river", null)) == TYPE_RECT2 and _rects_overlap(rect, river):
+			errors.append("quartiere '%s': sovrapposto al fiume" % id)
+		var blocks_v: Variant = layout.get("blocks", null)
+		if typeof(blocks_v) == TYPE_ARRAY:
+			for blk in blocks_v:
+				if typeof(blk) == TYPE_RECT2 and _rects_overlap(rect, blk):
+					errors.append("quartiere '%s': sovrapposto a un blocco urbano" % id)
+		# Adiacenza a una strada.
+		var nearest := INF
+		for j in range(roads.size()):
+			if typeof(roads[j]) == TYPE_RECT2:
+				nearest = minf(nearest, _rect_distance(rect, roads[j]))
+		if nearest > ADJACENT_MAX:
+			errors.append("quartiere '%s': non adiacente a una strada (distanza %.1f)" % [id, nearest])
+		# Pad valido: 3×2 dentro il lotto, davanti all'arteria e capacità da
+		# contratto (solo per gli id già in GameData).
+		if not roads_typed:
+			continue
+		if not definition.is_empty() and max_slots_for_in(layout, d) < int(definition["max_machines"]):
+			errors.append("quartiere '%s': slot fisici insufficienti per il contratto" % id)
+		var pad := pad_for_in(layout, d)
+		if pad.size.x != 3.0 or pad.size.y != 2.0:
+			errors.append("quartiere '%s': pad non 3×2" % id)
+		elif pad.position.x < rect.position.x - 0.001 or pad.position.y < rect.position.y - 0.001 \
+				or pad.end.x > rect.end.x + 0.001 or pad.end.y > rect.end.y + 0.001:
+			errors.append("quartiere '%s': pad fuori dal lotto" % id)
+		elif pad.position.x < 0 or pad.position.y < 0 or pad.end.x > GRID_W3 or pad.end.y > GRID_H3:
+			errors.append("quartiere '%s': pad fuori dalla griglia" % id)
+		for j in range(roads.size()):
+			if typeof(roads[j]) == TYPE_RECT2 and _rects_overlap(pad, roads[j]):
+				errors.append("quartiere '%s': pad sovrapposto alla strada %d" % [id, j])
+
+	# --- Sovrapposizioni quartiere-quartiere e pad contro altri quartieri ---
+	for i in range(districts.size()):
+		var di: Variant = districts[i]
+		if typeof(di) != TYPE_DICTIONARY or typeof(di.get("rect", null)) != TYPE_RECT2:
+			continue
+		for j in range(i + 1, districts.size()):
+			var dj: Variant = districts[j]
+			if typeof(dj) != TYPE_DICTIONARY or typeof(dj.get("rect", null)) != TYPE_RECT2:
+				continue
+			if _rects_overlap(di["rect"], dj["rect"]):
+				errors.append("quartieri '%s' e '%s': sovrapposti" % [String(di["id"]), String(dj["id"])])
+		if not roads_typed:
+			continue
+		var pad := pad_for_in(layout, di)
+		for j in range(districts.size()):
+			if i == j:
+				continue
+			var dj: Variant = districts[j]
+			if typeof(dj) != TYPE_DICTIONARY or typeof(dj.get("rect", null)) != TYPE_RECT2:
+				continue
+			if _rects_overlap(pad, dj["rect"]):
+				errors.append("quartiere '%s': pad sovrapposto al quartiere '%s'" % [String(di["id"]), String(dj["id"])])
+
+	# --- Blocchi urbani interni ---
+	var expected_blocks: Array = _blocks_v3()
+	if typeof(layout.get("blocks", null)) != TYPE_ARRAY:
+		errors.append("layout: manca la chiave 'blocks' (Array)")
+	else:
+		var blocks: Array = layout.get("blocks", [])
+		if blocks.size() != expected_blocks.size():
+			errors.append("blocchi: attesi %d, trovati %d" % [expected_blocks.size(), blocks.size()])
+		for i in range(blocks.size()):
+			var bv: Variant = blocks[i]
+			if typeof(bv) != TYPE_RECT2:
+				errors.append("blocco %d: non è un Rect2" % i)
+				continue
+			var blk: Rect2 = bv
+			if not _is_tile_int(blk.position) or not _is_tile_int(blk.size):
+				errors.append("blocco %d: coordinate non intere" % i)
+				continue
+			if not blk.has_area():
+				errors.append("blocco %d: privo di area" % i)
+				continue
+			if blk.position.x < 0 or blk.position.y < 0 or blk.end.x > GRID_W3 or blk.end.y > GRID_H3:
+				errors.append("blocco %d: fuori dalla griglia %dx%d" % [i, GRID_W3, GRID_H3])
+				continue
+			for j in range(roads.size()):
+				if typeof(roads[j]) == TYPE_RECT2 and _rects_overlap(blk, roads[j]):
+					errors.append("blocco %d: sovrapposto alla strada %d" % [i, j])
+			if typeof(layout.get("river", null)) == TYPE_RECT2 and _rects_overlap(blk, river):
+				errors.append("blocco %d: sovrapposto al fiume" % i)
+			for k in range(i + 1, blocks.size()):
+				var bv2: Variant = blocks[k]
+				if typeof(bv2) == TYPE_RECT2 and _rects_overlap(blk, bv2):
+					errors.append("blocchi %d e %d: sovrapposti" % [i, k])
+			for d in districts:
+				if typeof(d) == TYPE_DICTIONARY and typeof(d.get("rect", null)) == TYPE_RECT2 \
+						and _rects_overlap(blk, d["rect"]):
+					errors.append("blocco %d: sovrapposto al quartiere '%s'" % [i, String(d["id"])])
+
+	# --- Lotti sede (hq_sites): 12 lotti edificabili, id/nomi fissi ---
+	var expected_hq := HQ_SITES_V2.size() + HQ_SITES_V3_NEW.size()
+	if typeof(layout.get("hq_sites", null)) != TYPE_ARRAY:
+		errors.append("layout: manca la chiave 'hq_sites' (Array)")
+	else:
+		var hq_sites: Array = layout.get("hq_sites", [])
+		if hq_sites.size() != expected_hq:
+			errors.append("hq_sites: attesi %d, trovati %d" % [expected_hq, hq_sites.size()])
+		var hq_seen: Dictionary = {}
+		for i in range(hq_sites.size()):
+			var sv: Variant = hq_sites[i]
+			if typeof(sv) != TYPE_DICTIONARY:
+				errors.append("hq_sites %d: non è un Dictionary" % i)
+				continue
+			var site: Dictionary = sv
+			var sid := String(site.get("id", ""))
+			var sref := _hq_site_v3_ref(sid)
+			if sref.is_empty():
+				errors.append("hq_sites %d: id sconosciuto per il world v3 '%s'" % [i, sid])
+				continue
+			if hq_seen.has(sid):
+				errors.append("hq_sites %d: id duplicato '%s'" % [i, sid])
+				continue
+			hq_seen[sid] = true
+			if String(site.get("name", "")) != String(sref["name"]):
+				errors.append("hq_sites '%s': nome non fisso ('%s')" % [sid, String(site.get("name", ""))])
+			var srectv: Variant = site.get("rect", null)
+			if typeof(srectv) != TYPE_RECT2:
+				errors.append("hq_sites '%s': manca il rect (Rect2)" % sid)
+				continue
+			var srect: Rect2 = srectv
+			if not _is_tile_int(srect.position) or not _is_tile_int(srect.size):
+				errors.append("hq_sites '%s': coordinate non intere" % sid)
+				continue
+			if srect.position.x < 0 or srect.position.y < 0 or srect.end.x > GRID_W3 or srect.end.y > GRID_H3:
+				errors.append("hq_sites '%s': fuori dalla griglia %dx%d" % [sid, GRID_W3, GRID_H3])
 				continue
 			if srect.size != Vector2(10, 6):
 				errors.append("hq_sites '%s': atteso lotto 10×6 (%s)" % [sid, str(srect.size)])
