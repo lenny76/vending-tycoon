@@ -183,7 +183,19 @@ func _run() -> void:
 		_finish("La card del menu su 1100×720 deve restare 280.")
 		return
 	if not is_equal_approx(MainApp.responsive_menu_width(Vector2(200, 720)), 168.0):
-		_finish("La card del menu su 200×720 deve clampare a 168 (vp−32).")
+		_finish("La card del menu su 200×720 deve clampare a 168 (vp-32).")
+		return
+	# Splash (fix v0.24): l'arte orizzontale 16:9 e quella verticale dedicata
+	# 1080×1920 per il mobile devono esistere (su portrait la seconda evita il
+	# taglio laterale del cover).
+	var splash_ok := MainApp.SPLASH_ART.get_size() == Vector2(1280, 720) \
+			and ResourceLoader.exists(MainApp.SPLASH_ART_PORTRAIT_PATH)
+	if splash_ok:
+		var portrait_splash: Resource = load(MainApp.SPLASH_ART_PORTRAIT_PATH)
+		splash_ok = portrait_splash is Texture2D \
+				and (portrait_splash as Texture2D).get_size() == Vector2(1080, 1920)
+	if not splash_ok:
+		_finish("Splash: manca l'arte verticale dedicata 1080×1920 per il mobile.")
 		return
 
 	# Finestra headless: di default il Window è minimo (64×64). Con lo stretch

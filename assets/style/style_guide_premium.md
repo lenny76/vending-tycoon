@@ -523,3 +523,66 @@ Colori comuni: piastra insegna `#FCFBF7 → #E7E2D6`, oro `#FBE58F → #DDB94E`,
 - Sorgenti: gli SVG sono la verità geometrica; `.vectorcraft` e `.pcraft` sono i sorgenti
   nativi modificabili. L'atlante mappa è esportato direttamente da VectorCraft (nessuna
   passata PhotoCraft) per mantenere esatti i colori LED.
+
+---
+
+## 11. Splash verticale dedicato (fix mobile portrait, v0.22)
+
+Su mobile portrait lo splash orizzontale 16:9 viene tagliato ai lati in «cover»: il nuovo
+`splash_vending_portrait.png` è la variante verticale 9:16 dedicata, con lo stesso
+linguaggio dello splash orizzontale (sfondo `#0B1019 → #131C2A → #0A0E16`, bagliori
+radiali, skyline premium, pattern città top-down, eroe `distributore_premium` con moneta
+oro e prodotti fluttuanti, wordmark Manrope in tracciati).
+
+### 11.1 Griglia d'uso degli splash
+
+| Orientamento schermo | File | Dimensioni | Note |
+|---|---|---|---|
+| Orizzontale (desktop/landscape, aspect ≥ 1) | `splash_vending.png` oppure `splash_vending_1280.png` | 1920×1080 / 1280×720 RGB | invariati (primo pacchetto) |
+| **Verticale (mobile portrait, aspect < 1)** | **`splash_vending_portrait.png`** | **1080×1920 RGB**, ~518 KB | nuovo; usa questo quando il viewport è portrait (es. 430×930, 360×800) |
+
+Sorgenti nuovi in `sorgenti/`: `splash_vending_portrait.svg`, `.vectorcraft`, `.pcraft`
+(stessa passata PhotoCraft dello splash orizzontale: Screen radiale caldo 10% + Multiply
+inferiore 30%).
+
+### 11.2 Composizione e fascia sicura
+
+- **Fascia sicura contenuti chiave: x 130–950** (76% centrale della larghezza). Tutti gli
+  elementi con significato ricadono in **x 160–923**: eyebrow a (271–299), wordmark
+  "VENDING" (161–923, baseline 492, size 182,3 px) e "TYCOON" oro (175–905, baseline 662),
+  regola oro/ciano (y ≈ 712), tagline "IL TUO IMPERO IN CITTÀ" (y ≈ 740–777), chip
+  "48 SEDI" / "6 FAMIGLIE URBANE" (y 812–860), eroe distributore (x 348–731, y 930–1658,
+  scala 1,04), moneta oro (736–846, y 1570–1665, r 56), 4 prodotti fluttuanti
+  (x 161–227 e 856–915). Restano fuori solo decorazioni (scintille/alone) e lo sfondo.
+- **Verifica cover (ritaglio centrale)**:
+  - 430×930 (aspect 0,462): scala cover 0,4844, sorgente visibile x 96–984 → crop 8,9% per
+    lato; margini nel target: VENDING 32/29 px, TYCOON 38/38 px, eroe 122 px per lato e
+    151 px dal basso.
+  - 360×800 (aspect 0,45): scala 0,4167, sorgente visibile x 108–972 → crop 10,0% per lato;
+    margini: VENDING 22/20 px, TYCOON 28/28 px, eroe 100 px per lato e 129 px dal basso.
+  - Test prudenziale con crop 14% per lato (x 151–929): tutti i contenuti chiave restano
+    interamente dentro.
+- **Contrasto wordmark** (pixel reali su sfondo misurato `#201E28`): VENDING 14,4:1,
+  TYCOON 10,9:1 (≥ 10:1). Testi più piccoli: eyebrow 29,7 px, tagline 40 px, chip 24 px a
+  1080 di larghezza (≈ 12 / 16 / 10 px su schermo 430 px): nessun testo minuto.
+- **Struttura verticale**: wordmark centrato in alto (y 264–860); eroe con anelli
+  decorativi (raggi 330/372/418 attorno a (540, 1300)), ombra a terra e pozza di luce;
+  città top-down nella fascia y 1380–1920 (blocchi delle 6 famiglie con lucine, strada
+  orizzontale y 1582–1638 con triglia `#E4C560`, due strade verticali x 120 e 918, fiume
+  `#2E6386/#3E7CA0` in basso), skyline a 15 torri con base y 1776 (altezze 170–310, più
+  alte dietro l'eroe), velo e foschia; particelle e scintille.
+- **Colori ai bordi / barre**: media bordi alto `#292931` (luce superiore), basso `#080B11`,
+  sinistra `#141A25`, destra `#191B25`. Per eventuali barre/letterbox usare `#0B1019` in
+  alto e `#0A0E16` in basso (o `#0C111A` uniforme), coerenti con lo sfondo.
+- **Colori chiave campionati**: corpo eroe `#D34F4A`, piastra `#F0EEE8`, LED `#5AD580`
+  (verde, hue ≈ 140°), moneta oro (`#936C2C` sul foro / oro `#F0CE62` sulla faccia), acqua
+  `#F1F1EC/#A6DDF5`, caffè `#C28A5D`, energy `#876EDE`, snack `#E1BB4B`, albero `#52915E`.
+
+### 11.3 Verifiche dello splash verticale
+
+- PIL: `splash_vending_portrait.png` 1080×1920, modo RGB, 518 KB (530 594 byte), nessun
+  file vuoto; `splash_vending_portrait.svg`/`.vectorcraft`/`.pcraft` presenti in `sorgenti/`.
+- Crop cover simulati (Lanczos) a 430×930 e 360×800: wordmark, eroe e moneta integralmente
+  visibili con i margini sopra riportati.
+- Campionamento pixel di LED, oro, eroe e prodotti coerente con la palette della guida;
+  nessun `.import` creato da questo incarico.

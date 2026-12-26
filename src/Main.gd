@@ -17,6 +17,7 @@ const MACHINE_ILLUSTRATIONS := {
 	"drinks": preload("res://assets/grafica_premium/distributore_bibite_premium.png"),
 }
 const SPLASH_ART := preload("res://assets/grafica_premium/splash_vending_1280.png")
+const SPLASH_ART_PORTRAIT_PATH := "res://assets/grafica_premium/splash_vending_portrait.png"
 const HUD_GLYPHS := preload("res://assets/ui/hud_glyphs.svg")
 const MENU_LOGO := preload("res://assets/ui/logo_vending.svg")
 const MENU_CITY := preload("res://assets/ui/menu_city.svg")
@@ -105,6 +106,7 @@ var city_map: Node2D
 # impulso visivo della cassa. In headless restano spenti (test deterministici).
 var splash_layer: CanvasLayer
 var splash_root: Control
+var _splash_art: TextureRect
 var _splash_closing := false
 var day_flash: ColorRect
 var _day_flash_tween: Tween
@@ -656,14 +658,34 @@ func _build_splash() -> void:
 	var art := TextureRect.new()
 	art.texture = SPLASH_ART
 	art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 	art.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(art)
 	art.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.gui_input.connect(_on_splash_gui_input)
 	splash_root = root
+	_splash_art = art
+	_layout_splash_art()
 	var hold := 0.9 if OS.has_environment("VT_REDUCE_MOTION") else 1.5
 	get_tree().create_timer(hold).timeout.connect(_dismiss_splash)
+
+
+# Splash responsive (fix mobile v0.24): su portrait usa l'arte verticale
+# dedicata in cover se disponibile; in mancanza (o in landscape) mostra il
+# 16:9 in contain centrato, mai tagliato ai lati. Il colore di fondo del
+# root (#0a0e16) coincide con i bordi bassi dello splash.
+func _layout_splash_art() -> void:
+	if _splash_art == null or not is_instance_valid(_splash_art):
+		return
+	var portrait := is_portrait_vp(get_viewport_rect().size)
+	if portrait and ResourceLoader.exists(SPLASH_ART_PORTRAIT_PATH):
+		var res: Resource = load(SPLASH_ART_PORTRAIT_PATH)
+		if res is Texture2D:
+			_splash_art.texture = res as Texture2D
+			_splash_art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+			return
+	_splash_art.texture = SPLASH_ART
+	_splash_art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED if portrait \
+			else TextureRect.STRETCH_KEEP_ASPECT_COVERED
 
 
 func _on_splash_gui_input(event: InputEvent) -> void:
@@ -679,6 +701,7 @@ func _dismiss_splash() -> void:
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var layer := splash_layer
 	splash_root = null
+	_splash_art = null
 	if layer == null or not is_instance_valid(layer):
 		return
 	if DisplayServer.get_name() == "headless" or OS.has_environment("VT_REDUCE_MOTION"):
@@ -1422,6 +1445,7 @@ func _sync_web_canvas_scale() -> void:
 
 func _apply_responsive_layout() -> void:
 	_layout_responsive(get_viewport().get_visible_rect().size)
+	_layout_splash_art()
 	if _modal_portrait != is_portrait_vp(get_viewport().get_visible_rect().size):
 		if _bankruptcy_open:
 			_render_bankruptcy()
