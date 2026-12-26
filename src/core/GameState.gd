@@ -96,6 +96,9 @@ const MISS_REASON_STOPS := "fermate esaurite: il giro ha raggiunto il numero mas
 const MISS_REASON_LOAD := "carico esaurito: la squadra non può portare altre unità"
 const MISS_REASON_CASH := "cassa insufficiente per scorte e trasporti"
 const MISS_REASON_UNREACHABLE := "senza collegamento stradale con una sede operativa"
+# Issue #58: il residuo minimo è stato rinviato dalla guardia degli split:
+# una sosta aggiuntiva per poche unità costerebbe più del suo valore.
+const MISS_REASON_DEFERRED := "rifornimento minimo rinviato: la sosta aggiuntiva costerebbe troppo"
 
 # Budget iniziale: unico punto di verità GameData.STARTING_CASH (v0.8.3,
 # in sviluppo: i test di economia/salvataggio lo aspettano come cassa di
@@ -1318,12 +1321,34 @@ func _location_delivery_lines(loc_id: String, units: int, on_day := -1) -> Array
 	return lines
 
 
+# Issue #58: domanda giornaliera prevista di una locazione a scaffali pieni
+# (ogni macchina non rotta carica): base del confronto della guardia contro
+# gli split minimi costosi. Pura: nessuna mutazione di stato.
+func _predicted_daily_sales(loc_id: String, on_day: int) -> int:
+	var loc := _location(loc_id)
+	if loc.is_empty():
+		return 0
+	var full_stock := {}
+	var machines: Array = loc["machines"] if loc.has("machines") else []
+	for i in range(machines.size()):
+		if not bool(machines[i]["broken"]):
+			full_stock[i] = GameData.MACHINE_CAPACITY
+	var total := 0
+	var sales := _location_sales(loc, on_day, false, full_stock)
+	for slot in sales:
+		total += int(sales[slot])
+	return total
+
+
 # Piano teorico in testa (usato nei preventivi), giro finanziabile in
 # "effective". Un'insufficienza di cassa annulla il giro intero.
 # L'ordine di rifornimento segue la priorità di consegna (alta → normale →
 # bassa), a parità di priorità le macchine più povere di scorte, a parità di
 # scorte gli id alfabetici. Il cliente ipotetico del preventivo (candidate_id,
 # macchina appena installata e vuota) conta come priorità "normal".
+# Issue #58: prima di aprire una sosta aggiuntiva per un cliente, la guardia
+# contro gli split minimi costosi confronta il residuo con la domanda
+# giornaliera prevista della locazione a scaffali pieni (_predicted_daily_sales).
 func delivery_capacity(on_day: int, candidate_id := "") -> Dictionary:
 	var by_site := _delivery_sites(on_day)
 	var teams := 0
@@ -1428,9 +1453,27 @@ func delivery_capacity(on_day: int, candidate_id := "") -> Dictionary:
 		choices.sort_custom(_delivery_site_precedes)
 		var line_index := 0
 		var line_used := 0
+		# Issue #58: guardia contro gli split minimi costosi. first_units
+		# resta -1 finché non esiste una prima sosta reale per il cliente;
+		# predicted_demand (domanda giornaliera a scaffali pieni) è calcolata
+		# al primo uso della guardia.
+		var first_units := -1
+		var predicted_demand := -1
+		var split_deferred := false
 		for choice in choices:
 			if unassigned == 0:
 				break
+			if first_units >= 0 and unassigned <= GameData.SPLIT_GUARD_MAX_UNITS:
+				var extra_transport := RoadDistance.transport_cost(int(choice["distance"]))
+				if extra_transport > GameData.SPLIT_GUARD_MIN_TRANSPORT:
+					if predicted_demand < 0:
+						# Il cliente ipotetico del preventivo non è ancora
+						# attivo: domanda prevista nulla, ogni sosta minima
+						# aggiuntiva è rinviabile.
+						predicted_demand = 0 if id == hypothetical_id else _predicted_daily_sales(id, on_day)
+					if first_units >= predicted_demand:
+						split_deferred = true
+						continue
 			var units := mini(unassigned, int(choice["available"]))
 			var lines := []
 			var stock_cost := 0.0
@@ -1463,6 +1506,8 @@ func delivery_capacity(on_day: int, candidate_id := "") -> Dictionary:
 			site["stock_cost"] = _round2(float(site["stock_cost"]) + stock_cost)
 			site["transport_cost"] = _round2(float(site["transport_cost"]) + transport)
 			stops.append(stop)
+			if first_units < 0:
+				first_units = units
 			unassigned -= units
 			units_total += units
 			stock_total += stock_cost
@@ -1478,6 +1523,8 @@ func delivery_capacity(on_day: int, candidate_id := "") -> Dictionary:
 				reason = MISS_REASON_NO_TEAM
 			elif connected_sites.is_empty():
 				reason = MISS_REASON_UNREACHABLE
+			if split_deferred:
+				reason = MISS_REASON_DEFERRED
 			missed.append({"id": customer["id"], "name": customer["name"],
 				"units": unassigned, "reason": reason})
 	for site in by_site.values():
@@ -1997,7 +2044,9 @@ func _simulate_location_multi(loc: Dictionary) -> float:
 
 
 # Allocazione pura, condivisa da simulazione e previsione (slot -> unità).
-func _location_sales(loc: Dictionary, on_day: int, include_surprises := false) -> Dictionary:
+# stock_add (issue #58): unità extra per slot da sommare alle scorte prima
+# del tetto (consegne previste della giornata); vuoto = comportamento base.
+func _location_sales(loc: Dictionary, on_day: int, include_surprises := false, stock_add: Dictionary = {}) -> Dictionary:
 	var machines: Array = loc["machines"]
 	var slots: Array = []
 	var interested: Array = []
@@ -2029,7 +2078,7 @@ func _location_sales(loc: Dictionary, on_day: int, include_surprises := false) -
 			var s: int = slots[g[0]]
 			var m: Dictionary = machines[s]
 			var solo_sales: int = clampi(roundi(float(interested[g[0]])), 0, \
-					mini(int(m["stock"]), GameData.MACHINE_DAILY_CAP))
+					mini(int(m["stock"]) + int(stock_add.get(s, 0)), GameData.MACHINE_DAILY_CAP))
 			sales_of[s] = solo_sales
 		else:
 			# Gruppo con più macchine dello stesso prodotto: bacino
@@ -2044,7 +2093,8 @@ func _location_sales(loc: Dictionary, on_day: int, include_surprises := false) -
 			var caps: Dictionary = {}
 			var sum_cap: int = 0
 			for k in g:
-				var cap_k: int = mini(int(machines[slots[k]]["stock"]), GameData.MACHINE_DAILY_CAP)
+				var cap_k: int = mini(int(machines[slots[k]]["stock"]) + int(stock_add.get(slots[k], 0)), \
+						GameData.MACHINE_DAILY_CAP)
 				caps[slots[k]] = cap_k
 				sum_cap += cap_k
 			var total: int = clampi(roundi(bacino), 0, sum_cap)
@@ -2358,12 +2408,28 @@ func _price_factor(prod: Dictionary, machine: Dictionary) -> float:
 # Stima con scorte/reputazione correnti, senza simulare guasti o variazioni
 # della reputazione nella giornata. Consegne, riparazioni e multe sui guasti
 # noti residui sono costi pianificati, non condizionati alla cassa futura.
+# Issue #58: il piano di rifornimento si calcola PER PRIMA, perché il giro
+# del mattino precede le vendite della stessa giornata: gli incassi sono
+# stimati sulle scorte post-consegna del piano effettivo (quello che la cassa
+# permetterà davvero) e deliveries/transport riflettono lo stesso piano.
 func forecast_next_day() -> Dictionary:
 	var next_day := day + 1
 	var income := 0.0
 	var rent := 0.0
 	var operating := false
 	var broken := 0
+	var delivery_plan := delivery_capacity(next_day) if has_hq() else {}
+	var effective: Dictionary = delivery_plan.get("effective", {})
+	# Issue #58: mappa loc_id -> {slot: unità consegnate}; più soste per la
+	# stessa locazione si sommano per slot (quote split).
+	var delivered := {}
+	for stop in effective.get("stops", []):
+		var loc_id := String(stop["id"])
+		var per_loc: Dictionary = delivered.get(loc_id, {})
+		for line in stop["lines"]:
+			var slot := int(line["slot"])
+			per_loc[slot] = int(per_loc.get(slot, 0)) + int(line["units"])
+		delivered[loc_id] = per_loc
 	for loc in locations:
 		var machines: Array = loc["machines"]
 		for machine in machines:
@@ -2374,12 +2440,11 @@ func forecast_next_day() -> Dictionary:
 		operating = true
 		if String(loc["tipo"]) == "pubblico":
 			rent += float(loc["concessione"]["canone"])
-		var sales := _location_sales(loc, next_day)
+		var sales := _location_sales(loc, next_day, false, delivered.get(loc["id"], {}))
 		for slot in sales:
 			income += float(sales[slot]) * maxf(float(machines[slot]["price"]), 0.01)
-	var delivery_plan := delivery_capacity(next_day) if has_hq() else {}
-	var deliveries := float(delivery_plan.get("cost", 0.0))
-	var transport := float(delivery_plan.get("transport_cost", 0.0))
+	var deliveries := float(effective.get("cost", 0.0))
+	var transport := float(effective.get("transport_cost", 0.0))
 	var hq_cost := hq_daily_cost()
 	var repair_count := mini(_hq_resource_total("technicians"), broken)
 	var repairs := repair_count * GameData.REPAIR_COST

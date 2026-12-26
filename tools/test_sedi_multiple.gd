@@ -25,6 +25,7 @@ func _run() -> void:
 	SaveSystem.save_path = "user://test_sedi_multiple_%d.json" % OS.get_process_id()
 	_test_management()
 	_test_deliveries()
+	_test_split_guard_and_forecast()
 	_test_network_edge_cases()
 	_test_snapshots()
 	for suffix in ["", ".bak", ".tmp"]:
@@ -118,6 +119,18 @@ func _team(g: State, id: String) -> void:
 	_check(g.buy_hq(id) and g.manage_hq(id, "buy_van") and g.manage_hq(id, "hire"), "squadra " + id)
 
 
+# Macchine sandwich a prezzo 1,0 con scorte personalizzate (fixture della
+# guardia degli split: la domanda prevista a scaffali pieni è deterministica).
+func _add_sandwich(g: State, id: String, stocks: Array) -> void:
+	var loc := g._location(id)
+	g._activate_concession(loc, 60)
+	loc["machines"] = []
+	for stock in stocks:
+		loc["machines"].append({"product_id": "sandwich", "stock": int(stock),
+			"price": 1.0, "condition": 100.0, "broken": false})
+	g._sync_machine_alias(loc)
+
+
 func _test_deliveries() -> void:
 	var g := _game()
 	_check(g.hq_road_distance(CENTER, "station") == 53 and g.hq_road_distance(CENTER, "convention") == 166
@@ -177,6 +190,79 @@ func _test_deliveries() -> void:
 		and is_equal_approx(weekly["days"].back()["net"], -float(plan["cost"]))
 		and is_equal_approx(weekly["net"], -float(plan["cost"])), "bilancio settimanale include i trasporti")
 	g.free()
+
+
+# Issue #58: guardia contro gli split minimi costosi e previsione con
+# scorte post-consegna del piano effettivo.
+func _test_split_guard_and_forecast() -> void:
+	# Scenario 1: harbor (77) e convention (76) sono entrambi serviti da sud;
+	# il residuo di 7 unità di convention richiederebbe una sosta da ovest
+	# (distanza 143, trasporto €11,94) ma la prima sosta (69 unità) copre già
+	# la domanda prevista (40): lo split è rinviato.
+	var g := _game()
+	g.cash = 5000.0
+	_team(g, SOUTH)
+	_team(g, NORTH)
+	_add_sandwich(g, "harbor", [3])
+	_add_sandwich(g, "convention", [4])
+	var plan := g.delivery_capacity(g.day)
+	var stops: Array = plan["stops"]
+	_check(stops.size() == 2 and stops[0]["id"] == "harbor" and stops[0]["site_id"] == SOUTH
+			and stops[0]["units"] == 77 and stops[1]["id"] == "convention"
+			and stops[1]["site_id"] == SOUTH and stops[1]["units"] == 69,
+			"guardia split: due soste da sud (harbor 77, convention 69), nessuna da ovest")
+	_check(plan["units"] == 146 and plan["missed"].size() == 1
+			and plan["missed"][0]["id"] == "convention" and plan["missed"][0]["units"] == 7
+			and plan["missed"][0]["reason"] == g.MISS_REASON_DEFERRED,
+			"guardia split: residuo di 7 unità rinviato con motivo dedicato")
+	_check(is_equal_approx(plan["transport_cost"], 3.80) and is_equal_approx(plan["cost"], 179.00)
+			and is_equal_approx(plan["cost"], plan["stock_cost"] + plan["transport_cost"])
+			and plan["effective"]["units"] == 146 and plan["effective"]["cost"] == plan["cost"],
+			"guardia split: trasporti €3,80, totale coerente e giro effettivo invariato")
+	g.free()
+	# Scenario 2: convention riceve 30 unità da sud e 10 da ovest: la prima
+	# sosta (30) NON copre la domanda prevista (40), quindi lo split minimo
+	# da 10 unità resta (il furgone ovest ha comunque capacità per 88).
+	var g2 := _game()
+	g2.cash = 5000.0
+	_team(g2, SOUTH)
+	_team(g2, NORTH)
+	_add_sandwich(g2, "botanical", [30, 0])
+	_add_sandwich(g2, "convention", [40])
+	var plan2 := g2.delivery_capacity(g2.day)
+	var stops2: Array = plan2["stops"]
+	_check(stops2.size() == 3 and plan2["units"] == 170 and plan2["missed"].is_empty(),
+			"guardia split: split da 10 unità conservato (30 < domanda prevista 40)")
+	_check(stops2[0]["id"] == "botanical" and stops2[0]["site_id"] == SOUTH and stops2[0]["units"] == 130
+			and stops2[1]["id"] == "convention" and stops2[1]["site_id"] == SOUTH and stops2[1]["units"] == 30
+			and stops2[2]["id"] == "convention" and stops2[2]["site_id"] == NORTH and stops2[2]["units"] == 10,
+			"guardia split: convention servita da sud (30) e ovest (10), botanical da sud (130)")
+	g2.free()
+	# Scenario 3: il giro del mattino precede le vendite: la previsione del
+	# giorno 2 (seed 55, senza imprevisti) usa le scorte post-consegna del
+	# piano effettivo e coincide con l'incasso reale di advance_day().
+	var g3 := _game()
+	g3.cash = 5000.0
+	_team(g3, SOUTH)
+	_team(g3, NORTH)
+	_add_sandwich(g3, "botanical", [30, 0])
+	_add_sandwich(g3, "convention", [40])
+	var before := g3._build_snapshot()
+	var forecast := g3.forecast_next_day()
+	_check(forecast["income"] > 0.0 and is_equal_approx(forecast["income"], 69.0)
+			and is_equal_approx(forecast["deliveries"], 218.14)
+			and is_equal_approx(forecast["transport"], 14.14),
+			"previsione: incassi €69,00 sulle scorte post-consegna, consegne €218,14")
+	_check(forecast == g3.forecast_next_day() and before == g3._build_snapshot(),
+			"previsione post-consegna: pura e ripetibile")
+	g3.advance_day()
+	var summary := g3.accounting_summary()
+	_check(is_equal_approx(forecast["income"], float(summary["revenue"])),
+			"previsione post-consegna: incasso previsto uguale all'incasso reale")
+	_check(is_equal_approx(float(summary["stock_cost"]) + float(summary["logistics"]),
+			float(forecast["deliveries"])),
+			"previsione post-consegna: addebito reale uguale al costo previsto")
+	g3.free()
 
 
 func _test_snapshots() -> void:

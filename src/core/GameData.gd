@@ -326,6 +326,13 @@ const HQ_SITES := {
 # Issue #38: 160 = due distributori pieni da 80 (MACHINE_CAPACITY).
 const VEHICLE_CAPACITY := 160
 const VEHICLE_STOPS := 4
+# Issue #58: guardia contro gli split di rifornimento minimi e costosi. Una
+# sosta aggiuntiva per un cliente viene rinviata se porta al massimo
+# SPLIT_GUARD_MAX_UNITS unità e il suo trasporto costa più di
+# SPLIT_GUARD_MIN_TRANSPORT, a meno che la prima sosta non copra già la
+# domanda giornaliera prevista della locazione (scaffali pieni).
+const SPLIT_GUARD_MAX_UNITS := 10
+const SPLIT_GUARD_MIN_TRANSPORT := 5.0
 const VEHICLE_PRICE := 180.0
 const VEHICLE_RESALE := 126.0
 const VEHICLE_UPKEEP := 4.0

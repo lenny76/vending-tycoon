@@ -192,11 +192,29 @@ func _test_previsione() -> void:
 	_check(delivery.buy_hq("hq_centro") and delivery.manage_hq("hq_centro", "buy_van") and delivery.manage_hq("hq_centro", "hire"), "squadra operativa")
 	_check(delivery.manage_warehouse("hq_centro", "buy") and delivery.buy_machine("station"), "candidato con macchina vuota")
 	var plan: Dictionary = delivery.delivery_capacity(delivery.day + 1)
+	var delivery_state: Dictionary = delivery._build_snapshot()
 	var expected: Dictionary = delivery.forecast_next_day()
 	_check(expected["deliveries"] > 0.0 and _near(expected["deliveries"], plan["cost"]) \
-			and _near(expected["income"], 0.0), "consegne dal piano, incassi stimati sulle sole scorte correnti")
+			and expected["income"] > 0.0, "consegne dal piano, incassi stimati sulle scorte post-consegna")
+	_check(expected == delivery.forecast_next_day() and delivery_state == delivery._build_snapshot(), \
+			"previsione pura anche con il piano di rifornimento")
 	delivery.advance_day()
 	_check(_near(delivery.accounting_summary()["stock_cost"] + delivery.accounting_summary()["logistics"], expected["deliveries"]), "consegna prevista uguale all'addebito reale")
+	_check(_near(expected["income"], delivery.accounting_summary()["revenue"]), \
+			"incasso previsto uguale all'incasso reale sulle scorte consegnate")
+	# Cassa insufficiente per il giro: il piano effettivo è annullato e gli
+	# incassi restano stimati sulle sole scorte correnti (zero, macchina vuota).
+	var broke = _new_game()
+	broke.submit_bid("station", broke.rival_bid("station"))
+	_check(broke.buy_hq("hq_centro") and broke.manage_hq("hq_centro", "buy_van") and broke.manage_hq("hq_centro", "hire"), "squadra operativa per il giro bloccato")
+	_check(broke.manage_warehouse("hq_centro", "buy") and broke.buy_machine("station"), "candidato con macchina vuota per il giro bloccato")
+	var broke_plan: Dictionary = broke.delivery_capacity(broke.day + 1)
+	broke.cash = broke_plan["cost"] - 0.01
+	var broke_state: Dictionary = broke._build_snapshot()
+	var broke_forecast: Dictionary = broke.forecast_next_day()
+	_check(broke_forecast["deliveries"] == 0.0 and broke_forecast["transport"] == 0.0 \
+			and _near(broke_forecast["income"], 0.0) and broke_state == broke._build_snapshot(), \
+			"cassa insufficiente: nessuna consegna prevista, incassi sulle sole scorte correnti")
 
 
 func _check_identity(g, label: String) -> void:
