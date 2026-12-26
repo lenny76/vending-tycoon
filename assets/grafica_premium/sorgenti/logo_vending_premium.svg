@@ -1,0 +1,102 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 256 256">
+<defs><linearGradient id="plate" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0.000" stop-color="#46617B"/><stop offset="0.500" stop-color="#263951"/><stop offset="1.000" stop-color="#141D2C"/></linearGradient>
+<linearGradient id="inside" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0.000" stop-color="#293F58"/><stop offset="0.500" stop-color="#172435"/><stop offset="1.000" stop-color="#111925"/></linearGradient>
+<linearGradient id="red" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0.000" stop-color="#F68170"/><stop offset="0.500" stop-color="#DE4E48"/><stop offset="1.000" stop-color="#AB3538"/></linearGradient>
+<linearGradient id="canopy" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0.000" stop-color="#FF8D79"/><stop offset="1.000" stop-color="#E6514A"/></linearGradient>
+<linearGradient id="showcase" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0.000" stop-color="#526C83"/><stop offset="1.000" stop-color="#1E2938"/></linearGradient>
+<linearGradient id="silver" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0.000" stop-color="#FFF9E7"/><stop offset="1.000" stop-color="#D3E5F0"/></linearGradient>
+<linearGradient id="goldFace" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0.000" stop-color="#FFEEA6"/><stop offset="0.500" stop-color="#F0CE62"/><stop offset="1.000" stop-color="#D6AE46"/></linearGradient>
+<linearGradient id="goldInner" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0.000" stop-color="#F8DB7D"/><stop offset="1.000" stop-color="#E8B94A"/></linearGradient></defs>
+<rect x="7.00" y="12.00" width="242.00" height="238.00" rx="56" fill="#0A0E16" opacity="0.3"/>
+<rect x="9.00" y="8.00" width="238.00" height="238.00" rx="54" fill="url(#plate)" opacity="1"/>
+<rect x="13.00" y="12.00" width="230.00" height="230.00" rx="50" fill="url(#inside)" opacity="1"/>
+<path d="M35 213 Q90 174 207 195 L232 202" fill="none" stroke="#56728A" stroke-width="17" opacity="0.29" stroke-linecap="round"/>
+<path d="M35 213 Q90 174 207 195 L232 202" fill="none" stroke="#E4C560" stroke-width="1.5" opacity="0.55" stroke-dasharray="7 6" stroke-linecap="round"/>
+<path d="M42 25 Q55 15 83 15 H171 Q209 15 223 42" fill="none" stroke="#ACC8D9" stroke-width="2" opacity="0.47" stroke-linecap="round"/>
+<path d="M43,64 Q44.44,70.56 51,72 Q44.44,73.44 43,80 Q41.56,73.44 35,72 Q41.56,70.56 43,64Z" fill="#F0CE62" stroke="none" stroke-width="1" opacity="1" />
+<path d="M211,54 Q212.08,58.92 217,60 Q212.08,61.08 211,66 Q209.92,61.08 205,60 Q209.92,58.92 211,54Z" fill="#9AE2EE" stroke="none" stroke-width="1" opacity="1" />
+<ellipse cx="224.00" cy="79.00" rx="1.50" ry="1.50" fill="#F0CE62" opacity="1"/>
+<rect x="59.00" y="42.00" width="118.00" height="167.00" rx="24" fill="#0A0E16" opacity="0.47"/>
+<rect x="54.00" y="34.00" width="118.00" height="167.00" rx="23" fill="url(#red)" opacity="1"/>
+<rect x="54.00" y="34.00" width="118.00" height="42.00" rx="23" fill="url(#canopy)" opacity="1"/>
+<rect x="54.00" y="64.00" width="118.00" height="13.00" rx="0" fill="url(#canopy)" opacity="1"/>
+<path d="M62 50 Q67 38 79 38 H146 Q160 38 165 47" fill="none" stroke="#FFC3A7" stroke-width="2" opacity="0.75" stroke-linecap="round"/>
+<rect x="81.00" y="43.00" width="60.00" height="20.00" rx="7" fill="#0A0E16" opacity="0.25"/>
+<rect x="80.00" y="41.00" width="60.00" height="19.00" rx="7" fill="url(#silver)" opacity="1"/>
+<path d="M96 48 l13 8 13 -8" fill="none" stroke="#C8443D" stroke-width="4" opacity="1" stroke-linecap="round" stroke-linejoin="round"/>
+<ellipse cx="88.00" cy="51.00" rx="2.00" ry="2.00" fill="#F0CE62" opacity="1"/>
+<ellipse cx="132.00" cy="51.00" rx="2.00" ry="2.00" fill="#F0CE62" opacity="1"/>
+<rect x="61.00" y="77.00" width="76.00" height="80.00" rx="11" fill="#8C3039" opacity="1"/>
+<rect x="64.00" y="80.00" width="70.00" height="74.00" rx="9" fill="url(#showcase)" opacity="1"/>
+<path d="M76 80H89L75 153H65Z" fill="#D9F0FF" stroke="none" stroke-width="1" opacity="0.1" />
+<rect x="72.00" y="87.00" width="12.00" height="16.00" rx="2" fill="#0A0E16" opacity="0.36"/>
+<rect x="71.00" y="86.00" width="11.50" height="14.00" rx="2.4" fill="#79CBEA" opacity="1"/>
+<rect x="73.00" y="86.00" width="2.00" height="13.00" rx="1" fill="#FBF5DD" opacity="0.57"/>
+<rect x="74.00" y="84.00" width="5.50" height="2.50" rx="1" fill="#EDF4FB" opacity="1"/>
+<rect x="71.00" y="93.00" width="11.50" height="4.00" rx="0.8" fill="#EDF4FB" opacity="0.74"/>
+<rect x="91.00" y="87.00" width="12.00" height="16.00" rx="2" fill="#0A0E16" opacity="0.36"/>
+<rect x="90.00" y="86.00" width="11.50" height="14.00" rx="2.4" fill="#79CBEA" opacity="1"/>
+<rect x="92.00" y="86.00" width="2.00" height="13.00" rx="1" fill="#FBF5DD" opacity="0.57"/>
+<rect x="93.00" y="84.00" width="5.50" height="2.50" rx="1" fill="#EDF4FB" opacity="1"/>
+<rect x="90.00" y="93.00" width="11.50" height="4.00" rx="0.8" fill="#EDF4FB" opacity="0.74"/>
+<rect x="110.00" y="87.00" width="12.00" height="16.00" rx="2" fill="#0A0E16" opacity="0.36"/>
+<rect x="109.00" y="86.00" width="11.50" height="14.00" rx="2.4" fill="#79CBEA" opacity="1"/>
+<rect x="111.00" y="86.00" width="2.00" height="13.00" rx="1" fill="#FBF5DD" opacity="0.57"/>
+<rect x="112.00" y="84.00" width="5.50" height="2.50" rx="1" fill="#EDF4FB" opacity="1"/>
+<rect x="109.00" y="93.00" width="11.50" height="4.00" rx="0.8" fill="#EDF4FB" opacity="0.74"/>
+<rect x="68.00" y="100.00" width="63.00" height="2.00" rx="1" fill="#B2CDDA" opacity="0.66"/>
+<rect x="72.00" y="109.00" width="12.00" height="16.00" rx="2" fill="#0A0E16" opacity="0.36"/>
+<rect x="71.00" y="108.00" width="11.50" height="14.00" rx="2.4" fill="#FFCD79" opacity="1"/>
+<rect x="73.00" y="108.00" width="2.00" height="13.00" rx="1" fill="#FBF5DD" opacity="0.57"/>
+<rect x="74.00" y="106.00" width="5.50" height="2.50" rx="1" fill="#EDF4FB" opacity="1"/>
+<rect x="71.00" y="115.00" width="11.50" height="4.00" rx="0.8" fill="#EDF4FB" opacity="0.74"/>
+<rect x="91.00" y="109.00" width="12.00" height="16.00" rx="2" fill="#0A0E16" opacity="0.36"/>
+<rect x="90.00" y="108.00" width="11.50" height="14.00" rx="2.4" fill="#FFCD79" opacity="1"/>
+<rect x="92.00" y="108.00" width="2.00" height="13.00" rx="1" fill="#FBF5DD" opacity="0.57"/>
+<rect x="93.00" y="106.00" width="5.50" height="2.50" rx="1" fill="#EDF4FB" opacity="1"/>
+<rect x="90.00" y="115.00" width="11.50" height="4.00" rx="0.8" fill="#EDF4FB" opacity="0.74"/>
+<rect x="110.00" y="109.00" width="12.00" height="16.00" rx="2" fill="#0A0E16" opacity="0.36"/>
+<rect x="109.00" y="108.00" width="11.50" height="14.00" rx="2.4" fill="#FFCD79" opacity="1"/>
+<rect x="111.00" y="108.00" width="2.00" height="13.00" rx="1" fill="#FBF5DD" opacity="0.57"/>
+<rect x="112.00" y="106.00" width="5.50" height="2.50" rx="1" fill="#EDF4FB" opacity="1"/>
+<rect x="109.00" y="115.00" width="11.50" height="4.00" rx="0.8" fill="#EDF4FB" opacity="0.74"/>
+<rect x="68.00" y="122.00" width="63.00" height="2.00" rx="1" fill="#B2CDDA" opacity="0.66"/>
+<rect x="72.00" y="131.00" width="12.00" height="16.00" rx="2" fill="#0A0E16" opacity="0.36"/>
+<rect x="71.00" y="130.00" width="11.50" height="14.00" rx="2.4" fill="#B49BFF" opacity="1"/>
+<rect x="73.00" y="130.00" width="2.00" height="13.00" rx="1" fill="#FBF5DD" opacity="0.57"/>
+<rect x="74.00" y="128.00" width="5.50" height="2.50" rx="1" fill="#EDF4FB" opacity="1"/>
+<rect x="71.00" y="137.00" width="11.50" height="4.00" rx="0.8" fill="#EDF4FB" opacity="0.74"/>
+<rect x="91.00" y="131.00" width="12.00" height="16.00" rx="2" fill="#0A0E16" opacity="0.36"/>
+<rect x="90.00" y="130.00" width="11.50" height="14.00" rx="2.4" fill="#B49BFF" opacity="1"/>
+<rect x="92.00" y="130.00" width="2.00" height="13.00" rx="1" fill="#FBF5DD" opacity="0.57"/>
+<rect x="93.00" y="128.00" width="5.50" height="2.50" rx="1" fill="#EDF4FB" opacity="1"/>
+<rect x="90.00" y="137.00" width="11.50" height="4.00" rx="0.8" fill="#EDF4FB" opacity="0.74"/>
+<rect x="110.00" y="131.00" width="12.00" height="16.00" rx="2" fill="#0A0E16" opacity="0.36"/>
+<rect x="109.00" y="130.00" width="11.50" height="14.00" rx="2.4" fill="#B49BFF" opacity="1"/>
+<rect x="111.00" y="130.00" width="2.00" height="13.00" rx="1" fill="#FBF5DD" opacity="0.57"/>
+<rect x="112.00" y="128.00" width="5.50" height="2.50" rx="1" fill="#EDF4FB" opacity="1"/>
+<rect x="109.00" y="137.00" width="11.50" height="4.00" rx="0.8" fill="#EDF4FB" opacity="0.74"/>
+<rect x="68.00" y="144.00" width="63.00" height="2.00" rx="1" fill="#B2CDDA" opacity="0.66"/>
+<rect x="141.00" y="78.00" width="24.00" height="80.00" rx="7" fill="#25384B" opacity="1"/>
+<ellipse cx="153.00" cy="89.00" rx="6.10" ry="6.10" fill="#299B6A" opacity="1"/>
+<ellipse cx="153.00" cy="89.00" rx="3.80" ry="3.80" fill="#62E99C" opacity="1"/>
+<ellipse cx="151.80" cy="87.60" rx="1.30" ry="1.30" fill="#CBFFDD" opacity="1"/>
+<rect x="145.00" y="100.00" width="16.00" height="12.00" rx="2" fill="#0A0E16" opacity="1"/>
+<rect x="148.00" y="103.00" width="10.00" height="2.00" rx="1" fill="#9AE2EE" opacity="1"/>
+<rect x="148.00" y="107.00" width="6.00" height="1.00" rx="1" fill="#9AE2EE" opacity="0.69"/>
+<rect x="147.00" y="118.00" width="12.00" height="19.00" rx="4" fill="url(#silver)" opacity="1"/>
+<rect x="151.00" y="121.00" width="4.00" height="12.00" rx="2" fill="#364E63" opacity="1"/>
+<ellipse cx="153.00" cy="145.00" rx="3.40" ry="3.40" fill="#F0CE62" opacity="1"/>
+<rect x="54.00" y="162.00" width="118.00" height="39.00" rx="15" fill="#9B3036" opacity="1"/>
+<rect x="67.00" y="169.00" width="88.00" height="22.00" rx="6" fill="#662A30" opacity="1"/>
+<rect x="71.00" y="178.00" width="79.00" height="8.00" rx="4" fill="#391D27" opacity="1"/>
+<rect x="93.00" y="173.00" width="33.00" height="4.00" rx="2" fill="#D6E4EA" opacity="1"/>
+<ellipse cx="177.40" cy="169.40" rx="34.55" ry="33.60" fill="#0A0E16" opacity="0.4"/>
+<ellipse cx="177.00" cy="173.28" rx="34.00" ry="33.00" fill="#9C6E28" opacity="1"/>
+<ellipse cx="177.00" cy="168.00" rx="34.00" ry="33.00" fill="url(#goldFace)" opacity="1"/>
+<ellipse cx="177.00" cy="168.00" rx="25.16" ry="24.75" fill="#CD9C3F" opacity="1"/>
+<ellipse cx="177.00" cy="168.00" rx="21.42" ry="21.45" fill="url(#goldInner)" opacity="1"/>
+<rect x="173.43" y="152.49" width="7.14" height="30.03" rx="1.7" fill="#A87A2E" opacity="1"/>
+<path d="M150.14,158.76 Q158.98,142.59 171.9,141.6" fill="none" stroke="#FFF7D6" stroke-width="3.1350000000000002" opacity="0.9" stroke-linecap="round"/>
+<path d="M199,131 Q200.44,137.56 207,139 Q200.44,140.44 199,147 Q197.56,140.44 191,139 Q197.56,137.56 199,131Z" fill="#FFF7DC" stroke="none" stroke-width="1" opacity="1" />
+</svg>

@@ -586,3 +586,32 @@ inferiore 30%).
   visibili con i margini sopra riportati.
 - Campionamento pixel di LED, oro, eroe e prodotti coerente con la palette della guida;
   nessun `.import` creato da questo incarico.
+
+## 12. Fase 2 grafica AAA (issue #66): menu premium, effetti, cittadini e veicoli estesi
+
+> Nota: sezione completata dal coordinatore sugli asset prodotti da `grafica-temporanea` (GPT-6.2 Sol interrotto dal limite di utilizzo dopo aver salvato i file).
+
+### 12.1 File → griglia → uso
+| File | Dimensioni | Griglia / celle | Uso e note |
+|---|---|---|---|
+| `menu_sfondo_premium.png` | 1920×1080 RGB | scena unica 16:9 | Sfondo del menu principale (in `Main.gd` con `STRETCH_KEEP_ASPECT_COVERED` + overlay/scrim). Composizione con interesse ai lati e centro calmo per la card menu; luminanza media misurata: centro (78,101,108), lati (110,119,118)/(96,109,113), alto (110,125,126), basso (85,96,99). |
+| `logo_vending_premium.png` | 512×512 RGBA | marchio unico, alpha bordo 0 (bbox 14,16–498,500) | Logo/brand mark premium per la riga brand del menu (38×38) e riuso. |
+| `popup_euro_premium.png` | 256×40 RGBA | 4 celle orizzontali 64×40 | Pop-up «+€» animato (comparsa → pieno → salita → dissolvenza); disegnare a ~24–32 px di altezza in mappa (`POPUP_FRAME_SIZE` 64×40, 4 fotogrammi). |
+| `particelle_premium.png` | 64×32 RGBA | griglia 4×2 di celle 16×16 | Riga 0: moneta oro in rotazione (4 frame); riga 1: scintilla/stella (4 frame). Per particelle di vendita/rifornimento/consegna. |
+| `pioggia_schizzi_premium.png` | 144×24 RGBA | 6 celle orizzontali 24×24 | Schizzi/cerchi d'acqua per impatti pioggia (colori azzurro `#90C7DA`). |
+| `cittadini_premium_8.png` | 128×256 RGBA | 4 colonne (fotogrammi) × 8 righe (archetipi), celle 32×32 | Righe 0–3 identiche a `cittadini_premium.png` (studente, impiegato, casalinga, operaio; confronto pixel: 16 384/16 384 identici); righe 4–7 nuovi archetipi (turista, sportivo, anziano, rider). Variante passante 0..7 → riga; `citizen_cell_origin(variant, frame)` = (frame·32, variant·32). |
+| `veicoli_premium_esteso.png` | 480×80 RGBA | 10 celle orizzontali 48×80 (nord in alto) | Celle 0–5 identiche a `veicoli_premium.png` (auto rossa/blu/bianca, bici, furgone città, furgone consegna VT; confronto pixel: 23 040/23 040 identici); celle 6 scooter, 7 taxi, 8 autobus urbano, 9 camion. |
+
+Sorgenti in `assets/grafica_premium/sorgenti/` (`menu_sfondo_premium.*`, `logo_vending_premium.*`, `cittadini_premium_8.*`, SVG dei fotogrammi pop-up `frame_popup66_*`, ecc.).
+
+### 12.2 Note per l'integrazione (Main.gd / CityMap.gd)
+- Menu: sostituire `MENU_CITY` con `menu_sfondo_premium.png` e `MENU_LOGO` con `logo_vending_premium.png`; l'overlay scuro del menu può essere alleggerito (es. 0.72–0.78) mantenendo card e scrim per il contrasto del testo.
+- Pop-up vendite: `POPUP_SHEET = popup_euro_premium.png`, `POPUP_FRAME_SIZE = Vector2(64,40)`, 4 frame in base a `age / POPUP_TTL`; scala di disegno ~60% della cella.
+- Partecipazioni: particelle 16×16 da `particelle_premium.png` (riga 0 monete, riga 1 scintille) per burst su pop-up vendite/glint rifornimento/consegne.
+- Pioggia: schizzi 24×24 da `pioggia_schizzi_premium.png` (6 frame) sui punti `wet` del piano dettagli.
+- Cittadini: aggiornare `CITIZEN_SHEET` a `cittadini_premium_8.png`; il foglio è 4×8 e `variant` 0..7 ora è la riga (non più `v % 4`); aggiornare i test in `test_layout.gd`.
+- Veicoli: aggiornare `VEHICLE_SHEET` a `veicoli_premium_esteso.png` (le celle 0–5 restano valide); per la varietà usare celle 6–9 con scala appropriata (scooter 0.75×, taxi 1.0×, bus 1.5×, camion 1.7×).
+
+### 12.3 Verifiche
+- PIL: dimensioni/mode come in tabella; tutte le celle non vuote (pop-up 4/4, particelle 8/8, pioggia 6/6, cittadini 32/32, veicoli 10/10); righe cittadini 0–3 e celle veicoli 0–5 identiche ai fogli precedenti; logo alpha 0 ai quattro angoli.
+- Verifiche visive in gioco: da fare al momento dell'integrazione (`Main.gd`/`CityMap.gd`), con suite 22/22 e screenshot 1280×720 / 430×930.
