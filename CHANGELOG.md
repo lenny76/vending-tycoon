@@ -2,7 +2,7 @@
 
 Le novità e le correzioni rilevanti per chi gioca vengono raccolte sotto **In sviluppo** fino al prossimo rilascio. Al rilascio, le voci passano in una sezione con numero di versione e data.
 
-## In sviluppo
+## 0.22 - 2026-12-26
 
 - **Salto grafico premium (issue #61):** nuovi atlanti illustrati per edifici cittadini, edifici di quartiere e i 6 livelli della sede (stessi indici/forme, stile flat premium con luce da nord-ovest e ombre morbide); distributori premium a 32 px in mappa con LED cotto e aloni animati; cittadini con 4 archetipi e camminata animata su 4 fotogrammi; auto, bici e furgoni premium (compreso il furgone delle consegne) con fari notturni; alberi premium (inclusi quelli fioriti dei parchi); splash screen animato all'avvio e nuova icona dell'app; pannello del distributore con scheda illustrata, icona prodotto ad alta qualità e stato in evidenza; ingresso dei pannelli con dissolvenza e leggero zoom, flash al cambio giorno e impulso della cassa quando cambia. Su desktop e mobile il layer animato della mappa usa il filtro lineare per gli asset vettoriali.
 - **Tre tipi di distributore (issue #63):** in mappa e nel pannello i distributori ora si distinguono in base al prodotto venduto: **caffè** (macchina calda con tazzina), **snack** (vetrina con bustine e panini) e **bibite** (vetrina con bottiglie e lattine), ciascuno con i propri stati attivo/scorte basse/guasto e la propria illustrazione grande nel pannello. La nuova icona prodotto per la **Soda** completa l'atlante premium a 6 prodotti.
