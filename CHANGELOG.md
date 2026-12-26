@@ -2,7 +2,7 @@
 
 Le novità e le correzioni rilevanti per chi gioca vengono raccolte sotto **In sviluppo** fino al prossimo rilascio. Al rilascio, le voci passano in una sezione con numero di versione e data.
 
-## In sviluppo
+## 0.21 - 2026-12-26
 
 - **Quattro correzioni minori del riepilogo giornaliero e della reputazione (issue #60):** il consuntivo del giorno ora include anche le riparazioni automatiche dei tecnici (voce «riparazioni €40,00» quando ci sono) e la variazione è netta di quel costo: prima il valore riportato non coincideva con la cassa reale (es. saldo −84,50 ma variazione −44,50). Quando i fondi non bastano per canoni e sede, i debiti sospesi non compaiono più nel riepilogo come se fossero stati pagati e la variazione non diventa negativa per debiti non addebitati (canoni €0,00, variazione +0,00). Nelle locazioni con più distributori il bonus sold-out spetta solo alla macchina svuotata dalle vendite del giorno: una macchina già vuota prima non regala più reputazione. Infine il log «nessuna vendita» cita il motivo reale — «distributori guasti», «domanda insufficiente» o «scorte esaurite» — al posto del segnaposto «motivo», come nel percorso a distributore singolo.
 
