@@ -132,6 +132,14 @@ func _test_data_layers() -> void:
 			"grafico: scala comune, zero centrale, positivi sopra e negativi sotto")
 	_check(MainApp.weekly_bar_rects([0, 0], plot)[1].size.y == 0.0
 			and MainApp.weekly_bar_rects([], plot).is_empty(), "grafico: settimana nulla e serie vuota")
+	# Issue #64: il chip «Rete» resta «distance» all'indice 5 di DATA_MODES
+	# (il nome interno non cambia) e l'anello di copertura all'85% usa la
+	# stessa tinta lotti di distance_tint, distinta da 100% e 70%.
+	_check(map.DATA_MODES == ["", "demand", "stock", "rent", "wear", "distance"],
+			"Rete: DATA_MODES invariato, «distance» all'indice 5 del chip «Rete»")
+	_check(map.COVERAGE_RING_85 == map.distance_tint(0.85)
+			and map.COVERAGE_RING_85 != map.DATA_OK and map.COVERAGE_RING_85 != map.DATA_ALERT,
+			"Rete: l'anello 85% coincide con la tinta lotti e distingue le fasce")
 
 
 func _test_city_details() -> void:

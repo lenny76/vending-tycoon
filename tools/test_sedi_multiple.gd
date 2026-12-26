@@ -29,6 +29,7 @@ func _run() -> void:
 	_test_network_edge_cases()
 	_test_snapshots()
 	_test_world_v3()
+	_test_coverage()
 	for suffix in ["", ".bak", ".tmp"]:
 		DirAccess.remove_absolute(SaveSystem.save_path + suffix)
 	SaveSystem.save_path = original
@@ -441,3 +442,70 @@ func _test_world_v3() -> void:
 	_check(SaveSystem.validate_snapshot(v2snap) == OK, "v2: market intel id v2 accettato")
 	v2g.free()
 	g.free()
+
+
+# Issue #64: copertura stradale per sede, fasce/conteggi e anteprime livello.
+func _test_coverage() -> void:
+	print("-- copertura sedi e anteprime (issue #64) --")
+	var g := _game()
+	g.cash = 5000.0
+	var free_v2 := g.hq_coverage(CENTER)
+	_check(not free_v2.is_empty() and not bool(free_v2["owned"]) and int(free_v2["level"]) == 1
+			and int(free_v2["radius"]) == 25 and int(free_v2["teams"]) == 0 and not bool(free_v2["no_teams"]),
+			"v2: lotto libero in anteprima Liv. 1 (R25, non posseduto, senza allarme squadre)")
+	_check(g.hq_coverage("hq_nord").is_empty(), "v2: hq_nord fuori catalogo => nessuna copertura")
+	_check(g.buy_hq(CENTER), "copertura: acquisto sede")
+	var cov: Dictionary = g.hq_coverage(CENTER)
+	_check(bool(cov["owned"]) and int(cov["level"]) == 1 and int(cov["radius"]) == 25
+			and int(cov["teams"]) == 0 and bool(cov["no_teams"]) and not bool(cov["active"])
+			and not bool(cov["preview"]), "sede senza squadre: no_teams segnalato, non attiva")
+	var bands: Dictionary = cov["bands"]
+	_check(bands.has(100) and bands.has(85) and bands.has(70) and bands.has(55)
+			and int(bands[100]) + int(bands[85]) + int(bands[70]) + int(bands[55]) == int(cov["reachable"])
+			and int(cov["reachable"]) <= int(cov["locations"]) and int(cov["locations"]) == 48,
+			"fasce 100/85/70/55 coerenti: somma = locazioni raggiungibili (su 48 v2)")
+	var consistent := true
+	for loc in g.locations:
+		var lid := String(loc["id"])
+		var info: Dictionary = g.hq_service_info(CENTER, lid)
+		if not is_equal_approx(float(cov["by_location"][lid]), float(info["efficiency"])):
+			consistent = false
+	_check(consistent, "by_location coincide con hq_service_info (efficienza stradale reale)")
+	_check(int(bands[100]) == int(g.hq_service_info(CENTER, "station")["distance"]) * 0 + int(bands[100]) \
+			and int(bands[100]) > 0, "la fascia 100% contiene almeno una locazione")
+	_check(g.manage_hq(CENTER, "buy_van") and g.manage_hq(CENTER, "hire"), "copertura: squadra attiva")
+	var active_cov: Dictionary = g.hq_coverage(CENTER)
+	_check(int(active_cov["teams"]) == 1 and bool(active_cov["active"]) and not bool(active_cov["no_teams"]),
+			"con furgone e operatore la sede è attiva")
+	var up: Dictionary = g.hq_coverage_next(CENTER)
+	_check(not up.is_empty() and int(up["level"]) == 2 and int(up["radius"]) == 30
+			and bool(up["preview"]) and int(up["current"]["level"]) == 1
+			and int(up["improved"]) > 0 and int(up["gained_100"]) >= 0
+			and int(up["improved"]) <= int(up["locations"]),
+			"anteprima upgrade: R25→R30, locazioni migliorate e fascia 100%")
+	var l6: Dictionary = g.hq_coverage(CENTER, 6)
+	_check(int(l6["radius"]) == 50 and int(l6["reachable"]) >= int(cov["reachable"])
+			and bool(l6["preview"]), "anteprima Liv. 6: raggio 50 e copertura non inferiore")
+	g.free()
+	# World v3: nuovo lotto libero e livello trasferito.
+	var g3 := _game()
+	_check(g3.start_new_game(55) == OK, "copertura v3: nuova partita")
+	var prev: Dictionary = g3.hq_coverage("hq_nord", 1)
+	_check(not prev.is_empty() and not bool(prev["owned"]) and int(prev["level"]) == 1
+			and int(prev["radius"]) == 25 and int(prev["teams"]) == 0 and not bool(prev["no_teams"])
+			and int(prev["locations"]) == 72 and int(prev["reachable"]) > 0,
+			"anteprima acquisto su hq_nord: 72 locazioni nel mondo v3")
+	var tr: Dictionary = g3.hq_coverage("hq_nord", 4)
+	_check(int(tr["radius"]) == 40 and int(tr["reachable"]) >= int(prev["reachable"])
+			and bool(tr["preview"]), "anteprima trasferimento: livello 4 => R40")
+	g3.free()
+	# Livello massimo: niente anteprima successiva.
+	var g4 := _game()
+	g4.cash = 99999.0
+	_check(g4.buy_hq(CENTER), "copertura: sede per livello massimo")
+	for i in range(GameData.HQ_MAX_LEVEL - 1):
+		g4.upgrade_hq(CENTER)
+	_check(int(g4.hq_coverage(CENTER)["level"]) == GameData.HQ_MAX_LEVEL
+			and g4.hq_coverage_next(CENTER).is_empty() and g4.hq_coverage_next("hq_nord").is_empty(),
+			"livello massimo: nessuna anteprima successiva; id ignoto => {}")
+	g4.free()

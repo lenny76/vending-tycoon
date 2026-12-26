@@ -1574,6 +1574,70 @@ func hq_service_info(site_id: String, location_id: String) -> Dictionary:
 		"transport_cost": RoadDistance.transport_cost(distance), "reachable": distance >= 0, "radius": radius}
 
 
+# --- Copertura delle sedi (issue #64) ---------------------------------------
+# Riassunto puro (nessuna mutazione) della copertura di una sede su tutte le
+# locazioni del mondo attivo, con distanza STRADALE reale (RoadDistance) e
+# fasce di efficienza 100/85/70/55%. `level_override` > 0 permette le
+# anteprime: acquisto (lotto libero a Liv. 1), trasferimento (livello della
+# sede di origine) e potenziamento (livello successivo). Per i lotti liberi
+# `owned` è false e `teams` 0; `no_teams` segnala una sede posseduta senza
+# squadre operative (non consegna).
+func hq_coverage(site_id: String, level_override := 0) -> Dictionary:
+	var catalog: Dictionary = GameData.hq_sites_for_world(world_version)
+	if not catalog.has(site_id):
+		return {}
+	var owned: bool = hq_sites.has(site_id)
+	var base_level := int(hq_sites[site_id]["level"]) if owned else 1
+	var level := clampi(level_override if level_override > 0 else base_level, 1, GameData.HQ_MAX_LEVEL)
+	var radius := GameData.hq_radius(level)
+	var teams := _hq_teams(hq_sites[site_id]) if owned else 0
+	var by_location := {}
+	var bands := {100: 0, 85: 0, 70: 0, 55: 0}
+	var reachable := 0
+	for loc in locations:
+		var lid := String(loc["id"])
+		var dist: int = RoadDistance.distance(world_version, site_id, lid)
+		var eff: float = RoadDistance.efficiency(dist, radius) if dist >= 0 else 0.0
+		by_location[lid] = eff
+		if eff > 0.0:
+			reachable += 1
+			var band: int = roundi(eff * 100.0)
+			bands[band] = int(bands.get(band, 0)) + 1
+	return {
+		"site_id": site_id, "name": String(catalog[site_id]["name"]),
+		"owned": owned, "level": level, "base_level": base_level,
+		"preview": level_override > 0 and level_override != base_level,
+		"radius": radius, "teams": teams, "active": owned and teams > 0,
+		"no_teams": owned and teams <= 0,
+		"by_location": by_location, "bands": bands, "reachable": reachable,
+		"locations": locations.size(),
+	}
+
+
+# Anteprima del potenziamento (issue #64): copertura attuale + livello
+# successivo, con numero di locazioni che migliorano fascia (`improved`) e
+# che entrano nella fascia 100% (`gained_100`). {} se la sede non è
+# potenziabile (massimo livello o id ignoto).
+func hq_coverage_next(site_id: String) -> Dictionary:
+	var current := hq_coverage(site_id)
+	if current.is_empty() or int(current["base_level"]) >= GameData.HQ_MAX_LEVEL:
+		return {}
+	var nxt := hq_coverage(site_id, int(current["base_level"]) + 1)
+	var improved := 0
+	var gained_100 := 0
+	for lid in current["by_location"]:
+		var before := float(current["by_location"][lid])
+		var after := float(nxt["by_location"].get(lid, 0.0))
+		if after > before + 0.001:
+			improved += 1
+		if after >= 1.0 and before < 1.0:
+			gained_100 += 1
+	nxt["current"] = current
+	nxt["improved"] = improved
+	nxt["gained_100"] = gained_100
+	return nxt
+
+
 static func _delivery_site_precedes(a: Dictionary, b: Dictionary) -> bool:
 	if a["efficiency"] != b["efficiency"]:
 		return a["efficiency"] > b["efficiency"]

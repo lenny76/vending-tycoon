@@ -2,6 +2,10 @@
 
 Le novità e le correzioni rilevanti per chi gioca vengono raccolte sotto **In sviluppo** fino al prossimo rilascio. Al rilascio, le voci passano in una sezione con numero di versione e data.
 
+## 0.25 - 2026-12-26
+
+- **Overlay «Rete»: raggio d'azione e copertura delle sedi (issue #64):** il chip Dati «Distanza» diventa «Rete» e mostra il raggio stradale reale delle sedi (cerchi indicativi a R, 1,5R e 2R tile), con i lotti colorati per fascia di efficienza dalla sede (verde 100%, verde chiaro 85%, arancio 70%, rosso 55%). Toccando una sede sulla mappa o nell'elenco la si isola; il pannello HUD mostra nome, livello, raggio, squadre (con avviso «senza squadre» se non consegna), conteggi per fascia e i pulsanti «Tutte le sedi» e «Inquadra». Nei modal Sede c'è «Mostra raggio sulla mappa»: in potenziamento disegna anche il raggio del livello successivo tratteggiato con quante locazioni migliorano o entrano al 100%; in acquisto e trasferimento mostra l'anteprima del raggio sul lotto scelto (Liv. 1 o livello trasferito).
+
 ## 0.24 - 2026-12-26
 
 - **Splash mobile non più troncato (fix v0.24):** su schermi verticali lo splash usa ora un'illustrazione dedicata 1080×1920 (distributore, moneta, prodotti, skyline e wordmark con area sicura per il taglio «cover» dei telefoni), mentre in orizzontale resta l'arte 1280×720; in mancanza dell'arte verticale il 16:9 viene mostrato in «contain» centrato, mai tagliato ai lati. Lo splash si adatta anche a rotazione/resize dello schermo.

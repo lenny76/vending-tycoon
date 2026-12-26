@@ -49,6 +49,11 @@ extends SceneTree
 #     (_sync_city_clock → set_time_of_day/set_traffic), pop-up «+€» delle
 #     vendite (spawn/clear, locazione inesistente rifiutata) e furgone
 #     decorativo alla fermata delle consegne (show/clear_delivery_stops).
+#  10. Overlay «Rete» (issue #64): chip distance con legenda, pannello HUD
+#     con lista sedi possedute e dettaglio focus/anteprima (fasce, raggio,
+#     «senza squadre»), isolamento da riga e da tocco mappa, autovalidazione
+#     del focus, anteprime di copertura dai modal sede (potenziamento, acquisto
+#     lotto libero, trasferimento) e layout portrait 430×930 senza sovrapposizioni.
 #
 # Usa un percorso di salvataggio ISOLATO (univoco per run) e lo ripulisce a
 # fine test: non tocca i dati del giocatore.
@@ -1413,6 +1418,14 @@ func _run() -> void:
 		_finish("#56: " + multi_error)
 		return
 
+	# --- Issue #64: overlay «Rete» (copertura) e pannello HUD -------------------
+	# Fixture lasciata da _test_multi_hq_layout: mondo v3 (12 lotti, 72
+	# locazioni), hq_centro + hq_est possedute, concessione Palestra attiva.
+	var rete_error: String = await _test_coverage_rete(app, game)
+	if not rete_error.is_empty():
+		_finish("#64: " + rete_error)
+		return
+
 	# --- Multi-distributore per locazione (issue #12/#21/#22) -------------------
 	# Partita dedicata (seme 777): accordo alla Palestra (2 slot) e sede per
 	# il magazzino. Copre intestazione k/max, selettore slot, comandi per slot,
@@ -2589,6 +2602,326 @@ func _test_multi_hq_layout(app, game) -> String:
 	return ""
 
 
+# --- Issue #64: overlay «Rete» (copertura sedi) + pannello HUD ----------------
+# Fixture: mondo v3 (12 lotti sede, 72 locazioni), hq_centro + hq_est possedute
+# (entrambe nuove: senza squadre), concessione Palestra attiva, desktop 1280×720.
+# Copre: chip «Rete» (strato distance + legenda), lista sedi nel pannello,
+# isolamento da riga e da tocco mappa (senza modali/centraggio), dettagli con
+# fasce e «senza squadre», «Tutte le sedi»/«Inquadra», focus che si autovalida
+# (lotto libero senza anteprima rifiutato; sede venduta azzera il focus),
+# anteprime dai modal sede (posseduta, potenziamento, acquisto lotto libero,
+# trasferimento al livello d'origine) e layout portrait 430×930 (chip,
+# pannello, target touch, modal tipici senza scorrimento).
+func _test_coverage_rete(app, game) -> String:
+	const CityMapScript := preload("res://src/map/CityMap.gd")
+	game.cash = 5000.0
+	app._hide_modal()
+	app._hide_panel()
+	# Fixture squadre: hq_centro con 1 squadra operativa (furgone + operatore),
+	# hq_est resta nuova (senza squadre) per il ramo «non consegna».
+	if not game.manage_hq("hq_centro", "buy_van") or not game.manage_hq("hq_centro", "hire"):
+		return "fixture #64: non riesco a formare una squadra a hq_centro."
+	await process_frame
+	await process_frame
+	# 1) Chip «Rete»: strato distance, legenda e pannello con una riga per sede.
+	app._select_data_overlay(CityMapScript.DATA_MODES.size() - 1)
+	await process_frame
+	await process_frame
+	if app.city_map.data_overlay != "distance":
+		return "#64: il chip «Rete» deve attivare lo strato distance."
+	if not app.data_chips[5].button_pressed or app.data_legend.text != MainApp.DATA_LEGENDS[5]:
+		return "#64: chip «Rete» non selezionato o legenda non aggiornata."
+	if not app.coverage_panel.visible:
+		return "#64: con sedi possedute il pannello «Rete» deve essere visibile."
+	var owned_ids: Array = game.owned_hq_ids()
+	if owned_ids.size() < 2:
+		return "fixture #64: servono almeno due sedi possedute (trovate %d)." % owned_ids.size()
+	var rows: Array[Button] = []
+	for node in app.coverage_list.get_children():
+		if node is Button and not node.is_queued_for_deletion():
+			rows.append(node)
+	if rows.size() != owned_ids.size():
+		return "#64: il pannello deve elencare una riga per ogni sede (%d/%d)." % [rows.size(), owned_ids.size()]
+	for i in rows.size():
+		var cov: Dictionary = game.hq_coverage(owned_ids[i])
+		var bands: Dictionary = cov["bands"]
+		var expect := "%s · L%d · R%d · %d squadre · 100%%: %d · 85%%: %d · 70%%: %d · 55%%: %d" % [
+			String(cov["name"]), int(cov["level"]), int(cov["radius"]), int(cov["teams"]),
+			int(bands[100]), int(bands[85]), int(bands[70]), int(bands[55])]
+		if bool(cov["no_teams"]):
+			expect += " · senza squadre"
+		if rows[i].text != expect:
+			return "#64: riga lista errata: «%s» ≠ atteso «%s»." % [rows[i].text, expect]
+	# Lo snapshot di CityMap rispecchia il core (copia difensiva).
+	var snap: Dictionary = app.city_map.get_coverage_owned()
+	if snap.size() != owned_ids.size():
+		return "#64: lo snapshot di copertura deve elencare ogni sede posseduta."
+	for sid: String in owned_ids:
+		var a: Dictionary = snap[sid]
+		var b: Dictionary = game.hq_coverage(sid)
+		if int(a["radius"]) != int(b["radius"]) or a["bands"] != b["bands"] \
+				or int(a["teams"]) != int(b["teams"]):
+			return "#64: lo snapshot di copertura non rispecchia hq_coverage del core."
+	# Senza focus il comportamento «distance» storico resta invariato: solo le
+	# concessioni sbloccate, con l'efficienza stradale della sede di servizio.
+	if app.city_map._overlay_values.has("school") \
+			or app.city_map._overlay_values["gym"] != game.hq_service_info("hq_centro", "gym")["efficiency"]:
+		return "#64: senza focus la distanza deve restare l'efficienza stradale delle concessioni attive."
+	if not _coverage_has_text(app, "senza squadre"):
+		return "#64: la sede senza squadre deve essere segnalata nella lista."
+	# 2) Il tocco della riga isola la sede: nessun modal, nessuna centraggio.
+	var view_before: Rect2 = app.city_map.camera_world_view()
+	rows[0].pressed.emit()
+	await process_frame
+	await process_frame
+	if app.city_map.get_coverage_focus() != "hq_centro" or app.city_map.get_coverage_focus_level() != 0:
+		return "#64: il tocco della riga deve isolare la sede (focus id + Liv. 0)."
+	if app.modal_panel.visible:
+		return "#64: isolare una sede non deve aprire modali."
+	if view_before.get_center().distance_to(app.city_map.camera_world_view().get_center()) > 0.5:
+		return "#64: isolare dalla lista non deve spostare la camera."
+	# Focus attivo: la copertura riempie TUTTE le locazioni con by_location.
+	var cov_centro: Dictionary = game.hq_coverage("hq_centro")
+	for loc in game.locations:
+		var lid := String(loc["id"])
+		var want := float(cov_centro["by_location"].get(lid, 0.0))
+		if not app.city_map._overlay_values.has(lid) \
+				or not is_equal_approx(float(app.city_map._overlay_values[lid]), want):
+			return "#64: con focus attivo la copertura deve riempire tutte le locazioni (by_location)."
+	# Il dettaglio sostituisce la lista e mostra tutte le cifre della sede.
+	if not app.coverage_detail.visible or app.coverage_list_scroll.visible:
+		return "#64: con focus attivo il dettaglio sostituisce la lista."
+	if not _coverage_has_text(app, "Garage centrale") \
+			or not _coverage_has_text(app, "Liv. 1 · Raggio %d tile" % int(cov_centro["radius"])) \
+			or not _coverage_has_text(app, "%d squadre operative" % int(cov_centro["teams"])):
+		return "#64: il dettaglio deve mostrare nome, livello, raggio e squadre."
+	var cbands: Dictionary = cov_centro["bands"]
+	if not _coverage_has_text(app, "100%%: %d · 85%%: %d · 70%%: %d · 55%%: %d" % [
+			int(cbands[100]), int(cbands[85]), int(cbands[70]), int(cbands[55])]) \
+			or not _coverage_has_text(app, "%d/%d locazioni coperte" % [
+					int(cov_centro["reachable"]), int(cov_centro["locations"])]):
+		return "#64: il dettaglio deve mostrare fasce e locazioni coperte."
+	# «Tutte le sedi» azzera il focus e torna alla lista.
+	var all_btn := _find_button(app.coverage_detail, "Tutte le sedi")
+	if all_btn == null:
+		return "#64: il dettaglio deve proporre «Tutte le sedi»."
+	all_btn.pressed.emit()
+	await process_frame
+	await process_frame
+	if not app.city_map.get_coverage_focus().is_empty() or not app.coverage_list_scroll.visible \
+			or not app.coverage_panel.visible:
+		return "#64: «Tutte le sedi» deve azzerare il focus e tornare alla lista."
+	# Sede senza squadre: il dettaglio avvisa che non consegna.
+	app._isolate_coverage_site("hq_est", 0)
+	await process_frame
+	await process_frame
+	if app.city_map.get_coverage_focus() != "hq_est":
+		return "#64: l'isolamento via API deve funzionare anche con focus vuoto."
+	if not _coverage_has_text(app, "Senza squadre: non consegna"):
+		return "#64: il dettaglio deve segnalare la sede senza squadre."
+	if _coverage_has_text(app, "squadre operative"):
+		return "#64: una sede senza squadre non deve mostrare squadre operative."
+	# «Inquadra» centra il lotto della sede senza chiudere l'overlay «Rete».
+	var frame_btn := _find_button(app.coverage_detail, "Inquadra")
+	if frame_btn == null:
+		return "#64: il dettaglio deve proporre «Inquadra»."
+	frame_btn.pressed.emit()
+	await process_frame
+	await process_frame
+	var est_center: Vector2 = app.city_map.hq_site_world_center("hq_est")
+	if est_center != Vector2.ZERO and not app.city_map.camera_world_view().has_point(est_center):
+		return "#64: «Inquadra» deve centrare il lotto della sede."
+	if app.city_map.data_overlay != "distance":
+		return "#64: «Inquadra» non deve chiudere l'overlay «Rete»."
+	# Il tocco mappa su una sede posseduta alterna l'isolamento (2° tocco: tutte).
+	app._on_hq_site_clicked("hq_centro")
+	await process_frame
+	await process_frame
+	if app.city_map.get_coverage_focus() != "hq_centro" or app.modal_panel.visible:
+		return "#64: sotto «Rete» il tocco di una sede posseduta isola senza modali."
+	app._on_hq_site_clicked("hq_centro")
+	await process_frame
+	await process_frame
+	if not app.city_map.get_coverage_focus().is_empty():
+		return "#64: il secondo tocco sulla stessa sede deve tornare a tutte le sedi."
+	# Focus che si autovalida: un lotto libero senza anteprima non si isola.
+	app.city_map.set_coverage_focus("hq_nord", 0)
+	if app.city_map.get_coverage_focus() == "hq_nord":
+		return "#64: senza anteprima esplicita si isola solo ciò che è nostro."
+	# Vendendo la sede isolata il focus si azzera (torna a tutte le sedi).
+	app._isolate_coverage_site("hq_est", 0)
+	await process_frame
+	await process_frame
+	if not game.sell_hq("hq_est"):
+		return "fixture #64: vendita di hq_est non riuscita."
+	await process_frame
+	await process_frame
+	if not app.city_map.get_coverage_focus().is_empty():
+		return "#64: vendendo la sede isolata il focus deve tornarsene a tutte le sedi."
+	# 3) Fuori da «Rete»: focus azzerato e pannello nascosto.
+	app._select_data_overlay(0)
+	await process_frame
+	await process_frame
+	if not app.city_map.get_coverage_focus().is_empty() or app.coverage_panel.visible:
+		return "#64: fuori da «Rete» il focus deve azzerarsi e il pannello nascondersi."
+	# Scheda sede posseduta: riassunto rete + «Mostra raggio sulla mappa».
+	app._show_hq_site("hq_centro")
+	await process_frame
+	await process_frame
+	var fit := _modal_fit_error(app)
+	if not fit.is_empty():
+		return "#64 desktop: scheda sede: " + fit
+	if not _modal_has_text(app, "Rete: " + app._coverage_line(game.hq_coverage("hq_centro"))):
+		return "#64: la scheda sede deve riassumere la rete con i numeri dell'HUD."
+	var show_btn := _find_button(app.modal_panel, "Mostra raggio sulla mappa")
+	if show_btn == null:
+		return "#64: la scheda sede deve proporre «Mostra raggio sulla mappa»."
+	show_btn.pressed.emit()
+	await process_frame
+	await process_frame
+	if app.modal_panel.visible:
+		return "#64: l'anteprima dalla scheda chiude il modal."
+	if app.city_map.data_overlay != "distance" or app.city_map.get_coverage_focus() != "hq_centro" \
+			or app.city_map.get_coverage_focus_level() != 0:
+		return "#64: «Mostra raggio» deve aprire «Rete» con la sede isolata al livello attuale."
+	if not _coverage_has_text(app, "Raggio %d tile" % int(GameData.hq_radius(1))):
+		return "#64: il dettaglio dell'anteprima deve mostrare il raggio."
+	# Preventivo potenziamento: conti hq_coverage_next + anteprima al Liv. 2.
+	app._show_hq_site("hq_centro", false, true)
+	await process_frame
+	await process_frame
+	fit = _modal_fit_error(app)
+	if not fit.is_empty():
+		return "#64 desktop: preventivo potenziamento: " + fit
+	var nxt: Dictionary = game.hq_coverage_next("hq_centro")
+	if nxt.is_empty():
+		return "fixture #64: hq_centro Liv. 1 deve essere potenziabile."
+	if not _modal_has_text(app, "Anteprima Liv. 2: migliorano %d locazioni · %d entrano al 100%%" % [
+			int(nxt["improved"]), int(nxt["gained_100"])]) \
+			or not _modal_has_text(app, "Anelli tratteggiati = livello successivo"):
+		return "#64: il preventivo deve riportare i conti della rete del potenziamento."
+	var up_btn := _find_button(app.modal_panel, "Mostra raggio sulla mappa")
+	if up_btn == null:
+		return "#64: il preventivo di potenziamento deve proporre l'anteprima sulla mappa."
+	up_btn.pressed.emit()
+	await process_frame
+	await process_frame
+	if app.city_map.get_coverage_focus() != "hq_centro" or app.city_map.get_coverage_focus_level() != 2:
+		return "#64: l'anteprima del potenziamento isola la sede al livello successivo (Liv. 2)."
+	if not _coverage_has_text(app, "Anteprima · Garage centrale") \
+			or not _coverage_has_text(app, "Liv. 1 → Liv. 2") \
+			or not _coverage_has_text(app, "migliorano %d locazioni · %d entrano al 100%%" % [
+					int(nxt["improved"]), int(nxt["gained_100"])]):
+		return "#64: il dettaglio deve mostrarsi come anteprima del livello successivo."
+	# Lotto libero: anteprima d'acquisto al Liv. 1 SENZA comprare.
+	app._show_hq_site("hq_nord")
+	await process_frame
+	await process_frame
+	fit = _modal_fit_error(app)
+	if not fit.is_empty():
+		return "#64 desktop: lotto libero: " + fit
+	if not _modal_has_text(app, "Lotto edificabile"):
+		return "fixture #64: hq_nord deve essere un lotto libero."
+	var cash_before: float = game.cash
+	var buy_btn := _find_button(app.modal_panel, "Mostra raggio sulla mappa")
+	if buy_btn == null:
+		return "#64: il lotto libero deve proporre l'anteprima d'acquisto."
+	buy_btn.pressed.emit()
+	await process_frame
+	await process_frame
+	if game.owned_hq_ids().has("hq_nord") or game.cash != cash_before:
+		return "#64: l'anteprima d'acquisto non deve comprare il lotto."
+	if app.city_map.get_coverage_focus() != "hq_nord" or app.city_map.get_coverage_focus_level() != 1:
+		return "#64: l'anteprima d'acquisto isola il lotto al Liv. 1."
+	if not _coverage_has_text(app, "Anteprima · Lotto nord") \
+			or not _coverage_has_text(app, "Anteprima acquisto/trasferimento · Liv. 1 · Raggio %d tile" % GameData.hq_radius(1)):
+		return "#64: il dettaglio deve annunciare l'anteprima d'acquisto/trasferimento."
+	# Trasferimento: copertura sul lotto di destinazione AL LIVELLO D'ORIGINE.
+	if not game.upgrade_hq("hq_centro"):
+		return "fixture #64: potenziamento di hq_centro non riuscito."
+	await process_frame
+	await process_frame
+	app._preview_hq_transfer("hq_centro", "hq_sud_a")
+	await process_frame
+	await process_frame
+	fit = _modal_fit_error(app)
+	if not fit.is_empty():
+		return "#64 desktop: preventivo trasferimento: " + fit
+	var cov_move: Dictionary = game.hq_coverage("hq_sud_a", 2)
+	if not _modal_has_text(app, "Copertura dopo il trasferimento (Liv. 2): " + app._coverage_line(cov_move)):
+		return "#64: il preventivo di trasferimento deve mostrare la copertura al livello d'origine."
+	var move_btn := _find_button(app.modal_panel, "Mostra raggio sulla mappa")
+	if move_btn == null:
+		return "#64: il preventivo di trasferimento deve proporre l'anteprima sulla mappa."
+	move_btn.pressed.emit()
+	await process_frame
+	await process_frame
+	if app.city_map.get_coverage_focus() != "hq_sud_a" or app.city_map.get_coverage_focus_level() != 2:
+		return "#64: l'anteprima di trasferimento isola la destinazione al livello d'origine (Liv. 2)."
+	if not _coverage_has_text(app, "Anteprima · Lotto sud A") or not _coverage_has_text(app, "Liv. 2"):
+		return "#64: il dettaglio del trasferimento deve mostrare l'anteprima al Liv. 2."
+	# «Tutte le sedi» anche dall'anteprima: focus vuoto e lista di nuovo attiva.
+	var all_btn2 := _find_button(app.coverage_detail, "Tutte le sedi")
+	if all_btn2 == null:
+		return "#64: anche in anteprima serve «Tutte le sedi»."
+	all_btn2.pressed.emit()
+	await process_frame
+	await process_frame
+	if not app.city_map.get_coverage_focus().is_empty() or not app.coverage_list_scroll.visible:
+		return "#64: «Tutte le sedi» deve azzerare il focus anche dall'anteprima."
+	# 4) Portrait 430×930: chip, pannello, target touch e modal tipici.
+	root.size = Vector2i(430, 930)
+	await process_frame
+	await process_frame
+	app._select_data_overlay(5)
+	await process_frame
+	await process_frame
+	if not app.coverage_panel.visible or not app.coverage_list_scroll.visible:
+		return "#64 portrait: con l'overlay «Rete» attivo il pannello deve mostrare la lista."
+	var vp: Rect2 = app.get_viewport_rect()
+	var panel_rect: Rect2 = app.coverage_panel.get_global_rect()
+	for i in range(6):
+		var bounds: Rect2 = app.data_chips[i].get_global_rect()
+		if bounds.size.y < 44 or not vp.encloses(bounds) \
+				or bounds.intersects(app.minimap_panel.get_global_rect()) \
+				or bounds.intersects(app.hud_top_band.get_global_rect()) \
+				or bounds.intersects(panel_rect):
+			return "#64 portrait: chip Dati sovrapposti al pannello «Rete», al minimap o fuori viewport."
+	if not vp.encloses(panel_rect) or panel_rect.intersects(app.minimap_panel.get_global_rect()) \
+			or panel_rect.intersects(app.hud_top_band.get_global_rect()):
+		return "#64 portrait: il pannello «Rete» non deve coprire minimap o barra top."
+	if app.coverage_list_scroll.custom_minimum_size.y > 210.0:
+		return "#64 portrait: la lista sedi deve restare entro ~210 px."
+	if app.coverage_list_scroll.mouse_filter != Control.MOUSE_FILTER_PASS:
+		return "#64 portrait: la lista sedi deve lasciare passare il touch (scroll)."
+	for node in app.coverage_panel.find_children("*", "Button", true, false):
+		var btn := node as Button
+		if btn.visible and not btn.is_queued_for_deletion() \
+				and btn.custom_minimum_size.y < MainApp.TOUCH_MIN_HEIGHT - 0.5:
+			return "#64 portrait: pulsanti del pannello «Rete» sotto il target touch (44 px)."
+	# Una riga è tocco reale: isola la sede posseduta (ora l'unica: hq_centro).
+	var row := _find_button(app.coverage_list, "Garage centrale")
+	if row == null:
+		return "#64 portrait: la lista deve contenere la riga della sede posseduta."
+	row.pressed.emit()
+	await process_frame
+	await process_frame
+	if app.city_map.get_coverage_focus() != "hq_centro":
+		return "#64 portrait: il tocco della riga deve isolare la sede."
+	# Modal sede tipico: leggibile SENZA scorrere in portrait.
+	app._show_hq_site("hq_centro")
+	await process_frame
+	await process_frame
+	var pfit := _portrait_modal_error(app, false, false)
+	if not pfit.is_empty():
+		return "#64 portrait: scheda sede: " + pfit
+	app._hide_modal()
+	root.size = Vector2i(1280, 720)
+	await process_frame
+	app._select_data_overlay(0)
+	return ""
+
+
 func _test_bancarotta(app, game) -> String:
 	# Cassa pari ai costi reali (sede e canoni): il giorno li paga e chiude
 	# a zero. Il core non addebita spese maggiori della cassa disponibile.
@@ -2870,6 +3203,19 @@ func _panel_has_text(app, text: String) -> bool:
 func _modal_has_text(app, text: String) -> bool:
 	for label in app.modal_panel.find_children("*", "Label", true, false):
 		if text in label.text:
+			return true
+	return false
+
+
+# Testo presente nel pannello copertura «Rete» (issue #64): label del dettaglio
+# o testo dei pulsanti-riga della lista. I nodi in coda a queue_free (liste
+# ricostruite) vengono ignorati.
+func _coverage_has_text(app, text: String) -> bool:
+	for label in app.coverage_panel.find_children("*", "Label", true, false):
+		if not label.is_queued_for_deletion() and text in label.text:
+			return true
+	for button in app.coverage_panel.find_children("*", "Button", true, false):
+		if not button.is_queued_for_deletion() and text in button.text:
 			return true
 	return false
 

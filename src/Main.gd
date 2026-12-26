@@ -177,6 +177,14 @@ var gazette_badge: Label
 var next_day_badge: Label
 var data_chips: Array[Button] = []
 var data_legend: Label
+# Pannello copertura «Rete» (issue #64): vive in hud_notices sotto la striscia
+# dei chip. Con l'overlay «distance» elenca le sedi possedute (toccare una riga
+# isola la sede sulla mappa) o mostra il dettaglio del focus/anteprima. Nodi
+# null finché l'HUD non è costruito: i refresh sono guardati.
+var coverage_panel: PanelContainer
+var coverage_list_scroll: ScrollContainer
+var coverage_list: VBoxContainer
+var coverage_detail: VBoxContainer
 var _gazette_open := false
 # Vista Rete: gli indici delle prime tre schede restano stabili.
 # Azzerato a ogni apertura di _show_network(); il cambio tab ricostruisce il
@@ -313,14 +321,16 @@ const MODAL_SMALL_SIZE := Design.DETAIL_SIZE
 const MODAL_CTA_SIZE := Design.CTA_SIZE
 # Schede della vista Rete (issue #43), nell'ordine dei pulsanti.
 const NETWORK_TABS := ["Panoramica", "Concessioni", "Sede", "Distributori", "Contabilità", "Domanda"]
-const DATA_CHIPS := ["Nessuno", "Domanda", "Scorte", "Canoni", "Usura", "Distanza"]
+const DATA_CHIPS := ["Nessuno", "Domanda", "Scorte", "Canoni", "Usura", "Rete"]
 const DATA_LEGENDS := [
 	"Prestigio: verde alto · giallo neutro · rosso basso",
 	"Domanda: verde coperta · arancio parziale · rosso scoperta · grigio non analizzata o non applicabile",
 	"Scorte: verde ok · arancio basse o vuote · rosso guasto · grigio senza distributori",
 	"Canoni: giallo bassi · arancio alti · grigio non applicabile",
 	"Usura: verde condizione ≥60 · arancio 30–59 · rosso <30 · grigio senza distributori",
-	"Distanza: verde 100% · verde chiaro 85% · arancio 70% · rosso 55% · grigio senza collegamento",
+	# Issue #64: il chip «Distanza» diventa «Rete» (l'interno resta "distance"):
+	# lotti per efficienza stradale dalla sede + anelli del raggio (R, 1,5R, 2R).
+	"Rete: lotti per efficienza stradale dalla sede (verde 100% · verde chiaro 85% · arancio 70% · rosso 55%) · cerchi = raggio stradale (R, 1,5R, 2R) · tocca una sede per isolarla",
 ]
 const CONCESSION_WARNING_DAYS := 3
 const TRAFFIC_TOOLTIP := "Transito stimato per il prossimo turno: passaggi di base del luogo × ritmo del giorno."
@@ -610,6 +620,16 @@ func _ready() -> void:
 				mc["scade_al"] = game.day - 3
 				mc["scaduta"] = true
 			_on_district_clicked(vt_modal)
+	# Debug per screenshot (issue #64): VT_OVERLAY=<mode> seleziona lo strato
+	# dati (es. «distance» per l'overlay «Rete» con anelli e pannello) e
+	# VT_FOCUS=<site_id> isola la copertura di una sede nel dettaglio HUD.
+	var vt_overlay: String = OS.get_environment("VT_OVERLAY") if _debug_hooks else ""
+	if not vt_overlay.is_empty() and vt_overlay in CityMapScript.DATA_MODES:
+		_select_data_overlay(CityMapScript.DATA_MODES.find(vt_overlay))
+	var vt_focus: String = OS.get_environment("VT_FOCUS") if _debug_hooks else ""
+	if not vt_focus.is_empty():
+		city_map.set_coverage_focus(vt_focus)
+		_refresh_coverage_panel()
 	if vt_modal.is_empty() and (not _debug_hooks or OS.get_environment("VT_DEMO").is_empty()):
 		_show_menu()
 	_build_day_flash()
@@ -875,6 +895,7 @@ func _build_hud() -> void:
 	hud_notices.offset_right = -12.0
 	hud_notices.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_build_data_chips()
+	_build_coverage_panel()
 	auto_progress = ProgressBar.new()
 	auto_progress.max_value = AUTO_DAY_SECONDS
 	auto_progress.step = 0.0
@@ -1022,6 +1043,253 @@ func _select_data_overlay(index: int) -> void:
 		chip.set_pressed_no_signal(i == index)
 		Design.style_button(chip, "selected" if i == index else "secondary", 5, 4, MODAL_SMALL_SIZE)
 	data_legend.text = DATA_LEGENDS[index]
+	# Issue #64: fuori da «Rete» il focus di copertura si azzera (il pannello
+	# resta nascosto); ri-selezionando «Rete» il focus precedente resta valido.
+	if CityMapScript.DATA_MODES[index] != "distance":
+		city_map.set_coverage_focus("")
+	_refresh_coverage_panel()
+
+
+# --- Pannello copertura «Rete» (issue #64) ------------------------------------
+# Coppia compatta di pulsanti (issue #64): in Godot 4.x BoxContainer.vertical
+# è in sola lettura, quindi la scatola si sceglie in base all'orientamento:
+# in portrait si impila (le etichette non si tagliano a 414 px), in landscape
+# resta affiancata. Usata dai modal sede e dal dettaglio copertura.
+func _pair_box(portrait: bool) -> BoxContainer:
+	var box: BoxContainer = VBoxContainer.new() if portrait else HBoxContainer.new()
+	box.add_theme_constant_override("separation", 6)
+	return box
+
+# Costruito una sola volta in _build_hud (nascosto): il contenuto viene
+# ricostruito a ogni _refresh_coverage_panel (cambio strato, game.changed,
+# isolamento/anteprima). Due modalità:
+#  - lista (focus vuoto): una riga pulsante per ogni sede posseduta (max 12),
+#    tocco = isola la sede sulla mappa;
+#  - dettaglio (focus attivo): nome, livello, raggio, squadre, fasce, coperte;
+#    in anteprima (potenziamento/acquisto/trasferimento) note su hq_coverage_next
+#    e anelli tratteggiati; azioni «Tutte le sedi», «Inquadra», «Scheda sede».
+func _build_coverage_panel() -> void:
+	coverage_panel = PanelContainer.new()
+	coverage_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	var frame := Design.box(Design.SURFACE, Design.EDGE, 10, 8, 6, 4)
+	coverage_panel.add_theme_stylebox_override("panel", frame)
+	coverage_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hud_notices.add_child(coverage_panel)
+	var contents := VBoxContainer.new()
+	contents.add_theme_constant_override("separation", 4)
+	contents.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	coverage_panel.add_child(contents)
+	# Lista sedi: scroll verticale con target touch (i pulsanti ricostruiti a
+	# ogni refresh ricevono MOUSE_FILTER_PASS in _refresh_coverage_list).
+	coverage_list_scroll = ScrollContainer.new()
+	coverage_list_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	coverage_list_scroll.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	coverage_list_scroll.mouse_filter = Control.MOUSE_FILTER_PASS
+	_make_scroll_touch_friendly(coverage_list_scroll)
+	contents.add_child(coverage_list_scroll)
+	coverage_list = VBoxContainer.new()
+	coverage_list.add_theme_constant_override("separation", 4)
+	coverage_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	coverage_list.mouse_filter = Control.MOUSE_FILTER_PASS
+	coverage_list_scroll.add_child(coverage_list)
+	# Dettaglio focus/anteprima: ricostruito a ogni refresh.
+	coverage_detail = VBoxContainer.new()
+	coverage_detail.add_theme_constant_override("separation", 3)
+	coverage_detail.visible = false
+	contents.add_child(coverage_detail)
+	coverage_panel.hide()
+
+
+# Ricalcola visibilità e contenuto del pannello copertura. Chiamato da
+# _select_data_overlay, _refresh (game.changed), isolamento/anteprima e dopo
+# il layout responsivo. Il focus viene validato contro il core (id fuori dal
+# catalogo o sede venduta a livello 0 => focus azzerato anche su CityMap).
+func _refresh_coverage_panel() -> void:
+	if coverage_panel == null or city_map == null:
+		return
+	var overlay: String = city_map.data_overlay
+	var owned: Dictionary = {}
+	var focus := ""
+	var focus_level := 0
+	if overlay == "distance":
+		owned = city_map.get_coverage_owned()
+		focus = city_map.get_coverage_focus()
+		focus_level = city_map.get_coverage_focus_level()
+		if not focus.is_empty():
+			var cov: Dictionary = game.hq_coverage(focus, focus_level)
+			if cov.is_empty() or (focus_level == 0 and not bool(cov["owned"])):
+				focus = ""
+				focus_level = 0
+				city_map.set_coverage_focus("")
+	var show := overlay == "distance" and (not owned.is_empty() or not focus.is_empty())
+	coverage_panel.visible = show
+	if show:
+		if focus.is_empty():
+			coverage_list_scroll.visible = true
+			coverage_detail.visible = false
+			_refresh_coverage_list(owned)
+		else:
+			coverage_list_scroll.visible = false
+			coverage_detail.visible = true
+			_refresh_coverage_detail(focus, focus_level)
+		_apply_coverage_touch_heights(is_portrait_vp(get_viewport().get_visible_rect().size))
+
+
+# Lista delle sedi possedute (focus vuoto): max COVERAGE_LIST_MAX_ROWS righe
+# pulsanti con il riassunto di hq_coverage; il tocco isola la sede (nessun
+# centraggio della camera: l'inquadratura resta dove l'ha messa il giocatore).
+const COVERAGE_LIST_MAX_ROWS := 12
+
+
+func _refresh_coverage_list(owned: Dictionary) -> void:
+	for child in coverage_list.get_children():
+		child.queue_free()
+	var ids: Array = game.owned_hq_ids()
+	var shown := 0
+	for sid: String in ids:
+		if shown >= COVERAGE_LIST_MAX_ROWS:
+			break
+		var cov: Dictionary = owned.get(sid, {})
+		if cov.is_empty():
+			cov = game.hq_coverage(sid)
+		if cov.is_empty():
+			continue
+		shown += 1
+		var bands: Dictionary = cov["bands"]
+		var row := Button.new()
+		row.text = "%s · L%d · R%d · %d squadre · 100%%: %d · 85%%: %d · 70%%: %d · 55%%: %d" % [
+			String(cov["name"]), int(cov["level"]), int(cov["radius"]), int(cov["teams"]),
+			int(bands[100]), int(bands[85]), int(bands[70]), int(bands[55])]
+		if bool(cov["no_teams"]):
+			row.text += " · senza squadre"
+		row.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		row.tooltip_text = "Isola la copertura di %s sulla mappa" % String(cov["name"])
+		row.add_theme_font_size_override("font_size", MODAL_SMALL_SIZE)
+		Design.style_button(row, "secondary", 8, 4, MODAL_SMALL_SIZE)
+		# Ricostruiti a ogni refresh: il wiring di _prepare_touch_scrolls (che
+		# _apply_touch_heights non scansiona l'HUD) va riapplicato per riga.
+		row.mouse_filter = Control.MOUSE_FILTER_PASS
+		row.action_mode = BaseButton.ACTION_MODE_BUTTON_RELEASE
+		row.pressed.connect(_isolate_coverage_site.bind(sid, 0))
+		coverage_list.add_child(row)
+	if ids.size() > shown:
+		var more := _label("+%d altre sedi: gli anelli restano tutti sulla mappa." % (ids.size() - shown), MODAL_SMALL_SIZE)
+		more.modulate = COL_DIM
+		coverage_list.add_child(more)
+	# Altezza del scroll: righe visibili, mai oltre ~210 px (il pannello non
+	# deve coprire chip, minimap o barra top su 430×930).
+	var row_h := TOUCH_MIN_HEIGHT + 4.0 if is_portrait_vp(get_viewport().get_visible_rect().size) else 34.0
+	coverage_list_scroll.custom_minimum_size.y = clampf(maxi(shown, 1) * row_h, row_h, 210.0)
+
+
+# Dettaglio del focus (sede isolata o anteprima what-if): tutte le cifre di
+# hq_coverage + note su hq_coverage_next per il potenziamento.
+func _refresh_coverage_detail(focus: String, level: int) -> void:
+	for child in coverage_detail.get_children():
+		child.queue_free()
+	var cov: Dictionary = game.hq_coverage(focus, level) if level > 0 else game.hq_coverage(focus)
+	if cov.is_empty():
+		return
+	var bands: Dictionary = cov["bands"]
+	var preview := level > 0
+	var upgrade := preview and bool(cov["owned"]) and int(cov["level"]) > int(cov["base_level"])
+	var title := String(cov["name"]) if not preview else "Anteprima · %s" % String(cov["name"])
+	coverage_detail.add_child(_label(title, MODAL_BODY_SIZE))
+	var level_text := "Liv. %d" % int(cov["level"])
+	if upgrade:
+		level_text = "Liv. %d → Liv. %d" % [int(cov["base_level"]), int(cov["level"])]
+	var line1 := "%s · Raggio %d tile" % [level_text, int(cov["radius"])]
+	if preview and not bool(cov["owned"]):
+		line1 = "Anteprima acquisto/trasferimento · %s" % line1
+	_add_coverage_line(line1, Design.TEXT)
+	if bool(cov["no_teams"]):
+		_add_coverage_line("Senza squadre: non consegna", COL_ALERT)
+	elif bool(cov["owned"]):
+		_add_coverage_line("%d squadre operative" % int(cov["teams"]), Design.TEXT)
+	_add_coverage_line(
+			"100%%: %d · 85%%: %d · 70%%: %d · 55%%: %d" % [
+				int(bands[100]), int(bands[85]), int(bands[70]), int(bands[55])], Design.TEXT)
+	_add_coverage_line(
+			"%d/%d locazioni coperte" % [int(cov["reachable"]), int(cov["locations"])], Design.TEXT)
+	if upgrade:
+		var nxt: Dictionary = game.hq_coverage_next(focus)
+		if not nxt.is_empty():
+			_add_coverage_line(
+					"Anteprima Liv. %d: migliorano %d locazioni · %d entrano al 100%%" % [
+						int(cov["level"]), int(nxt["improved"]), int(nxt["gained_100"])], Design.ACCENT)
+			_add_coverage_line("Anelli tratteggiati = livello successivo", COL_DIM)
+	var actions := _pair_box(is_portrait_vp(get_viewport().get_visible_rect().size))
+	coverage_detail.add_child(actions)
+	_hq_button(actions, "Tutte le sedi", func() -> void:
+		city_map.set_coverage_focus("")
+		_refresh_coverage_panel())
+	_hq_button(actions, "Inquadra", _frame_coverage_site.bind(focus))
+	if bool(cov["owned"]):
+		_hq_button(actions, "Scheda sede", _show_hq_site.bind(focus))
+
+
+# Riga di dettaglio del pannello copertura (autowrap, dimensione DETAIL): la
+# aggiunge direttamente a coverage_detail (_add_summary_line fa l'add_child).
+func _add_coverage_line(text: String, col: Color) -> Label:
+	var label := _add_summary_line(coverage_detail, text, MODAL_SMALL_SIZE)
+	label.modulate = col
+	return label
+
+
+# Isola (focus vuoto = tutte le sedi) una sede sotto l'overlay «Rete»: nessun
+# centraggio della camera, solo anelli + pannello.
+func _isolate_coverage_site(site_id: String, level := 0) -> void:
+	city_map.set_coverage_focus(site_id, level)
+	_refresh_coverage_panel()
+
+
+# Inquadra la camera sul lotto della sede (pulsante «Inquadra» del dettaglio):
+# l'overlay «Rete» resta aperto.
+func _frame_coverage_site(site_id: String) -> void:
+	var center: Vector2 = city_map.hq_site_world_center(site_id)
+	if center != Vector2.ZERO:
+		city_map.center_camera_on(center)
+
+
+# Anteprima dalla scheda sede (issue #64): chiude il modal, porta sulla mappa
+# l'overlay «Rete», isola la sede al livello indicato (0 = attuale) e inquadra.
+func _show_coverage_preview(site_id: String, level_override := 0) -> void:
+	_hide_modal()
+	if city_map.data_overlay != "distance":
+		_select_data_overlay(CityMapScript.DATA_MODES.size() - 1)
+	else:
+		_refresh_coverage_panel()
+	city_map.set_coverage_focus(site_id, level_override)
+	_refresh_coverage_panel()
+	_frame_coverage_site(site_id)
+
+
+# Righe compatte di copertura per i modal sede (issue #64): raggio, fasce e
+# locazioni coperte — stessi numeri dell'HUD e degli anelli sulla mappa.
+func _coverage_line(cov: Dictionary, prefix := "") -> String:
+	var bands: Dictionary = cov["bands"]
+	var body := "R%d tile · 100%%: %d · 85%%: %d · 70%%: %d · 55%%: %d · %d/%d locazioni" % [
+		int(cov["radius"]), int(bands[100]), int(bands[85]), int(bands[70]), int(bands[55]),
+		int(cov["reachable"]), int(cov["locations"])]
+	return (prefix + ": " + body) if not prefix.is_empty() else body
+
+
+# Pulsante «Mostra raggio sulla mappa» dei modal sede (issue #64): apre
+# l'anteprima di copertura al livello indicato (0 = livello attuale).
+func _coverage_preview_btn(contents: Container, site_id: String, level_override := 0) -> Button:
+	return _hq_button(contents, "Mostra raggio sulla mappa", _show_coverage_preview.bind(site_id, level_override))
+
+
+# Target touch del pannello copertura: _apply_touch_heights non scansiona
+# l'HUD, quindi le righe/pulsanti del pannello prendono 44 px in portrait
+# (come il resto dell'UI mobile) e restano compatti in landscape.
+func _apply_coverage_touch_heights(portrait: bool) -> void:
+	if coverage_panel == null:
+		return
+	var h := TOUCH_MIN_HEIGHT if portrait else 30.0
+	for node in coverage_panel.find_children("*", "Button", true, false):
+		var button := node as Button
+		button.custom_minimum_size.y = maxf(h, float(button.get_meta("desktop_min_height", 0.0)))
 
 
 func _build_minimap(hud: Control) -> void:
@@ -1446,6 +1714,9 @@ func _sync_web_canvas_scale() -> void:
 func _apply_responsive_layout() -> void:
 	_layout_responsive(get_viewport().get_visible_rect().size)
 	_layout_splash_art()
+	# Issue #64: il pannello copertura vive nell'HUD (fuori da _apply_touch_heights):
+	# dopo il rifit si riapplica orientamento e contenuti.
+	_refresh_coverage_panel()
 	if _modal_portrait != is_portrait_vp(get_viewport().get_visible_rect().size):
 		if _bankruptcy_open:
 			_render_bankruptcy()
@@ -2832,8 +3103,20 @@ func _open_gazette_decision(decision: Dictionary) -> void:
 
 
 func _on_hq_site_clicked(site_id: String) -> void:
-	if not game.is_bankrupt():
-		_show_hq_site(site_id)
+	if game.is_bankrupt():
+		return
+	# Issue #64: sotto l'overlay «Rete» il tocco di una sede posseduta ISOLA
+	# la sua copertura (il secondo tocco sulla stessa sede torna a tutte le
+	# sedi). Nessun modal e nessun centraggio: gli anelli e il pannello si
+	# aggiornano, la vista resta dove il giocatore l'ha messa.
+	if city_map.data_overlay == "distance" and game.owned_hq_ids().has(site_id):
+		if city_map.get_coverage_focus() == site_id and city_map.get_coverage_focus_level() == 0:
+			city_map.set_coverage_focus("")
+		else:
+			city_map.set_coverage_focus(site_id, 0)
+		_refresh_coverage_panel()
+		return
+	_show_hq_site(site_id)
 
 
 func _hq_button(parent: Container, title: String, action: Callable, primary := false, disabled := false) -> Button:
@@ -2899,10 +3182,16 @@ func _show_hq_site(site_id: String, confirm_sale := false, confirm_upgrade := fa
 			cap["radius"], GameData.hq_upkeep(1)])
 		_add_summary_line(contents, "Posti: " + _hq_capacity_line(cap))
 		_hq_shortfall(contents, float(offer["price"]), "per acquistare questo lotto")
-		_hq_button(contents, "Acquista sede · €%.2f" % offer["price"], func() -> void:
+		# Issue #64: l'acquisto si può anteprima sulla mappa (aneli tratteggiati
+		# al Liv. 1 del lotto libero) senza comprare: coppia compatta di pulsanti
+		# (in portrait impilati: le etichette non si tagliano a 414 px).
+		var buy_row := _pair_box(_modal_portrait)
+		contents.add_child(buy_row)
+		_hq_button(buy_row, "Acquista sede · €%.2f" % offer["price"], func() -> void:
 			if game.buy_hq(site_id):
 				_show_hq_site(site_id)
 		, true, not bool(offer["can_buy"]))
+		_coverage_preview_btn(buy_row, site_id, 1)
 		if game.has_hq():
 			_hq_button(contents, "Trasferisci una sede qui…", _choose_hq_transfer.bind(site_id))
 	elif confirm_sale:
@@ -2925,21 +3214,45 @@ func _show_hq_site(site_id: String, confirm_sale := false, confirm_upgrade := fa
 		_add_summary_line(contents, "Dopo: " + _hq_capacity_line(next))
 		_add_summary_line(contents, "Raggio %d → %d tile · Utenza €%.2f → €%.2f/giorno" % [
 			offer["radius"], next["radius"], offer["upkeep"], GameData.hq_upkeep(level + 1)])
+		# Issue #64: anteprima della rete del potenziamento (core hq_coverage_next):
+		# quante locazioni migliorano fascia e quante entrano al 100%.
+		var nxt: Dictionary = game.hq_coverage_next(site_id)
+		if not nxt.is_empty():
+			_add_summary_line(contents, "Anteprima Liv. %d: migliorano %d locazioni · %d entrano al 100%%" % [
+				level + 1, int(nxt["improved"]), int(nxt["gained_100"])], MODAL_SMALL_SIZE)
+			_add_summary_line(contents, "Anelli tratteggiati = livello successivo", MODAL_SMALL_SIZE)
 		_hq_shortfall(contents, float(offer["upgrade_cost"]), "per potenziare la sede")
-		_hq_button(contents, "Conferma potenziamento · €%.2f" % offer["upgrade_cost"], func() -> void:
+		var upgrade_row := _pair_box(_modal_portrait)
+		contents.add_child(upgrade_row)
+		_hq_button(upgrade_row, "Conferma potenziamento · €%.2f" % offer["upgrade_cost"], func() -> void:
 			if game.upgrade_hq(site_id):
 				_show_hq_site(site_id)
 		, true, not bool(offer["can_upgrade"]))
+		_coverage_preview_btn(upgrade_row, site_id, level + 1)
 	else:
 		_add_summary_line(contents, "%s · Raggio %d tile" % [_hq_level(level), offer["radius"]])
 		_add_summary_line(contents, _hq_used_line(resources, offer["capacity"]))
 		_add_summary_line(contents, "Squadre attive %d · Costo €%.2f/giorno" % [offer["teams"], offer["daily_cost"]])
-		_hq_button(contents, "Squadra e capacità consegne", _show_delivery_team.bind(site_id))
-		_hq_button(contents, "Magazzino distributori", _show_machine_warehouse.bind(site_id))
+		# Issue #64: riassunto compatto della rete (stessi numeri di HUD e anelli).
+		var cov: Dictionary = game.hq_coverage(site_id)
+		if not cov.is_empty():
+			_add_summary_line(contents, _coverage_line(cov, "Rete"), MODAL_SMALL_SIZE)
+		# Coppie compatte (issue #64): il modal sede resta leggibile senza
+		# scorrere in portrait e entro 490 px su desktop (in portrait le coppie
+		# si impilano: le etichette non si tagliano a 414 px).
+		var actions_row := _pair_box(_modal_portrait)
+		contents.add_child(actions_row)
+		_hq_button(actions_row, "Squadra e capacità consegne", _show_delivery_team.bind(site_id))
+		_hq_button(actions_row, "Magazzino distributori", _show_machine_warehouse.bind(site_id))
 		if level < int(offer["max_level"]):
 			_hq_shortfall(contents, float(offer["upgrade_cost"]), "per potenziare la sede")
-			_hq_button(contents, "Potenzia sede · €%.2f" % offer["upgrade_cost"],
+			var upgrade_pair := _pair_box(_modal_portrait)
+			contents.add_child(upgrade_pair)
+			_hq_button(upgrade_pair, "Potenzia sede · €%.2f" % offer["upgrade_cost"],
 				_show_hq_site.bind(site_id, false, true), true, not bool(offer["can_upgrade"]))
+			_coverage_preview_btn(upgrade_pair, site_id, 0)
+		else:
+			_coverage_preview_btn(contents, site_id, 0)
 		if game.owned_hq_ids().size() > 1:
 			_hq_button(contents, "Sposta risorse…", _choose_hq_move.bind(site_id))
 		_hq_button(contents, "Vendi sede…", _show_hq_site.bind(site_id, true))
@@ -2971,11 +3284,20 @@ func _preview_hq_transfer(from_id: String, to_id: String) -> void:
 	_add_summary_line(contents, "Permuta del lotto (70%%): €%.2f · Nuovo lotto: €%.2f" % [trade_in, target["price"]])
 	_add_summary_line(contents, "Conguaglio da pagare: €%.2f" % due)
 	_add_summary_line(contents, "Sposti livello e risorse senza congedi. Il lotto di origine torna libero; i distributori installati restano dove sono.")
+	# Issue #64: copertura sul lotto di destinazione AL LIVELLO D'ORIGINE
+	# (il trasferimento porta livello e risorse, non il raggio attuale).
+	var cov: Dictionary = game.hq_coverage(to_id, int(origin["level"]))
+	if not cov.is_empty():
+		_add_summary_line(contents, "Copertura dopo il trasferimento (Liv. %d): %s" % [
+			int(origin["level"]), _coverage_line(cov)], MODAL_SMALL_SIZE)
 	_hq_shortfall(contents, due, "per il conguaglio")
-	_hq_button(contents, "Conferma trasferimento", func() -> void:
+	var confirm_row := _pair_box(_modal_portrait)
+	contents.add_child(confirm_row)
+	_hq_button(confirm_row, "Conferma trasferimento", func() -> void:
 		if game.transfer_hq(from_id, to_id):
 			_show_hq_site(to_id)
 	, true, game.cash < due)
+	_coverage_preview_btn(confirm_row, to_id, int(origin["level"]))
 	_hq_button(contents, "Annulla", _show_hq_site.bind(to_id))
 	_open_hq_modal()
 
@@ -4563,6 +4885,10 @@ func _refresh() -> void:
 	guide_label.visible = not guide_label.text.is_empty()
 	# La banda segue la label: senza testo non resta una striscia vuota.
 	guide_band.visible = guide_label.visible
+	# Issue #64: il pannello «Rete» segue lo stato (sedi possedute, focus,
+	# overlay): game.changed arriva DOPO il refresh di CityMap (si è connesso
+	# per primo), quindi lo snapshot di copertura è già aggiornato.
+	_refresh_coverage_panel()
 	city_map.queue_redraw()
 
 

@@ -43,6 +43,10 @@ const DATA_OK := Color8(150, 220, 140)
 const DATA_ALERT := Color8(255, 170, 88)
 const DATA_BAD := Color8(255, 142, 128)
 const DATA_UNKNOWN := Color8(154, 163, 173)
+# Anelli di copertura (issue #64): la fascia 85% usa lo stesso verde chiaro di
+# distance_tint(0.85); 100% = DATA_OK, 70% = DATA_ALERT, 55% (oltre 2R) è già
+# rosso nei lotti. I cerchi sono strokati (draw_circle filled=false).
+const COVERAGE_RING_85 := Color8(205, 217, 115)
 var data_overlay: String:
 	get:
 		return _data_overlay
@@ -61,6 +65,45 @@ func set_data_overlay(mode: String) -> void:
 
 func get_data_overlay() -> String:
 	return data_overlay
+
+
+# --- Copertura/rete (issue #64) ----------------------------------------------
+# Isolamento della copertura di una sede sotto l'overlay «distance»: il focus
+# vuoto mostra tutte le sedi possedute, un id isola quella sede (anelli in
+# evidenza, altre tenute). `level_override` > 0 mostra un'anteprima WHAT-IF
+# (acquisto lotto libero a Liv. 1, trasferimento al livello d'origine,
+# potenziamento al livello successivo). Funziona anche con l'overlay spento:
+# lo stato resta valido e viene applicato al primo set_data_overlay("distance").
+func set_coverage_focus(site_id: String, level_override := 0) -> void:
+	if site_id.is_empty():
+		_coverage_focus = ""
+		_coverage_focus_level = 0
+		_coverage_focus_data = {}
+	else:
+		var cov: Dictionary = game.hq_coverage(site_id, level_override)
+		if cov.is_empty():
+			return  # id fuori dal catalogo del mondo attivo: focus invariato
+		if level_override == 0 and not bool(cov["owned"]):
+			return  # senza anteprima esplicita si isola solo ciò che è nostro
+		_coverage_focus = site_id
+		_coverage_focus_level = level_override
+		_coverage_focus_data = cov
+	_refresh_data_overlay()
+	_request_fx_redraw()
+
+
+func get_coverage_focus() -> String:
+	return _coverage_focus
+
+
+func get_coverage_focus_level() -> int:
+	return _coverage_focus_level
+
+
+# Copertura di ogni sede posseduta (id → dict di game.hq_coverage), aggiornata
+# da _refresh_data_overlay quando l'overlay è «distance». Copia difensiva.
+func get_coverage_owned() -> Dictionary:
+	return _coverage_owned.duplicate(true)
 
 
 static func prestige_tint(score: float) -> Color:
@@ -131,6 +174,27 @@ func _refresh_data_overlay() -> void:
 	if game == null or _data_overlay.is_empty():
 		return
 	if _data_overlay == "distance":
+		# Issue #64: snapshot della copertura di ogni sede posseduta (pannello
+		# «Rete» di Main e anelli della mappa).
+		_coverage_owned = {}
+		for sid: String in game.owned_hq_ids():
+			_coverage_owned[sid] = game.hq_coverage(sid)
+		if not _coverage_focus.is_empty():
+			# Focus attivo: la copertura isola una sede (o un'anteprima). Se la
+			# sede è sparita dal catalogo o non è più posseduta (vendita) il
+			# focus si autoinvalida e si torna alla vista «tutte le sedi».
+			var cov: Dictionary = game.hq_coverage(_coverage_focus, _coverage_focus_level)
+			if cov.is_empty() or (_coverage_focus_level == 0 and not bool(cov["owned"])):
+				_coverage_focus = ""
+				_coverage_focus_level = 0
+				_coverage_focus_data = {}
+			else:
+				_coverage_focus_data = cov
+				for loc in game.locations:
+					_overlay_values[String(loc["id"])] = \
+						float(cov["by_location"].get(String(loc["id"]), 0.0))
+				return
+		_coverage_focus_data = {}
 		_refresh_distance_cache()
 		for loc in game.locations:
 			if loc["unlocked"]:
@@ -552,6 +616,13 @@ var _water_seeds: PackedVector3Array = []
 var _decor_hq_sites: Dictionary = {}
 var _distance_values: Dictionary = {}
 var _distance_valid := false
+# Copertura/rete (issue #64): focus dell'isolamento (vuoto = tutte le sedi),
+# livello di anteprima (>0 = what-if), snapshot delle copie delle sedi
+# possedute e dati di copertura del focus (game.hq_coverage).
+var _coverage_focus := ""
+var _coverage_focus_level := 0
+var _coverage_owned: Dictionary = {}
+var _coverage_focus_data: Dictionary = {}
 var _machine_stock_seen: Dictionary = {}
 var _restock_glints: Dictionary = {}
 
@@ -664,6 +735,12 @@ func _rebuild_layout() -> void:
 	_rebuild_city_details(s)
 	_decor_hq_sites.clear()
 	_distance_valid = false
+	# Issue #64: nuova partita/caricamento => azzera focus e snapshot copertura
+	# (la sede isolata potrebbe non appartenere più al mondo attivo).
+	_coverage_focus = ""
+	_coverage_focus_level = 0
+	_coverage_owned = {}
+	_coverage_focus_data = {}
 	_update_hq_details()
 	_machine_stock_seen.clear()
 	_restock_glints.clear()
@@ -2136,6 +2213,10 @@ func _draw_fx_content(c: CanvasItem) -> void:
 		if _data_overlay != "distance":
 			for site in _layout.get("hq_sites", []):
 				_draw_data_lot(c, _tile_rect(site["rect"]), -1.0, view)
+	# Issue #64: anelli stradali di copertura (R, 1,5R, 2R) sopra i lotti dati,
+	# sotto a pad e distributori.
+	if _data_overlay == "distance":
+		_draw_coverage(c, view)
 	# Pad + distributori (con LED di stato)
 	for d in _layout["districts"]:
 		if view.intersects(_tile_rect(d["rect"])):
@@ -2175,6 +2256,111 @@ func _draw_data_lot(c: CanvasItem, lot: Rect2, value: float, view: Rect2) -> voi
 	var inset := lot.grow(-3.0)
 	c.draw_rect(inset, Color(tint, 0.15))
 	c.draw_rect(inset, Color(tint, 0.78), false, 2.0)
+
+
+# --- Copertura/rete: anelli stradali (issue #64) -----------------------------
+# Tre cerchi concentrici per sede (R, 1,5R, 2R) nelle tinte delle fasce:
+# 100% verde, 85% verde chiaro, 70% arancio; oltre 2R (55%) i lotti sono già
+# rossi. Spessore costante a schermo (2 px / zoom, clamp 1–4), alpha basso per
+# non coprire la mappa. Sede senza squadre: anelli grigi + etichetta rossa.
+# In anteprima (livello what-if) gli anelli del livello successivo sono
+# tratteggiati; il lotto in focus/anteprima prende un bordo accento.
+func _draw_coverage(c: CanvasItem, view: Rect2) -> void:
+	var width := clampf(2.0 / camera.zoom.x, 1.0, 4.0)
+	var tile := float(MapData.TILE)
+	if _coverage_focus.is_empty():
+		# Nessun focus: anelli tenui su ogni sede posseduta.
+		for sid: String in _coverage_owned:
+			var cov: Dictionary = _coverage_owned[sid]
+			var center := hq_site_world_center(sid)
+			var radius := float(cov["radius"]) * tile
+			if not view.grow(radius * 2.0).has_point(center):
+				continue
+			_draw_coverage_rings(c, center, radius, width, 0.26, bool(cov["no_teams"]))
+			if bool(cov["no_teams"]):
+				_draw_coverage_note(c, center, "Senza squadre", DATA_BAD)
+		return
+	# Focus attivo: la sede isolata (o l'anteprima) in evidenza, le altre tenue.
+	var cov: Dictionary = _coverage_focus_data
+	var center := hq_site_world_center(_coverage_focus)
+	var radius := float(cov["radius"]) * tile
+	for sid: String in _coverage_owned:
+		if sid == _coverage_focus:
+			continue
+		var other: Dictionary = _coverage_owned[sid]
+		var oc := hq_site_world_center(sid)
+		var oradius := float(other["radius"]) * tile
+		if view.grow(oradius * 2.0).has_point(oc):
+			_draw_coverage_rings(c, oc, oradius, width, 0.12, bool(other["no_teams"]))
+	var preview := _coverage_focus_level > 0
+	var gray := bool(cov["no_teams"])
+	var base_radius := GameData.hq_radius(int(cov["base_level"])) * tile
+	if preview and bool(cov["owned"]) and int(cov["level"]) > int(cov["base_level"]):
+		# Potenziamento: anelli pieni al livello attuale, tratteggiati al successivo.
+		_draw_coverage_rings(c, center, base_radius, width, 0.85, gray)
+		_draw_dashed_circle(c, center, radius, DATA_UNKNOWN if gray else DATA_OK, width)
+	elif preview:
+		# Lotto libero (acquisto/trasferimento): anelli tratteggiati al livello di anteprima.
+		_draw_dashed_circle(c, center, radius, DATA_UNKNOWN if gray else DATA_OK, width)
+	else:
+		_draw_coverage_rings(c, center, radius, width, 0.85, gray)
+	# Bordo del lotto in focus/anteprima: accento spesso ~2,5 px a schermo.
+	var lot := _hq_lot_rect(_coverage_focus)
+	if lot.size != Vector2.ZERO and view.intersects(lot):
+		c.draw_rect(lot.grow(-2.0), Color(MapData.COL["highlight"], 0.9), false,
+				clampf(2.5 / camera.zoom.x, 1.5, 3.5))
+	if gray:
+		_draw_coverage_note(c, center, "Senza squadre", DATA_BAD)
+	if preview:
+		_draw_coverage_note(c, center,
+				"Anteprima L%d · R%d tile" % [int(cov["level"]), int(cov["radius"])],
+				MapData.COL["highlight"])
+
+
+# Tre cerchi concentrici (R, 1,5R, 2R) nelle tinte banda; gray = sede senza
+# squadre (tutto grigio DATA_UNKNOWN). point_count proporzionale al raggio.
+func _draw_coverage_rings(c: CanvasItem, center: Vector2, radius: float, width: float, alpha: float, gray: bool) -> void:
+	var c100: Color = DATA_UNKNOWN if gray else DATA_OK
+	var c85: Color = DATA_UNKNOWN if gray else COVERAGE_RING_85
+	var c70: Color = DATA_UNKNOWN if gray else DATA_ALERT
+	var points := clampi(int(radius / 3.0), 24, 96)
+	c.draw_circle(center, radius, Color(c100, alpha), false, width)
+	c.draw_circle(center, radius * 1.5, Color(c85, alpha), false, width)
+	c.draw_circle(center, radius * 2.0, Color(c70, alpha), false, width)
+
+
+# Cerchio tratteggiato 8-bit: tratti ~12 px con gap 8 (ritmo di
+# _draw_dashed_border), ogni tratto è un piccolo arco draw_arc.
+func _draw_dashed_circle(c: CanvasItem, center: Vector2, radius: float, col: Color, width: float) -> void:
+	var dash := 12.0
+	var gap := 8.0
+	var segments := maxi(int(TAU * radius / (dash + gap)), 12)
+	var step := TAU / float(segments)
+	var dash_span := step * dash / (dash + gap)
+	var angle := 0.0
+	while angle < TAU - 0.0001:
+		c.draw_arc(center, radius, angle, angle + dash_span, 2, col, width)
+		angle += step
+
+
+# Etichetta discreta sopra il centro dell'anello (font adattivo allo zoom come
+# _draw_hq_label, con ombra scura per leggibilità sulla mappa).
+func _draw_coverage_note(c: CanvasItem, center: Vector2, text: String, col: Color) -> void:
+	var font: Font = ThemeDB.fallback_font
+	var font_size := clampi(ceili(11.0 / camera.zoom.x), 11, 32)
+	var width := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
+	var pos := Vector2(center.x - width / 2.0, center.y - float(font_size) - 6.0)
+	c.draw_string(font, pos + Vector2.ONE, text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size,
+			Color(0.039, 0.055, 0.086, 0.75))
+	c.draw_string(font, pos, text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, col)
+
+
+# Rettangolo mondo del lotto sede `site_id` (vuoto se assente dal layout).
+func _hq_lot_rect(site_id: String) -> Rect2:
+	for site in _layout.get("hq_sites", []):
+		if String(site.get("id", "")) == site_id:
+			return _tile_rect(site["rect"])
+	return Rect2()
 
 
 func _draw_street_motion(c: CanvasItem, view: Rect2) -> void:
