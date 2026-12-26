@@ -426,6 +426,23 @@ static func product_by_id(id: String) -> Dictionary:
 	return {}
 
 
+# Tipo di distributore per prodotto (issue #63, v0.22): tre famiglie distinte
+# in mappa e nel pannello. Caffè -> "coffee"; snack e panini -> "snack";
+# bibite (acqua, soda, energy) e fallback -> "drinks". Helper unico condiviso
+# da CityMap, Main e test.
+const MACHINE_TYPES := ["coffee", "snack", "drinks"]
+
+
+static func machine_type_for_product(product_id: String) -> String:
+	match product_id:
+		"coffee":
+			return "coffee"
+		"snack", "sandwich":
+			return "snack"
+		_:
+			return "drinks"
+
+
 # Definizione di una locazione per id (LOCATIONS + EXPANDED_LOCATIONS).
 # Helper di sola lettura usato da GameState/SaveSystem per lookup (es.
 # max_machines di una locazione salvata). Id sconosciuto => {}.

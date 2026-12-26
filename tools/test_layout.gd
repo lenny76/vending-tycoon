@@ -958,6 +958,34 @@ func _test_citta_viva_helpers() -> void:
 			"LED: stock sopra 1/4 della capacità (%d) => frame verde (0)" % (soglia_led + 1))
 	_check(CityMapScript.machine_led_frame({"broken": true, "stock": 0}) == 2,
 			"LED: il guasto ha la precedenza sulle scorte")
+	# Issue #63 (v0.22): tre tipi di distributore (caffè/snack/bibite) scelti
+	# dal prodotto; il foglio premium è 3 righe (tipi) × 3 colonne (stati).
+	_check(GameData.machine_type_for_product("coffee") == "coffee"
+			and GameData.machine_type_for_product("snack") == "snack"
+			and GameData.machine_type_for_product("sandwich") == "snack"
+			and GameData.machine_type_for_product("water") == "drinks"
+			and GameData.machine_type_for_product("soda") == "drinks"
+			and GameData.machine_type_for_product("energy") == "drinks"
+			and GameData.machine_type_for_product("ignoto") == "drinks",
+			"Distributori: mappatura prodotto → tipo (caffè / snack / bibite)")
+	_check(CityMapScript.machine_type_row("coffee") == 0
+			and CityMapScript.machine_type_row("snack") == 1
+			and CityMapScript.machine_type_row("sandwich") == 1
+			and CityMapScript.machine_type_row("water") == 2
+			and CityMapScript.machine_type_row("soda") == 2
+			and CityMapScript.machine_type_row("energy") == 2,
+			"Distributori: riga del foglio tipi (0 caffè, 1 snack, 2 bibite)")
+	_check(CityMapScript.MACHINE_SHEET.get_size() == Vector2(96, 96)
+			and CityMapScript.MACHINE_SHEET.resource_path.ends_with("distributori_tipi_mappa.png"),
+			"Distributori: atlante premium 3×3 (9 celle 32×32)")
+	# Issue #61 (v0.22): atlanti edifici/sedi premium (stessi indici/griglie).
+	_check(CityMapScript.BUILDING_ATLAS.get_size() == Vector2(288, 288)
+			and CityMapScript.BUILDING_ATLAS.resource_path.ends_with("edifici_citta_premium.png")
+			and CityMapScript.NEIGHBORHOOD_ATLAS.get_size() == Vector2(288, 216)
+			and CityMapScript.NEIGHBORHOOD_ATLAS.resource_path.ends_with("edifici_quartiere_premium.png")
+			and CityMapScript.HQ_ATLAS.get_size() == Vector2(432, 72)
+			and CityMapScript.HQ_ATLAS.resource_path.ends_with("sedi_livelli_premium.png"),
+			"Atlanti premium di edifici e sedi (griglie e indici invariati)")
 	# Tinta serale: 0 di giorno, smoothstep monotono fino a 0.42 a mezzanotte.
 	_check(is_equal_approx(CityMapScript.time_tint_alpha(600), 0.0),
 			"Tinta: alle 10:00 (600) nessuna tinta serale")
@@ -1002,22 +1030,37 @@ func _test_citta_viva_helpers() -> void:
 			"Folla: seme 0.2 visibile anche a transito nullo (base 25%)")
 	_check(CityMapScript.crowd_visible(0.99, 1.0),
 			"Folla: al picco (share 1.0) ogni seme < 1 è visibile")
-	# Passanti (issue #41): il foglio passanti_moderno.png è 4×2 = 8 varianti
-	# DISTINTE (non fotogrammi): ogni variante mappa su una cella diversa e i
-	# passanti tengono una variante fissa (niente lampeggio tra due celle).
+	# Passanti (issue #41, aggiornati issue #61): il foglio premium
+	# cittadini_premium.png è 4 archetipi (righe) × 4 fotogrammi di camminata
+	# (colonne), celle 32×32. La variante [0..7] mappa sulla riga (variante
+	# % 4) e resta fissa per passante (niente lampeggio tra archetipi); il
+	# fotogramma è una funzione pura di distanza percorsa + offset individuale
+	# (nessuna modifica alla simulazione).
 	var celle := {}
 	var celle_ok := true
 	for v in range(8):
 		var o: Vector2 = CityMapScript.citizen_cell_origin(v)
 		celle[o] = true
-		if o.x < 0.0 or o.y < 0.0 or o.x > 192.0 or o.y > 64.0:
+		if o.x < 0.0 or o.y < 0.0 or o.x > 96.0 or o.y > 96.0:
 			celle_ok = false
-	_check(celle.size() == 8 and celle_ok, "Passanti: 8 varianti su 8 celle distinte del foglio 4×2 (issue #41)")
+	_check(celle.size() == 4 and celle_ok,
+			"Passanti: 8 varianti su 4 archetipi (riga = v%4) del foglio premium 4×4 (issue #41/#61)")
 	_check(CityMapScript.citizen_cell_origin(0) == Vector2(0, 0) \
-			and CityMapScript.citizen_cell_origin(5) == Vector2(64, 64) \
+			and CityMapScript.citizen_cell_origin(5) == Vector2(0, 32) \
 			and CityMapScript.citizen_cell_origin(-3) == CityMapScript.citizen_cell_origin(0) \
-			and CityMapScript.citizen_cell_origin(99) == CityMapScript.citizen_cell_origin(7),
-			"Passanti: variante → cella (col = v%4, riga = v/4) e clamp fuori range")
+			and CityMapScript.citizen_cell_origin(99) == CityMapScript.citizen_cell_origin(3),
+			"Passanti: variante → riga (v%4) e clamp fuori range")
+	_check(CityMapScript.citizen_cell_origin(2, 3) == Vector2(96, 64) \
+			and CityMapScript.citizen_cell_origin(2, 0) == Vector2(0, 64),
+			"Passanti: fotogramma → colonna (frame*32)")
+	var stride := CityMapScript.CITIZEN_STRIDE
+	var walk_ok := CityMapScript.citizen_walk_frame(0.0, 0.0) == 0
+	for v in range(4):
+		walk_ok = walk_ok and CityMapScript.citizen_walk_frame(float(v) * stride / 4.0 + stride / 8.0, 0.0) == v
+	_check(walk_ok, "Passanti: un fotogramma ogni CITIZEN_STRIDE/4 px percorsi (ciclo 0..3)")
+	_check(CityMapScript.citizen_walk_frame(0.0, 0.5) == 2
+			and CityMapScript.citizen_walk_frame(-1.0, 0.0) == 3,
+			"Passanti: offset individuale sposta la fase, distanze negative restano nel ciclo")
 
 
 # --- Helper -------------------------------------------------------------------

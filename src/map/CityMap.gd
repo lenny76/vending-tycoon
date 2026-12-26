@@ -189,21 +189,30 @@ const SWITCH_CHANCE := 0.4        # probabilità di cambiare strada a un incroci
 const SWITCH_COOLDOWN := 0.6      # s di attesa prima di un altro cambio (niente oscillazioni)
 const LANE_MARGIN := 6.0          # i segmenti corsia restano dentro i bordi strada
 const LANE_OFF := 9.0             # offset laterale massimo del passante dal centro strada
-const MACHINE_SHEET := preload("res://assets/prototipi/distributore_moderno.png")
+# Issue #61 (v0.22): sheet premium del distributore — 3 celle 32×32 con il
+# LED di stato già cotto (verde attivo / giallo scorte / rosso guasto). Asset
+# vettoriale: il filtro LINEAR va impostato sul layer _fx in _ready (texture_filter
+# non è ereditato dai figli in Godot 4).
+# Issue #63 (v0.22): 3 tipi di distributore × 3 stati in celle 32×32.
+# Righe: 0 caffè, 1 snack, 2 bibite; colonne: 0 attivo, 1 scorte basse,
+# 2 guasto (stessi LED cotto dell'atlante singolo, pixel (21,10)).
+const MACHINE_SHEET := preload("res://assets/grafica_premium/distributori_tipi_mappa.png")
 const MACHINE_FRAME_SIZE := Vector2(32, 32)
-const MACHINE_CELL_SIZE := Vector2(256, 256)
+const MACHINE_CELL_SIZE := Vector2(32, 32)
+const MACHINE_TYPE_ROWS := {"coffee": 0, "snack": 1, "drinks": 2}
 const DISTRICT_SIGN_SHEET := preload("res://assets/prototipi/insegne_moderno.png")
 # Grafica flat moderno con profondità (guida assets/style/style_guide_flat_moderno.md):
 # atlas moderni degli edifici (stessi frame/griglie degli SVG 8-bit, ora legacy)
 # e tasselli di superficie (64×16: 0 erba, 1 asfalto, 2 marciapiede, 3 acqua).
-const BUILDING_ATLAS := preload("res://assets/ui/edifici_citta_moderno.png")
-const NEIGHBORHOOD_ATLAS := preload("res://assets/ui/edifici_quartiere_moderno.png")
+# Issue #61 (v0.22): atlanti premium (stesse griglie/indici dei moderni).
+const BUILDING_ATLAS := preload("res://assets/grafica_premium/edifici_citta_premium.png")
+const NEIGHBORHOOD_ATLAS := preload("res://assets/grafica_premium/edifici_quartiere_premium.png")
 const URBAN_ATLAS := preload("res://assets/mappa/tessuto_quartieri_moderno.png")
 const TILES_MODERN := preload("res://assets/mappa/tiles_moderno.png")
 const TILE_CELL := 16
 const URBAN_CELL := Vector2(48, 48)
 const BUILDING_CELL := Vector2(72, 72)
-const HQ_ATLAS := preload("res://assets/ui/sedi_livelli.png")
+const HQ_ATLAS := preload("res://assets/grafica_premium/sedi_livelli_premium.png")
 const BUILDING_FRAMES := {
 	"station": 0, "office": 1, "park": 2, "school": 3, "hospital": 4,
 	"gym": 5, "supermarket": 6, "stadium": 7, "university": 8, "factory": 9,
@@ -232,21 +241,24 @@ const DISTRICT_SIGN_CELL_SIZE := Vector2(128, 128)
 const DISTRICT_SIGN_FRAMES := {
 	"station": 0, "office": 1, "hospital": 2, "park": 3, "school": 4, "gym": 5,
 }
-const CITIZEN_SHEET := preload("res://assets/mappa/passanti_moderno.png")
-const CITIZEN_FRAME_SIZE := Vector2(8, 8)
-const CITIZEN_CELL_SIZE := Vector2(64, 64)
+# Issue #61 (v0.22): foglio premium dei cittadini — 4 archetipi (righe) ×
+# 4 fotogrammi di camminata (colonne), celle 32×32 con ombra e bob già cotti.
+const CITIZEN_SHEET := preload("res://assets/grafica_premium/cittadini_premium.png")
+const CITIZEN_CELL_SIZE := Vector2(32, 32)
+const CITIZEN_DRAW_SIZE := Vector2(12, 12)   # dimensione a schermo del passante
+const CITIZEN_STRIDE := 22.0                 # px percorsi per un ciclo di 4 frame
 const MapLayerScript := preload("res://src/map/MapLayer.gd")
 
-# --- Asset «città viva» (issue #18) ------------------------------------------
-# Fogli a frame orizzontali 16×16, disegnati via codice nel layer _fx
-# (texture_filter NEAREST ereditato da CityMap): LED di stato del distributore,
-# pop-up «+€» delle vendite, acqua animata del fiume.
-const LED_SHEET := preload("res://assets/prototipi/led_stato.png")
-const LED_FRAME_SIZE := Vector2(16, 16)   # 3 frame 16×16: verde / giallo / rosso
-const LED_DRAW_SIZE := Vector2(7, 7)      # dimensione a schermo del LED sul pad
-# Colore dell'alone per ogni frame LED: verde attivo, giallo scorte, rosso guasto.
+# --- Asset «città viva» (issue #18, aggiornati issue #61) ---------------------
+# Il LED di stato del distributore è ora cotto nel sheet premium
+# (distributore_premium_mappa.png): restano solo gli aloni animati disegnati
+# nel layer _fx sopra il nucleo del LED. Pop-up «+€» delle vendite e acqua
+# animata del fiume: fogli 16×16 disegnati a scala 1:1 (il filtro LINEAR del
+# layer _fx non li degrada).
+# Colore dell'alone per ogni frame LED (colori esatti del sheet premium):
+# verde attivo, giallo scorte, rosso guasto.
 const LED_COLS := [
-	Color8(90, 220, 120), Color8(240, 200, 80), Color8(255, 110, 100),
+	Color8(62, 207, 110), Color8(242, 201, 76), Color8(229, 72, 77),
 ]
 const POPUP_SHEET := preload("res://assets/ui/popup_plus_euro.png")
 const POPUP_FRAME_SIZE := Vector2(16, 16)  # 3 frame 16×16 del pop-up «+€»
@@ -260,6 +272,25 @@ const POPUP_RISE := 26.0
 # Furgone decorativo alla fermata delle consegne (solo cosmetico): secondi
 # di visibilità dopo show_delivery_stops.
 const STOP_VAN_TTL := 4.0
+
+# --- Grafica premium «città viva» (issue #61, v0.22) --------------------------
+# Veicoli stradali e furgoni: 6 celle 48×80 orientate a NORD (0 auto rossa,
+# 1 auto blu, 2 auto bianca, 3 bici, 4 furgone città bianco tintabile con
+# l'accento del lotto, 5 furgone consegna VT). Ombre e dettagli cotti nel
+# foglio: nessuna tinta sui colori nativi (modulare sprite rossi/blu produce
+# fango). La rotazione usa draw_set_transform con angolo + PI/2: il texture
+# guarda a nord, la cella si allinea alla direzione di marcia.
+const VEHICLE_SHEET := preload("res://assets/grafica_premium/veicoli_premium.png")
+const VEHICLE_CELL_SIZE := Vector2(48, 80)
+const VEHICLE_DRAW_SIZE := Vector2(10.0, 16.7)  # auto/bici in strada
+const VAN_DRAW_SIZE := Vector2(12.0, 20.0)      # furgoni (corpo ~8.5×16 ruotato)
+# Alberi: 4 celle 32×32 (0 tondo, 1 a lobi, 2 conifera, 3 fiorito). Le
+# varianti procedurali storiche vengono rimappate: 0 tondo→0, 1 cipresso→2,
+# 2 latifoglia→1; i park usano la cella fiorita (3).
+const TREE_SHEET := preload("res://assets/grafica_premium/alberi_premium.png")
+const TREE_CELL_SIZE := Vector2(32, 32)
+const TREE_DRAW_SIZE := Vector2(15, 15)         # cella a schermo (ombra inclusa)
+const TREE_VARIANT_MAP := [0, 2, 1, 3]          # variante storica → cella sheet
 
 # Palette urbana v2 (facciate dei blocchi decorativi, auto, alberi).
 const URBAN_COLS := [
@@ -358,15 +389,22 @@ static func effective_zoom_min(vp_size: Vector2) -> float:
 # Statici e puri come gli helper di adattamento: verificabili headless senza
 # scena (vedi tools/test_layout.gd e tools/test_interfaccia.gd).
 
-# Frame LED del distributore (foglio led_stato.png): 0 = verde attivo,
-# 1 = giallo scorte basse (stock <= 1/4 della capacità, vuoto compreso),
-# 2 = rosso guasto.
+# Frame LED del distributore (issue #61: il foglio premium ha il LED cotto,
+# cella 0 verde / 1 giallo / 2 rosso; la stessa enum resta per Main.gd):
+# 0 = verde attivo, 1 = giallo scorte basse (stock <= 1/4 della capacità,
+# vuoto compreso), 2 = rosso guasto.
 static func machine_led_frame(m: Dictionary) -> int:
 	if bool(m.get("broken", false)):
 		return 2
 	if int(m.get("stock", 0)) <= int(GameData.MACHINE_CAPACITY / 4.0):
 		return 1
 	return 0
+
+
+# Riga del foglio tipi (issue #63): 0 caffè, 1 snack, 2 bibite. Usa l'helper
+# unico GameData.machine_type_for_product (condiviso con Main e test).
+static func machine_type_row(product_id: String) -> int:
+	return int(MACHINE_TYPE_ROWS.get(GameData.machine_type_for_product(product_id), 2))
 
 
 # Alpha della tinta serale del ciclo giorno/notte: 0 fino alle 16:00 (960 min),
@@ -413,14 +451,23 @@ static func crowd_visible(crowd_seed: float, share: float) -> bool:
 	return crowd_seed < 0.25 + 0.75 * clampf(share, 0.0, 1.0)
 
 
-# Origine in pixel della cella del foglio passanti (passanti_moderno.png,
-# 4×2 = 8 varianti distinte, NON fotogrammi di camminata) per la variante
-# [0..7] (issue #41: ogni passante tiene la sua variante fissa, niente
-# lampeggio tra celle). Varianti fuori range vengono clampate a [0, 7].
-static func citizen_cell_origin(variant: int) -> Vector2:
+# Origine in pixel della cella del foglio premium cittadini (issue #61:
+# cittadini_premium.png, 4 archetipi × 4 fotogrammi di camminata, celle
+# 32×32). La variante del passante [0..7] mappa sulla RIGA (variante % 4):
+# ogni passante tiene l'archetipo fisso (issue #41: niente lampeggio tra
+# celle); il fotogramma è scelto a disegno da citizen_walk_frame. Varianti
+# fuori range vengono clampate a [0, 7].
+static func citizen_cell_origin(variant: int, frame := 0) -> Vector2:
 	var v := clampi(variant, 0, 7)
-	@warning_ignore("integer_division")
-	return Vector2((v % 4) * CITIZEN_CELL_SIZE.x, (v / 4) * CITIZEN_CELL_SIZE.y)
+	return Vector2(frame * CITIZEN_CELL_SIZE.x, (v % 4) * CITIZEN_CELL_SIZE.y)
+
+
+# Fotogramma di camminata [0..3] del passante: la fase deriva dalla distanza
+# percorsa sulla corsia (ct["s"]) più un offset individuale (ct["walk_offset"],
+# [0,1)) per sfasare la folla. Funzione pura e deterministica, chiamata a
+# disegno: nessuna modifica alla simulazione (issue #61).
+static func citizen_walk_frame(distance: float, walk_offset: float) -> int:
+	return floori(fposmod(float(distance) / CITIZEN_STRIDE + float(walk_offset), 1.0) * 4.0)
 
 
 # --- Layer di disegno (v0.8.0) ------------------------------------------------
@@ -521,6 +568,15 @@ func _ready() -> void:
 	_fx = MapLayerScript.new()
 	_fx.owner_map = self
 	_fx.method = &"_draw_fx_content"
+	# Issue #61: gli asset premium (distributori, cittadini, veicoli, furgoni)
+	# sono vettoriali, non pixel art: filtro LINEAR sul layer animato. In
+	# Godot 4 texture_filter NON è ereditato dai figli (il default di progetto
+	# è NEAREST), quindi va impostato esplicitamente. Sul _fx passano anche i
+	# fogli 16×16 di acqua e pop-up, disegnati a scala 1:1: nessuna degradazione.
+	# Il layer _static resta NEAREST: edifici e tessuti urbani sono scalati e
+	# il pixel art va mantenuto croccante (gli alberi premium restano leggermente
+	# sgranati: compromesso accettato per non toccare la geometria statica).
+	_fx.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	add_child(_fx)
 	game.changed.connect(_on_game_changed)
 	# Resize live (desktop) e cambio di orientamento (mobile): il segnale è
@@ -1072,7 +1128,9 @@ func _seed_citizens() -> void:
 		# dei passanti segue il transito del quartiere (issue #18).
 		c["district"] = _nearest_district_id(c["pos"])
 		c["crowd_seed"] = rng.randf()
-		# Variante fissa del foglio 4×2 (8 look distinti): prima il disegno
+		# Variante fissa dell'archetipo (issue #41): con il foglio premium
+		# 4×4 della issue #61 la variante mappa sulla riga (v%4), quindi i
+		# valori 0..7 coprono i 4 archetipi due volte. Prima il disegno
 		# alternava due celle come fotogrammi e il passante "lampeggiava" tra
 		# due abiti (issue #41).
 		c["variant"] = rng.randi_range(0, 7)
@@ -1725,22 +1783,17 @@ func _block_plaza(c: CanvasItem, lot: Rect2, rng: RandomNumberGenerator) -> void
 			_draw_tree(c, p - Vector2(7, 7), rng.randf_range(1.6, 2.3), rng.randi_range(0, 2))
 
 
-# Albero flat moderno: ombra morbida blu-notte a sud-est, tronco corto, chioma
-# a due toni (base più scura a sud, luce a nord-ovest).
+# Albero premium (issue #61): cella 32×32 del foglio alberi_premium.png,
+# disegnata a 15×15·s con ombra morbida già cotta nel foglio. Le vecchie
+# varianti procedurali vengono rimappate (TREE_VARIANT_MAP): 0 tondo→0,
+# 1 cipresso→2 (conifera), 2 latifoglia a lobi→1. Il footprint a terra
+# (~−1.1..11.6 px per s=1) coincide con l'albero procedurale storico.
 func _draw_tree(c: CanvasItem, p: Vector2, scale := 1.0, variant := 0) -> void:
 	var s := maxf(scale, 0.2)
-	c.draw_circle(p + Vector2(5.5, 6.5) * s, 6.0 * s, SOFT_SHADOW, true, -1.0, true)
-	c.draw_rect(Rect2(p + Vector2(3.2, 5.0) * s, Vector2(2.4, 4.0) * s), Color8(138, 107, 75))
-	if variant == 1: # cipresso affusolato
-		c.draw_style_box(_rounded_box(Color8(56, 111, 85), 5), Rect2(p + Vector2(1, -4) * s, Vector2(7, 12) * s))
-		c.draw_line(p + Vector2(3.6, -1) * s, p + Vector2(3.6, 5.0) * s, Color8(105, 159, 109), 2.4 * s, true)
-		return
-	if variant == 2: # latifoglia a più lobi
-		c.draw_circle(p + Vector2(1, 3) * s, 4.2 * s, Color8(73, 132, 83), true, -1.0, true)
-		c.draw_circle(p + Vector2(8, 3) * s, 4.6 * s, Color8(73, 132, 83), true, -1.0, true)
-	c.draw_circle(p + Vector2(4.5, 4.0) * s, 5.6 * s, Color8(63, 124, 88))
-	c.draw_circle(p + Vector2(3.9, 3.3) * s, 4.5 * s, Color8(85, 168, 99))
-	c.draw_circle(p + Vector2(3.3, 2.7) * s, 2.7 * s, Color8(133, 167, 110))
+	var cell: int = TREE_VARIANT_MAP[clampi(variant, 0, 3)]
+	var source := Rect2(Vector2(cell * TREE_CELL_SIZE.x, 0), TREE_CELL_SIZE)
+	c.draw_texture_rect_region(TREE_SHEET,
+			Rect2(p + Vector2(-2.5, -2.0) * s, TREE_DRAW_SIZE * s), source)
 
 
 static func _park_center(lot: Rect2) -> Vector2:
@@ -1765,7 +1818,8 @@ func _draw_park(c: CanvasItem, lot: Rect2) -> void:
 	for side in [-1, 1]:
 		for i in range(4):
 			var p := center + Vector2(float(side) * rng.randf_range(28, 33), -30 + i * 18)
-			_draw_tree(c, p - Vector2(4, 4), rng.randf_range(0.9, 1.24), rng.randi_range(0, 2))
+			# Issue #61: nel parco usano la cella «fiorita» del foglio premium.
+			_draw_tree(c, p - Vector2(4, 4), rng.randf_range(0.9, 1.24), 3)
 	for side in [-1, 1]:
 		var bed := center + Vector2(10 * side, 22)
 		c.draw_circle(bed, 5.0, Color8(63, 124, 88), true, -1, true)
@@ -2074,6 +2128,7 @@ func _draw_data_lot(c: CanvasItem, lot: Rect2, value: float, view: Rect2) -> voi
 
 func _draw_street_motion(c: CanvasItem, view: Rect2) -> void:
 	var night := window_light(_day_minute, true)
+	var close := close_detail(camera.zoom.x)
 	for vehicle in _street_traffic:
 		var lane: Dictionary = _lanes[int(vehicle.x)]
 		var along: Vector2 = lane["dir"]
@@ -2086,25 +2141,20 @@ func _draw_street_motion(c: CanvasItem, view: Rect2) -> void:
 		if not view.has_point(p):
 			continue
 		var alpha := minf(1.0, minf(dist, length - dist) / 13.0)
-		c.draw_set_transform(p, (along * vehicle.y).angle())
-		if bike:
-			var tire := Color(STREET_METAL, alpha)
-			c.draw_circle(Vector2(-4, 0), 1.65, tire, true, -1, true)
-			c.draw_circle(Vector2(4, 0), 1.65, tire, true, -1, true)
-			c.draw_line(Vector2(-3, 0), Vector2(3, 0), Color(STREET_PAINT, alpha), 1.3, true)
-			c.draw_circle(Vector2.ZERO, 2.0, Color(Color8(101, 174, 151), alpha), true, -1, true)
-		else:
-			var col := street_vehicle_color(int(vehicle.w))
-			c.draw_line(Vector2(-4, 1.7), Vector2(6, 1.7), Color(SOFT_SHADOW, 0.21 * alpha), 6.5, true)
-			# Capsule per tenere leggibile la silhouette anche senza texture.
-			c.draw_rect(Rect2(-5.4, -3.2, 10.8, 6.4), Color(col, alpha))
-			c.draw_circle(Vector2(-5.3, 0), 3.2, Color(col, alpha), true, -1, true)
-			c.draw_circle(Vector2(5.3, 0), 3.2, Color(col, alpha), true, -1, true)
-			c.draw_rect(Rect2(1.8, -2.6, 2.9, 5.2), Color(Color8(53, 78, 99), alpha))
-			c.draw_line(Vector2(6.7, -1.5), Vector2(6.7, 1.5), Color(STREET_PAINT, alpha), 1.3, true)
-			if night > 0.1 and close_detail(camera.zoom.x):
-				c.draw_line(Vector2(7, 0), Vector2(17, 0), Color(WINDOW_WARM, 0.23 * night * alpha), 5, true)
-				c.draw_line(Vector2(-7, -2), Vector2(-7, 2), Color(SIGNAL_RED, night * alpha), 1.5, true)
+		# Issue #61: sprite premium (celle 48×80 orientate a NORD) ruotati
+		# sulla direzione di marcia (angolo + PI/2). Colori nativi del foglio,
+		# nessuna modulazione cromatica: il fade ai bordi strada resta solo
+		# sull'alpha (bianco attenuato; tinture sui sprite rossi/blu farebbero
+		# fango, come già notato per il traffico di CityActivity).
+		c.draw_set_transform(p, (along * vehicle.y).angle() + PI / 2.0)
+		var fade := Color(1.0, 1.0, 1.0, alpha)
+		var cell := 3 if bike else int(vehicle.w) % 3
+		c.draw_texture_rect_region(VEHICLE_SHEET, Rect2(-VEHICLE_DRAW_SIZE / 2.0, VEHICLE_DRAW_SIZE),
+				Rect2(Vector2(cell * VEHICLE_CELL_SIZE.x, 0), VEHICLE_CELL_SIZE), fade)
+		if not bike and night > 0.1 and close:
+			# Fascio dei fari e luci stop in spazio locale (avanti del texture = −y).
+			c.draw_line(Vector2(0, -7), Vector2(0, -17), Color(WINDOW_WARM, 0.23 * night * alpha), 5, true)
+			c.draw_line(Vector2(-2, 6.5), Vector2(2, 6.5), Color(SIGNAL_RED, night * alpha), 1.5, true)
 	c.draw_set_transform(Vector2.ZERO)
 	for s in _street_signals:
 		var p := Vector2(s.x, s.y)
@@ -2334,13 +2384,14 @@ func _draw_free_slot(c: CanvasItem, pad: Rect2) -> void:
 
 
 func _draw_machine(c: CanvasItem, pad: Rect2, m: Dictionary) -> void:
-	var frame := 0
-	if bool(m["broken"]):
-		frame = 2
-	elif int(m["stock"]) == 0:
-		frame = 1
+	# Issue #61/#63: il foglio premium 3×3 ha il LED di stato cotto nella
+	# cella; il frame è la stessa logica LED usata da Main.gd
+	# (machine_led_frame): guasto → rosso, scorte ≤ 1/4 → giallo, altrimenti
+	# verde. La riga dipende dal tipo di prodotto (caffè/snack/bibite).
+	var frame := machine_led_frame(m)
+	var row := machine_type_row(String(m.get("product_id", "")))
 	var top_left := pad.get_center() - MACHINE_FRAME_SIZE / 2.0
-	var source := Rect2(Vector2(frame * MACHINE_CELL_SIZE.x, 0), MACHINE_CELL_SIZE)
+	var source := Rect2(Vector2(frame * MACHINE_CELL_SIZE.x, row * MACHINE_CELL_SIZE.y), MACHINE_CELL_SIZE)
 	var sh_m: Color = MapData.COL["shadow"]
 	c.draw_rect(Rect2(top_left + Vector2(1, 25), Vector2(30, 12)), Color(sh_m.r, sh_m.g, sh_m.b, 0.45))
 	c.draw_texture_rect_region(MACHINE_SHEET, Rect2(top_left, MACHINE_FRAME_SIZE), source)
@@ -2361,27 +2412,21 @@ func _draw_machine(c: CanvasItem, pad: Rect2, m: Dictionary) -> void:
 	c.draw_rect(chip, Color8(18, 20, 26))
 	c.draw_rect(chip.grow(-1.0), pcol)
 
-	# LED di stato (issue #18): verde pulsante / giallo scorte basse / rosso
-	# lampeggiante, con alone. Angolo alto-sinistro dello sprite (il chip
-	# prodotto occupa l'angolo alto-destro).
-	var led := machine_led_frame(m)
-	var lcol: Color = LED_COLS[led]
-	var led_rect := Rect2(top_left + Vector2(4.0, 3.0), LED_DRAW_SIZE + Vector2.ONE)
+	# Aloni animati del LED (issue #18, adattati issue #61): il nucleo verde/
+	# giallo/rosso è cotto nel foglio; restano gli aloni — pulsanti quando
+	# attivo, alone lampeggiante quando guasto — centrati sul nucleo del LED
+	# del sheet premium (verificato: x 20–22, y 8–11 della cella 32×32).
+	var lcol: Color = LED_COLS[frame]
+	var led_center := top_left + Vector2(21.5, 9.5)
 	var blink := fmod(_walk_clock * 2.0, 1.0) < 0.6
 	var pulse := 0.5 + 0.5 * sin(_walk_clock * TAU)
 	var glow_a := 0.20
-	var led_alpha := 1.0
-	if led == 0:
+	if frame == 0:
 		glow_a = 0.16 + 0.14 * pulse
-		led_alpha = 0.75 + 0.25 * pulse
-	elif led == 2:
+	elif frame == 2:
 		glow_a = 0.28 if blink else 0.08
-		led_alpha = 1.0 if blink else 0.65
-	c.draw_circle(led_rect.get_center(), 4.7, Color("#16222f"), true, -1, true)
-	c.draw_circle(led_rect.get_center(), 7.0, Color(lcol, glow_a * 0.58), true, -1, true)
-	c.draw_circle(led_rect.get_center(), 5.0, Color(lcol, glow_a), true, -1, true)
-	var led_src := Rect2(Vector2(led * LED_FRAME_SIZE.x, 0), LED_FRAME_SIZE)
-	c.draw_texture_rect_region(LED_SHEET, led_rect, led_src, Color(1, 1, 1, led_alpha))
+	c.draw_circle(led_center, 7.0, Color(lcol, glow_a * 0.58), true, -1, true)
+	c.draw_circle(led_center, 5.0, Color(lcol, glow_a), true, -1, true)
 
 	var frac := clampf(float(m["stock"]) / float(GameData.MACHINE_CAPACITY), 0.0, 1.0)
 	var bar := Rect2(top_left + Vector2(3, 32), Vector2(26, 4))
@@ -2503,7 +2548,6 @@ func _draw_citizens(c: CanvasItem, view: Rect2) -> void:
 	# passante è visibile con probabilità crowd_visible(seme, quota del suo
 	# quartiere); senza dati di transito la folla è tutta visibile (comportamento
 	# storico).
-	var detailed := close_detail(camera.zoom.x)
 	for ct in _citizens:
 		var center: Vector2 = ct["pos"]
 		if not view.has_point(center):
@@ -2512,13 +2556,14 @@ func _draw_citizens(c: CanvasItem, view: Rect2) -> void:
 			var share := float(_traffic_by_id.get(String(ct.get("district", "")), 0)) / _traffic_peak
 			if not crowd_visible(float(ct.get("crowd_seed", 0.0)), share):
 				continue
-		if detailed:
-			c.draw_line(center + Vector2(-1, 3), center + Vector2(3, 3), SOFT_SHADOW, 2.7, true)
-		# Variante fissa per passante nel foglio 4×2 (issue #41): niente più
-		# alternanza tra due celle (lampeggio rosso/blu); il movimento resta
-		# dato dallo scorrimento sulla corsia.
-		var source := Rect2(citizen_cell_origin(int(ct.get("variant", 0))), CITIZEN_CELL_SIZE)
-		c.draw_texture_rect_region(CITIZEN_SHEET, Rect2(center - CITIZEN_FRAME_SIZE / 2.0, CITIZEN_FRAME_SIZE), source)
+		# Issue #61: foglio premium 4 archetipi × 4 fotogrammi di camminata.
+		# L'archetipo è fisso per passante (issue #41: niente lampeggio tra
+		# celle); il fotogramma deriva dalla distanza percorsa sulla corsia +
+		# offset individuale: pura vista, la simulazione non cambia. Ombra e
+		# bob sono cotti nel foglio (niente alone disegnato a parte).
+		var frame := citizen_walk_frame(float(ct["s"]), float(ct["walk_offset"]))
+		var source := Rect2(citizen_cell_origin(int(ct.get("variant", 0)), frame), CITIZEN_CELL_SIZE)
+		c.draw_texture_rect_region(CITIZEN_SHEET, Rect2(center - CITIZEN_DRAW_SIZE / 2.0, CITIZEN_DRAW_SIZE), source)
 
 
 func _draw_district_label(c: CanvasItem, d: Dictionary) -> void:
@@ -2777,7 +2822,8 @@ func _draw_hq_fx(c: CanvasItem) -> void:
 		var accent: Color = decor["accent"]
 		var count := hq_van_count(int(decor["vans"]), parking.size())
 		for i in range(count):
-			_draw_van(c, parking[i], accent, 0.85)
+			# Issue #61: livery 1 = «furgone città» tintato con l'accento HQ.
+			_draw_van(c, parking[i], accent, 0.85, 1)
 		if _sign_lights_enabled and night >= 0.08:
 			var sign := _hq_company_sign(decor["lot"], decor["face"])
 			_draw_warm_light(c, sign - Vector2(20, 0), night)
@@ -2809,7 +2855,8 @@ func _draw_hq_available(c: CanvasItem, lot: Rect2, accent: Color) -> void:
 	var sign_pos := lot.get_center() + Vector2(-12.0, -18.0)
 	c.draw_style_box(_rounded_box(MapData.COL["bg"], 3.0, accent.darkened(0.10), 1,
 			3, Color(sh.r, sh.g, sh.b, 0.25)), Rect2(sign_pos, Vector2(24, 24)))
-	_draw_van(c, sign_pos + Vector2(12, 12), accent)
+	# Issue #61: livery 1 = «furgone città» tintato con l'accento del lotto.
+	_draw_van(c, sign_pos + Vector2(12, 12), accent, 1.0, 1)
 
 
 static func hq_level_frame(level: int) -> Rect2:
@@ -2875,19 +2922,26 @@ func _draw_dashed_border(c: CanvasItem, r: Rect2, col: Color, dash_px: float, ga
 		y += dash_px + gap_px
 
 
-# Furgone 8-bit (punto = centro): corpo bianco 12×8, cabina colorata,
-# finestrino blu, ruote scure. `scale` ingrandisce il veicolo a zoom basso
-# senza alterare i cartelli 24×24 dei lotti sede (che usano il default 1.0).
-func _draw_van(c: CanvasItem, p: Vector2, accent: Color, scale: float = 1.0) -> void:
+# Furgone premium (issue #61, punto = centro): cella 48×80 del foglio
+# veicoli_premium.png ruotata di +90° (nel sheet il furgone guarda a NORD,
+# qui procede verso DESTRA come il furgone 8-bit storico: cabina a +x).
+# Ombra e dettagli cotti nel foglio. `livery`: 0 = cella 5 «furgone consegna
+# VT» senza tinta (default: fermata e percorso consegne), 1 = cella 4
+# «furgone città» tinta con l'accento del lotto sede (parcheggi HQ e
+# cartello 24×24). `scale` ingrandisce il veicolo a zoom basso senza alterare
+# i cartelli 24×24 dei lotti sede (che usano il default 1.0).
+func _draw_van(c: CanvasItem, p: Vector2, accent: Color, scale: float = 1.0, livery: int = 0) -> void:
 	var s := maxf(scale, 0.1)
-	c.draw_line(p + Vector2(-6, 3) * s, p + Vector2(9, 3) * s, SOFT_SHADOW, 6 * s, true)
-	c.draw_rect(Rect2(p + Vector2(-8.0, -4.0) * s, Vector2(12.0, 8.0) * s), Color8(240, 240, 235))
-	c.draw_rect(Rect2(p + Vector2(4.0, -3.0) * s, Vector2(4.0, 7.0) * s), accent)
-	c.draw_rect(Rect2(p + Vector2(4.0, -2.0) * s, Vector2(3.0, 3.0) * s), Color8(120, 170, 220))
-	c.draw_rect(Rect2(p + Vector2(-6.0, 4.0) * s, Vector2(3.0, 2.0) * s), Color8(40, 42, 48))
-	c.draw_rect(Rect2(p + Vector2(3.0, 4.0) * s, Vector2(3.0, 2.0) * s), Color8(40, 42, 48))
+	var cell := 4 if livery == 1 else 5
+	var source := Rect2(Vector2(cell * VEHICLE_CELL_SIZE.x, 0), VEHICLE_CELL_SIZE)
+	var size := VAN_DRAW_SIZE * s
+	var mod: Color = accent if livery == 1 else Color(1.0, 1.0, 1.0)
+	c.draw_set_transform(p, PI / 2.0)
+	c.draw_texture_rect_region(VEHICLE_SHEET, Rect2(-size / 2.0, size), source, mod)
+	c.draw_set_transform(Vector2.ZERO)
 	var night := window_light(_day_minute, true)
 	if night > 0.1 and close_detail(camera.zoom.x):
+		# Fari e luci stop in spazio mondo (il furgone guarda a destra).
 		c.draw_line(p + Vector2(7, 0) * s, p + Vector2(17, 0) * s,
 			Color(WINDOW_WARM, 0.28 * night), 5.0 * s, true)
 		c.draw_line(p + Vector2(-8, -2) * s, p + Vector2(-8, 2) * s,

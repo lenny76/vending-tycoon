@@ -1,15 +1,24 @@
 extends Node2D
 
 const TILE := 16.0
-# Palette flat moderno (guida grafica): oro, blu pubblico, bianco caldo; ombra
-# morbida blu-notte #0A0E16 e banda sud più scura (mai nero puro).
-const CAR_COLORS := [Color8(232, 188, 85), Color8(109, 146, 192), Color8(237, 239, 242)]
-const CAR_SHADOW := Color(0.039, 0.055, 0.086, 0.45)
+# Issue #61 (v0.22): traffico ambientale con gli sprite premium del foglio
+# veicoli (celle 0/1/2: auto rossa, blu, bianca, orientate a NORD). Ombra e
+# dettagli sono cotti nel foglio: niente più rettangoli e bande manuali.
+# I colori restano quelli nativi del sheet (modulare sprite rossi/blu con
+# tinte produce fango). Asset vettoriale: filtro LINEAR esplicito (in Godot 4
+# texture_filter non è ereditato dai figli e il default di progetto è NEAREST).
+const CAR_SHEET := preload("res://assets/grafica_premium/veicoli_premium.png")
+const CAR_CELL_SIZE := Vector2(48, 80)
+const CAR_DRAW_SIZE := Vector2(10, 16.7)
 const MAX_CARS_PER_ROAD := 7
 
 var _roads: Array[Dictionary] = []
 var _clock := 0.0
 var _ambient := false
+
+
+func _ready() -> void:
+	texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 
 
 func setup(layout: Dictionary, activity: Dictionary) -> void:
@@ -65,12 +74,11 @@ func _draw() -> void:
 					else Vector2(r.get_center().x + offset, r.position.y + phase)
 			if not bounds.has_point(center):
 				continue
-			var size := Vector2(10, 5) if horizontal else Vector2(5, 10)
-			draw_rect(Rect2(center - size / 2.0 + Vector2(1.5, 2.0), size), CAR_SHADOW)
-			var car_col: Color = CAR_COLORS[i % CAR_COLORS.size()]
-			draw_rect(Rect2(center - size / 2.0, size), car_col)
-			# Banda sud-lato più scura: profondità flat senza outline.
-			if horizontal:
-				draw_rect(Rect2(center.x - size.x / 2.0, center.y + size.y / 2.0 - 1.5, size.x, 1.5), car_col.darkened(0.22))
-			else:
-				draw_rect(Rect2(center.x + size.x / 2.0 - 1.5, center.y - size.y / 2.0, 1.5, size.y), car_col.darkened(0.22))
+			# Issue #61: sprite a NORD → rotazione angolo di marcia + PI/2
+			# (stessa convenzione del traffico stradale di CityMap).
+			var dir_vec := Vector2(direction, 0.0) if horizontal else Vector2(0.0, direction)
+			draw_set_transform(center, dir_vec.angle() + PI / 2.0)
+			var cell := i % 3
+			draw_texture_rect_region(CAR_SHEET, Rect2(-CAR_DRAW_SIZE / 2.0, CAR_DRAW_SIZE),
+					Rect2(Vector2(cell * CAR_CELL_SIZE.x, 0), CAR_CELL_SIZE))
+			draw_set_transform(Vector2.ZERO)

@@ -495,6 +495,15 @@ func _run() -> void:
 		if icon == null or icon.get_size() != Vector2(16, 16):
 			_finish("Icona del prodotto mancante o di dimensione errata.")
 			return
+	# Issue #63 (v0.22): la scheda illustrata del pannello mostra il tipo di
+	# distributore giusto per il prodotto (qui acqua => bibite).
+	var hero_type := ""
+	for node in app.panel.find_children("*", "TextureRect", true, false):
+		if node.has_meta("machine_type"):
+			hero_type = String(node.get_meta("machine_type"))
+	if hero_type != "drinks":
+		_finish("Issue #63: il pannello del distributore (acqua) deve mostrare l'illustrazione bibite (trovato '%s')." % hero_type)
+		return
 
 	# --- Pannello v0.4.1: gerarchia, scorte, acquisto -------------------------
 	if not _panel_has_text(app, "PRODOTTO · passo 1") or not _panel_has_text(app, "SCORTE · passo 2"):

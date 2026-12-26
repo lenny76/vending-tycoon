@@ -4,14 +4,28 @@ extends Control
 const PRODUCT_ICONS := preload("res://assets/ui/prodotti.png")
 const PRODUCT_ICON_SIZE := Vector2(16, 16)
 const PRODUCT_ICON_ORDER := ["water", "soda", "coffee", "snack", "energy", "sandwich"]
+# Issue #61/#63 (v0.22): icone prodotto premium (6 celle 128×128 in ordine
+# PRODUCT_ICON_ORDER) per il riepilogo grande del pannello; il selettore
+# OptionButton mantiene le icone 16×16 leggibili nel menu a tendina.
+const PRODUCT_ICONS_PREMIUM := preload("res://assets/grafica_premium/prodotti_premium_6.png")
+const PRODUCT_ICON_PREMIUM_SIZE := Vector2(128, 128)
+# Illustrazioni grandi per tipo di distributore (issue #63): il pannello
+# mostra la macchina del prodotto selezionato.
+const MACHINE_ILLUSTRATIONS := {
+	"coffee": preload("res://assets/grafica_premium/distributore_caffe_premium.png"),
+	"snack": preload("res://assets/grafica_premium/distributore_snack_premium.png"),
+	"drinks": preload("res://assets/grafica_premium/distributore_bibite_premium.png"),
+}
+const SPLASH_ART := preload("res://assets/grafica_premium/splash_vending_1280.png")
 const HUD_GLYPHS := preload("res://assets/ui/hud_glyphs.svg")
 const MENU_LOGO := preload("res://assets/ui/logo_vending.svg")
 const MENU_CITY := preload("res://assets/ui/menu_city.svg")
 # Pagina della repo per il link del menu (issue #16).
 const REPO_URL := "https://github.com/lenny76/vending-tycoon"
-# Foglio degli stati del distributore (stesso asset usato dalla mappa):
-# frame 0 = operativa, 1 = senza scorte, 2 = guasta.
-const MACHINE_SHEET := preload("res://assets/prototipi/distributore_moderno.png")
+# Foglio dei tipi/stati del distributore (stesso asset usato dalla mappa,
+# issue #61/#63): 3 righe (caffè/snack/bibite) × 3 colonne (attivo/scorte
+# basse/guasto), celle 32×32.
+const MACHINE_SHEET := preload("res://assets/grafica_premium/distributori_tipi_mappa.png")
 const MACHINE_FRAME_SIZE := Vector2(32, 32)
 const CityRhythm := preload("res://src/core/CityRhythm.gd")
 const CityActivity := preload("res://src/CityActivity.gd")
@@ -87,6 +101,15 @@ static var settings_path := SETTINGS_PATH_DEFAULT
 var game: Node
 
 var city_map: Node2D
+# Issue #61 (v0.22): splash animato all'avvio e flash di cambio giorno;
+# impulso visivo della cassa. In headless restano spenti (test deterministici).
+var splash_layer: CanvasLayer
+var splash_root: Control
+var _splash_closing := false
+var day_flash: ColorRect
+var _day_flash_tween: Tween
+var _last_cash_pulse := 0.0
+var _cash_pulse_ready := false
 var minimap_panel: PanelContainer
 var minimap_view: Minimap
 var map_zoom_in: Button
@@ -580,6 +603,8 @@ func _ready() -> void:
 			_on_district_clicked(vt_modal)
 	if vt_modal.is_empty() and (not _debug_hooks or OS.get_environment("VT_DEMO").is_empty()):
 		_show_menu()
+	_build_day_flash()
+	_build_splash()
 	# Smoke test portrait (v0.6.0): con VT_SMOKE_PORTRAIT=1 la finestra viene
 	# portata in verticale (430×930; stretch disattivato: viewport = finestra)
 	# e il gioco si chiude da solo dopo ~5 s: verifica best-effort che
@@ -598,6 +623,99 @@ func _exit_tree() -> void:
 	# prossima rotazione. Se chiudiamo ora non è figlio di Main.
 	if is_instance_valid(hud_top_v) and hud_top_v.get_parent() == null:
 		hud_top_v.free()
+
+
+# --- Splash, transizioni e micro-animazioni (issue #61, v0.22) ----------------
+# Solo presentazione: in headless (test) e con gli hook screenshot VT_* non
+# viene costruito, e con VT_REDUCE_MOTION le animazioni restano minime.
+
+func _build_splash() -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	if _debug_hooks and (not OS.get_environment("VT_SHOT").is_empty() \
+			or not OS.get_environment("VT_DEMO").is_empty() \
+			or not OS.get_environment("VT_MODAL").is_empty() \
+			or not OS.get_environment("VT_SMOKE_PORTRAIT").is_empty()):
+		return
+	splash_layer = CanvasLayer.new()
+	splash_layer.layer = 10
+	splash_layer.name = "SplashLayer"
+	add_child(splash_layer)
+	var root := ColorRect.new()
+	root.color = Color(0.039, 0.055, 0.086, 1.0)
+	root.mouse_filter = Control.MOUSE_FILTER_STOP
+	splash_layer.add_child(root)
+	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var art := TextureRect.new()
+	art.texture = SPLASH_ART
+	art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	art.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(art)
+	art.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root.gui_input.connect(_on_splash_gui_input)
+	splash_root = root
+	var hold := 0.9 if OS.has_environment("VT_REDUCE_MOTION") else 1.5
+	get_tree().create_timer(hold).timeout.connect(_dismiss_splash)
+
+
+func _on_splash_gui_input(event: InputEvent) -> void:
+	if (event is InputEventMouseButton or event is InputEventScreenTouch) and event.is_pressed():
+		_dismiss_splash()
+
+
+func _dismiss_splash() -> void:
+	if splash_root == null or not is_instance_valid(splash_root) or _splash_closing:
+		return
+	_splash_closing = true
+	var root := splash_root
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var layer := splash_layer
+	splash_root = null
+	if layer == null or not is_instance_valid(layer):
+		return
+	if DisplayServer.get_name() == "headless" or OS.has_environment("VT_REDUCE_MOTION"):
+		layer.queue_free()
+		return
+	var tw := create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	tw.tween_property(root, "modulate:a", 0.0, 0.32)
+	tw.tween_callback(layer.queue_free)
+
+
+func _build_day_flash() -> void:
+	var layer := CanvasLayer.new()
+	layer.layer = 3
+	layer.name = "DayFlashLayer"
+	add_child(layer)
+	day_flash = ColorRect.new()
+	day_flash.color = Color(0.98, 0.88, 0.60, 0.0)
+	day_flash.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(day_flash)
+	day_flash.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+
+func _flash_day_change() -> void:
+	if day_flash == null or DisplayServer.get_name() == "headless" \
+			or OS.has_environment("VT_REDUCE_MOTION"):
+		return
+	if _day_flash_tween != null and _day_flash_tween.is_valid():
+		_day_flash_tween.kill()
+	day_flash.color = Color(0.98, 0.88, 0.60, 0.16)
+	_day_flash_tween = create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	_day_flash_tween.tween_property(day_flash, "color:a", 0.0, 0.38)
+
+
+func _pulse_cash_label(up: bool) -> void:
+	if cash_label == null or DisplayServer.get_name() == "headless" \
+			or OS.has_environment("VT_REDUCE_MOTION"):
+		return
+	var prev: Tween = cash_label.get_meta("pulse", null) if cash_label.has_meta("pulse") else null
+	if prev != null and prev.is_valid():
+		prev.kill()
+	cash_label.modulate = Color(1.45, 1.45, 1.45, 1.0) if up else Color(1.45, 0.85, 0.80, 1.0)
+	var tw := cash_label.create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	tw.tween_property(cash_label, "modulate", Color.WHITE, 0.45)
+	cash_label.set_meta("pulse", tw)
 
 
 # --- Mondo ------------------------------------------------------------------
@@ -1627,18 +1745,18 @@ func _rebuild_panel() -> void:
 	header.add_theme_constant_override("separation", 10)
 	if not machine.is_empty():
 		var mh: Dictionary = machine
-		var frame := 0
-		if bool(mh["broken"]):
-			frame = 2
-		elif int(mh["stock"]) == 0:
-			frame = 1
+		var frame: int = CityMapScript.machine_led_frame(mh)
+		var row: int = CityMapScript.machine_type_row(String(mh["product_id"]))
 		var frame_atlas := AtlasTexture.new()
 		frame_atlas.atlas = MACHINE_SHEET
-		frame_atlas.region = Rect2(Vector2(frame * int(MACHINE_FRAME_SIZE.x), 0), MACHINE_FRAME_SIZE)
+		frame_atlas.region = Rect2(Vector2(frame * int(MACHINE_FRAME_SIZE.x), row * int(MACHINE_FRAME_SIZE.y)), MACHINE_FRAME_SIZE)
+		frame_atlas.filter_clip = true
 		var icon := TextureRect.new()
 		icon.texture = frame_atlas
-		icon.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-		icon.custom_minimum_size = MACHINE_FRAME_SIZE
+		icon.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		icon.custom_minimum_size = Vector2(36, 36)
 		header.add_child(icon)
 	var title := _label(str(loc["name"]), MODAL_TITLE_SIZE)
 	title.theme_type_variation = &"VendingHeading"
@@ -1916,6 +2034,76 @@ func _on_machine_remove_confirmed() -> void:
 # costo unitario e totale, e spiega perché l'acquisto è bloccato (pieno,
 # guasto, fondi insufficienti).
 
+# Scheda grande del distributore nel pannello macchina (issue #61/#63):
+# illustrazione premium per tipo di prodotto, icona prodotto ad alta qualità
+# e stato (guasto/scorte basse/esaurite). Nessun effetto sul core: pura UI.
+func _build_machine_hero(vbox: VBoxContainer, m: Dictionary, prod: Dictionary, stock: int) -> void:
+	var mtype := GameData.machine_type_for_product(String(m["product_id"]))
+	var card := PanelContainer.new()
+	card.add_theme_stylebox_override("panel", Design.box(Design.RAISED, Design.EDGE, 10, 10, 8, 4))
+	vbox.add_child(card)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 12)
+	card.add_child(row)
+	var art := TextureRect.new()
+	art.texture = MACHINE_ILLUSTRATIONS.get(mtype, MACHINE_ILLUSTRATIONS["drinks"])
+	art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	art.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	art.custom_minimum_size = Vector2(72, 108)
+	art.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	art.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	art.set_meta("machine_type", mtype)
+	row.add_child(art)
+	var info := VBoxContainer.new()
+	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	info.add_theme_constant_override("separation", 4)
+	row.add_child(info)
+	var captions := {"coffee": "Distributore caffè", "snack": "Distributore snack", "drinks": "Distributore bibite"}
+	var title := _label(str(captions.get(mtype, "Distributore")), 15)
+	title.theme_type_variation = &"VendingHeading"
+	title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	info.add_child(title)
+	var prow := HBoxContainer.new()
+	prow.add_theme_constant_override("separation", 6)
+	info.add_child(prow)
+	var idx := PRODUCT_ICON_ORDER.find(String(prod.get("id", "")))
+	if idx >= 0:
+		var atlas := AtlasTexture.new()
+		atlas.atlas = PRODUCT_ICONS_PREMIUM
+		atlas.region = Rect2(Vector2(idx * int(PRODUCT_ICON_PREMIUM_SIZE.x), 0), PRODUCT_ICON_PREMIUM_SIZE)
+		atlas.filter_clip = true
+		var picon := TextureRect.new()
+		picon.texture = atlas
+		picon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		picon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		picon.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+		picon.custom_minimum_size = Vector2(44, 44)
+		picon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		prow.add_child(picon)
+	var prod_lbl := _label("Prodotto: %s" % str(prod.get("name", "")), 13)
+	prod_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	prod_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	prod_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	prow.add_child(prod_lbl)
+	var low_threshold := int(GameData.MACHINE_CAPACITY / 4.0)
+	var state_txt := "Scorte %d/%d" % [stock, GameData.MACHINE_CAPACITY]
+	var state_col: Color = COL_DIM
+	if bool(m["broken"]):
+		state_txt = "Guasto — ripara il distributore"
+		state_col = COL_WARN
+	elif stock == 0:
+		state_txt = "Vendita ferma: scorte esaurite"
+		state_col = COL_ALERT
+	elif stock <= low_threshold:
+		state_txt = "Scorte basse (%d/%d)" % [stock, GameData.MACHINE_CAPACITY]
+		state_col = COL_ALERT
+	var state_lbl := _label(state_txt, 12)
+	state_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	state_lbl.modulate = state_col
+	info.add_child(state_lbl)
+
+
 func _build_machine_ui(vbox: VBoxContainer, loc: Dictionary, m: Dictionary, slot := 0) -> void:
 	var lid: String = loc["id"]
 	var prod := GameData.product_by_id(m["product_id"])
@@ -1926,6 +2114,10 @@ func _build_machine_ui(vbox: VBoxContainer, loc: Dictionary, m: Dictionary, slot
 	var missing := GameData.MACHINE_CAPACITY - stock
 	var unit_cost: float = game.stock_unit_cost(prod, game.day)
 	var total: float = game.stock_purchase_cost(prod, missing, game.day)
+
+	# Issue #61/#63 (v0.22): scheda illustrata della macchina (tipo caffè/
+	# snack/bibite) con icona prodotto premium e stato in evidenza.
+	_build_machine_hero(vbox, m, prod, stock)
 
 	# --- Passo 1: prodotto ---------------------------------------------------
 	_section(vbox, "PRODOTTO · passo 1")
@@ -2394,9 +2586,15 @@ func _connect_reveal(surface: Control) -> void:
 
 
 static func _fade_in(surface: Control) -> void:
-	surface.modulate.a = 0.76
-	var reveal := surface.create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-	reveal.tween_property(surface, "modulate:a", 1.0, 0.13)
+	# Issue #61 (v0.22): ingresso più deciso - dissolvenza da trasparente e
+	# leggero scale-in dal centro; solo compositing (hitbox/focus/layout già
+	# definitivi), quindi i test headless non sono toccati.
+	surface.modulate.a = 0.0
+	surface.pivot_offset = surface.size * 0.5
+	surface.scale = Vector2(0.985, 0.985)
+	var reveal := surface.create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT).set_parallel(true)
+	reveal.tween_property(surface, "modulate:a", 1.0, 0.16)
+	reveal.tween_property(surface, "scale", Vector2.ONE, 0.16)
 	surface.set_meta("reveal", reveal)
 
 
@@ -3907,6 +4105,11 @@ func _on_back_requested() -> void:
 # _unhandled_input, quindi nessun conflitto. L'evento viene marcato come
 # gestito per non propagarsi oltre.
 func _unhandled_input(event: InputEvent) -> void:
+	if splash_root != null and is_instance_valid(splash_root) \
+			and event is InputEventKey and event.is_pressed():
+		_dismiss_splash()
+		get_viewport().set_input_as_handled()
+		return
 	if not event.is_action_pressed("ui_cancel"):
 		return
 	if _bankruptcy_open:
@@ -4298,7 +4501,13 @@ func _hud_icon(frame: int) -> TextureRect:
 
 
 func _refresh() -> void:
-	cash_label.text = "€%.2f" % game.cash
+	var cash_now := float(game.cash)
+	var cash_changed := _cash_pulse_ready and not is_equal_approx(cash_now, _last_cash_pulse)
+	cash_label.text = "€%.2f" % cash_now
+	if cash_changed:
+		_pulse_cash_label(cash_now > _last_cash_pulse)
+	_last_cash_pulse = cash_now
+	_cash_pulse_ready = true
 	_refresh_city_events()
 	_refresh_pending_badges()
 	_refresh_forecast()
@@ -4577,6 +4786,7 @@ func _on_next_day() -> void:
 		_play_suono("guasto")
 	if _incassi_del_giorno() > 0.0:
 		_play_suono("monete")
+	_flash_day_change()
 
 
 # L'orologio è una modalità di gioco, non parte del salvataggio: niente
