@@ -1741,20 +1741,23 @@ func repair(location_id: String, slot := 0) -> void:
 # riparazione manuale (manutenzione della locazione). Se i fondi non
 # bastano per la riparazione in corso la catena si interrompe: la cassa non
 # va mai in negativo (bancarotta). Nessun tecnico => nessun effetto.
-func _auto_repair_technicians() -> void:
+# Ritorna il totale effettivamente addebitato nel giorno (issue #60), per
+# il riepilogo: i chiamanti che ignorano il valore restano validi.
+func _auto_repair_technicians() -> float:
 	var remaining := _hq_resource_total("technicians")
+	var paid := 0.0
 	for loc in locations:
 		if remaining <= 0:
-			return
+			return paid
 		var machines: Array = loc["machines"] if loc.has("machines") else []
 		for m in machines:
 			if remaining <= 0:
-				return
+				return paid
 			if not bool(m["broken"]):
 				continue
 			if cash < GameData.REPAIR_COST:
 				_log("Fondi insufficienti per la riparazione automatica del tecnico (€%.2f)." % GameData.REPAIR_COST)
-				return
+				return paid
 			_book_cash("maintenance", -GameData.REPAIR_COST)
 			var rec := _finance_record(String(loc["id"]))
 			rec["maintenance"] = float(rec["maintenance"]) + GameData.REPAIR_COST
@@ -1762,6 +1765,8 @@ func _auto_repair_technicians() -> void:
 			m["broken"] = false
 			_log("Tecnico: macchina riparata a %s (-€%.2f)." % [loc["name"], GameData.REPAIR_COST])
 			remaining -= 1
+			paid += GameData.REPAIR_COST
+	return paid
 
 
 # --- Simulazione del giorno ------------------------------------------------
@@ -1887,7 +1892,14 @@ func advance_day() -> void:
 	var hq_cost := hq_daily_cost()
 	if hq_cost > 0.0:
 		out_total += hq_cost
+	# Issue #60: il riepilogo riporta solo i debiti DAVVERO addebitati: se i
+	# fondi non bastano, canoni e sede non entrano né nella voce né nella
+	# variazione (la cassa non è mai diventata negativa per quei debiti).
+	var charged_rent := canone_total
+	var charged_hq := hq_cost
 	if out_total > 0.0 and cash < out_total:
+		charged_rent = 0.0
+		charged_hq = 0.0
 		_log("Bancarotta: fondi insufficienti per canoni e sede (cassa %s, servono %s)." % [cash, out_total])
 	else:
 		if out_total > 0.0:
@@ -1902,20 +1914,23 @@ func advance_day() -> void:
 			hq_record["maintenance"] = hq_cost
 	# Riparazioni automatiche dei tecnici (issue #25): dopo i debiti del
 	# giorno, prima del riepilogo. La cassa non può andare in negativo.
-	_auto_repair_technicians()
+	# Issue #60: il costo rientra nella variazione del riepilogo.
+	var repairs_paid := _auto_repair_technicians()
 	var fines := _apply_health_inspection()
 	_prune_finanze()
-	var hq_line := " · sede €%.2f" % hq_cost if hq_cost > 0.0 else ""
+	var hq_line := " · sede €%.2f" % charged_hq if charged_hq > 0.0 else ""
 	if _day_delivery_cost > 0.0:
 		hq_line += " · consegne €%.2f" % _day_delivery_cost
+	if repairs_paid > 0.0:
+		hq_line += " · riparazioni €%.2f" % repairs_paid
 	if fines > 0.0:
 		hq_line += " · multe €%.2f" % fines
 	# Il consuntivo resta tra le ultime notizie anche con molte locazioni.
 	if not surprise_news.is_empty():
 		_log(surprise_news)
 	_log("- Giorno %d: incassi €%.2f · canoni €%.2f%s · variazione %+.2f € · saldo €%.2f -" \
-			% [day, revenue, canone_total, hq_line,
-				revenue + surprise_cash - canone_total - hq_cost - _day_delivery_cost - fines, cash])
+			% [day, revenue, charged_rent, hq_line,
+				revenue + surprise_cash - charged_rent - charged_hq - _day_delivery_cost - fines - repairs_paid, cash])
 	# Bancarotta: se la cassa resta a zero, la partita è dichiarata bancarotta.
 	if cash <= 0.0:
 		bankrupt = true
@@ -2032,12 +2047,25 @@ func _simulate_location_multi(loc: Dictionary) -> float:
 			if _breakdown_roll(_machine_breakdown_id(loc, s), float(m["condition"])):
 				m["broken"] = true
 				_log("La macchina di %s si è rotta! Ripara al più presto." % loc["name"])
-		if int(m["stock"]) == 0:
+		# Issue #60: il sold-out vale solo per una macchina SVUOTATA OGGI
+		# (vendite > 0 e scorte a zero); una macchina già vuota prima delle
+		# vendite non dà il bonus della domanda alta.
+		if sales > 0 and int(m["stock"]) == 0:
 			sold_out = true
 	# Reputazione/log una volta per locazione.
 	if total_sales <= 0:
 		reputation = clampf(reputation - GameData.REP_NOSALE_PENALTY, 0.0, 100.0)
-		_log("%s: nessuna vendita — motivo." % loc["name"])
+		# Issue #60: motivo reale, coerente con il percorso a macchina
+		# singola (_simulate_machine).
+		var reason := "distributori guasti"
+		if not sales_of.is_empty():
+			var active_with_stock := false
+			for s: int in sales_of.keys():
+				if int(machines[s]["stock"]) > 0:
+					active_with_stock = true
+					break
+			reason = "domanda insufficiente" if active_with_stock else "scorte esaurite"
+		_log("%s: nessuna vendita — %s." % [loc["name"], reason])
 	elif sold_out:
 		reputation = clampf(reputation + GameData.REP_SOLD_OUT_BONUS, 0.0, 100.0)
 	return revenue

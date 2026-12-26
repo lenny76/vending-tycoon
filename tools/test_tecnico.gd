@@ -157,6 +157,12 @@ func _test_riparazione_automatica() -> void:
 	var fin: Dictionary = g.location_finances("gym")
 	_check(float(fin["maintenance"]) >= GameData.REPAIR_COST, "costo conteggiato in maintenance della locazione")
 	_check(_log_has(g, "Tecnico: macchina riparata"), "log della riparazione automatica")
+	# Issue #60: il riepilogo del giorno riporta le riparazioni dei tecnici
+	# e la variazione è netta anche del loro costo.
+	_check(_log_has(g, "riparazioni €%.2f" % GameData.REPAIR_COST),
+		"riepilogo: voce «riparazioni €40.00»")
+	_check(_log_has(g, "variazione %+.2f" % (-hq_cost - GameData.REPAIR_COST)),
+		"riepilogo: variazione netta delle riparazioni (%+.2f)" % (-hq_cost - GameData.REPAIR_COST))
 	# Il giorno dopo la macchina è di nuovo operativa: vende (lo stock cala).
 	g.advance_day()
 	_check(int(loc["machines"][0]["stock"]) < GameData.MACHINE_CAPACITY,

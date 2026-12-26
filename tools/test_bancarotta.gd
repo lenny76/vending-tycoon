@@ -62,6 +62,13 @@ func _cleanup_files() -> void:
 			DirAccess.remove_absolute(path)
 
 
+func _log_has(g, needle: String) -> bool:
+	for l in g.log_lines:
+		if String(l).contains(needle):
+			return true
+	return false
+
+
 # --- 1. Azioni con fondi insufficienti ---------------------------------------
 
 func _test_fondi_insufficienti() -> void:
@@ -121,6 +128,21 @@ func _test_giorno_con_debiti_soppressi() -> void:
 	g.advance_day()
 	_check(g.cash >= 0.0, "cassa non negativa con debiti sospesi")
 	_check(g.cash == 0.0, "cassa resta a zero (debito non applicato)")
+	# Issue #60: il riepilogo non riporta debiti non addebitati.
+	_check(_log_has(g, "canoni €0.00"), "riepilogo: canoni a zero (debito soppresso)")
+	_check(_log_has(g, "variazione +0.00"), "riepilogo: variazione +0.00 (debito soppresso)")
+	_check(_log_has(g, "saldo €0.00"), "riepilogo: saldo a zero")
+	# Issue #60: canone pubblico > cassa: il giorno non genera una
+	# variazione negativa per un debito che non è stato pagato.
+	var g2 = _new_game()
+	_unlock(g2, "park")
+	g2.cash = 1.0
+	g2.advance_day()
+	_check(is_equal_approx(g2.cash, 1.0), "cassa 1.0 invariata (canone non pagabile)")
+	_check(_log_has(g2, "canoni €0.00"), "riepilogo: canoni €0.00 (debito soppresso)")
+	_check(_log_has(g2, "variazione +0.00"), "riepilogo: variazione +0.00 con canone > cassa")
+	_check(_log_has(g2, "saldo €1.00"), "riepilogo: saldo €1.00")
+	_check(not bool(g2.is_bankrupt()), "nessuna bancarotta con cassa 1.0 > 0")
 
 
 # --- 3. La cassa resta non negativa in una sequenza normale ----------------

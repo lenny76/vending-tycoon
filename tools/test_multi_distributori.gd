@@ -79,6 +79,13 @@ func _cleanup_files() -> void:
 			DirAccess.remove_absolute(path)
 
 
+func _log_has(g, needle: String) -> bool:
+	for l in g.log_lines:
+		if String(l).contains(needle):
+			return true
+	return false
+
+
 # --- 1. Limite max_machines ---------------------------------------------------
 
 func _test_limite_max_machines() -> void:
@@ -276,6 +283,82 @@ func _test_reputazione() -> void:
 		if String(l).contains("nessuna vendita"):
 			found_nosale = true
 	_check(found_nosale, "log di nessuna vendita registrato")
+	# Issue #60 (B3): il bonus sold-out vale solo per una macchina SVUOTATA
+	# con le vendite di oggi: una macchina già vuota prima del giorno non lo
+	# concede, e la locazione non prende né bonus né penalità se vende.
+	var g3 = _new_game()
+	_unlock(g3, "gym")
+	g3.reputation = 50.0
+	_fixture_warehouse(g3, 2, true)  # fixture: magazzino per le due installazioni (issue #21)
+	g3.buy_machine("gym")
+	g3.buy_machine("gym")
+	g3.set_product("gym", "water", 0)
+	g3.set_product("gym", "water", 1)
+	g3.restock("gym", 0)
+	g3.restock("gym", 1)
+	var loc3: Dictionary = g3._location("gym")
+	loc3["machines"][0]["stock"] = 0  # già vuota prima del giorno
+	loc3["machines"][1]["stock"] = GameData.MACHINE_CAPACITY  # rifornita (80)
+	g3.advance_day()
+	_check(int(loc3["machines"][0]["stock"]) == 0, "B3: la macchina 0 era già vuota, resta vuota")
+	_check(int(loc3["machines"][1]["stock"]) > 0
+			and int(loc3["machines"][1]["stock"]) < GameData.MACHINE_CAPACITY,
+		"B3: la macchina 1 vende ma non si svuota (stock %d)" % int(loc3["machines"][1]["stock"]))
+	_check(is_equal_approx(g3.reputation, 50.0),
+		"B3: nessun REP_SOLD_OUT_BONUS per la macchina già vuota, nessuna REP_NOSALE_PENALTY (reputazione %.2f)" % g3.reputation)
+	# Issue #60 (B4): il log di nessuna vendita riporta il motivo reale.
+	# Tutte le macchine guaste => «distributori guasti».
+	var g4 = _new_game()
+	_unlock(g4, "gym")
+	_fixture_warehouse(g4, 2, true)  # fixture: magazzino per le due installazioni (issue #21)
+	g4.buy_machine("gym")
+	g4.buy_machine("gym")
+	g4.set_product("gym", "water", 0)
+	g4.set_product("gym", "water", 1)
+	g4.restock("gym", 0)
+	g4.restock("gym", 1)
+	var loc4: Dictionary = g4._location("gym")
+	loc4["machines"][0]["broken"] = true
+	loc4["machines"][1]["broken"] = true
+	g4.advance_day()
+	_check(_log_has(g4, "nessuna vendita — distributori guasti."),
+		"B4: tutte guaste => log «distributori guasti»")
+	_check(not _log_has(g4, "motivo."), "B4: nessun segnaposto «motivo.» nel log")
+	# Tutte le macchine attive a stock 0 => «scorte esaurite».
+	var g5 = _new_game()
+	_unlock(g5, "gym")
+	_fixture_warehouse(g5, 2, true)  # fixture: magazzino per le due installazioni (issue #21)
+	g5.buy_machine("gym")
+	g5.buy_machine("gym")
+	g5.set_product("gym", "water", 0)
+	g5.set_product("gym", "water", 1)
+	# Nessun rifornimento: le nuove macchine nascono a stock 0.
+	g5.advance_day()
+	_check(_log_has(g5, "nessuna vendita — scorte esaurite."),
+		"B4: stock 0 su tutte le macchine attive => log «scorte esaurite»")
+	# Macchine attive con scorte piene ma domanda nulla (prezzo altissimo e
+	# condizioni minime) => «domanda insufficiente».
+	var g6 = _new_game()
+	_unlock(g6, "gym")
+	g6.reputation = 0.0
+	_fixture_warehouse(g6, 2, true)  # fixture: magazzino per le due installazioni (issue #21)
+	g6.buy_machine("gym")
+	g6.buy_machine("gym")
+	g6.set_product("gym", "snack", 0)
+	g6.set_product("gym", "snack", 1)
+	g6.restock("gym", 0)
+	g6.restock("gym", 1)
+	g6.set_price("gym", 99.0, 0)
+	g6.set_price("gym", 99.0, 1)
+	var loc6: Dictionary = g6._location("gym")
+	loc6["machines"][0]["condition"] = 0.0
+	loc6["machines"][1]["condition"] = 0.0
+	g6.advance_day()
+	_check(int(loc6["machines"][0]["stock"]) == GameData.MACHINE_CAPACITY
+			and int(loc6["machines"][1]["stock"]) == GameData.MACHINE_CAPACITY,
+		"B4: fixture: scorte piene e vendite nulle")
+	_check(_log_has(g6, "nessuna vendita — domanda insufficiente."),
+		"B4: domanda nulla con scorte piene => log «domanda insufficiente»")
 
 
 # --- 5. Guasto deterministico ------------------------------------------------
