@@ -2,6 +2,10 @@
 
 Le novità e le correzioni rilevanti per chi gioca vengono raccolte sotto **In sviluppo** fino al prossimo rilascio. Al rilascio, le voci passano in una sezione con numero di versione e data.
 
+## 0.27 - 2026-12-27
+
+- **Schermata iniziale con «Inizia» e boot splash Godot personalizzato (fix v0.27):** lo splash all'avvio non sparisce più da solo dopo pochi secondi: resta visibile finché il giocatore non preme il pulsante **«Inizia»** (o Invio/Spazio, o Indietro su Android), poi sfuma sul menu. Anche il boot splash nativo di Godot usa ora l'immagine premium dello splash (sfondo `#0a0e16`, durata minima 600 ms) al posto di quello predefinito del motore.
+
 ## 0.26 - 2026-12-27
 
 - **Grafica titolo AAA — fase 2 (issue #66):** il menu principale ha un nuovo sfondo illustrato premium (città all'imbrunire, 1920×1080) e un logo premium; i pop-up delle vendite usano un badge «+€» animato su 4 fotogrammi con importo e particelle di monete/scintille; la pioggia disegna schizzi d'acqua premium; i cittadini passano a **8 archetipi distinti** (studente, impiegato, casalinga, operaio, turista, sportivo, anziano, rider) con camminata su 4 fotogrammi; il traffico si arricchisce di **scooter, taxi, autobus urbano e camion** oltre ad auto, bici e furgoni, con fari e luci stop adattati alle nuove sagome.

@@ -681,12 +681,29 @@ func _build_splash() -> void:
 	art.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(art)
 	art.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	root.gui_input.connect(_on_splash_gui_input)
+	# La schermata iniziale resta finché il giocatore non preme «Inizia»
+	# (niente timer automatico: prima spariva troppo in fretta).
+	var start := Button.new()
+	start.name = "SplashStart"
+	start.text = "Inizia"
+	start.tooltip_text = "Apri il menu principale"
+	start.custom_minimum_size = Vector2(220, 56)
+	start.add_theme_font_size_override("font_size", 18)
+	_style_top_cta(start)
+	start.pressed.connect(_dismiss_splash)
+	root.add_child(start)
+	start.anchor_left = 0.5
+	start.anchor_right = 0.5
+	start.anchor_top = 1.0
+	start.anchor_bottom = 1.0
+	start.offset_left = -110.0
+	start.offset_right = 110.0
+	start.offset_top = -104.0
+	start.offset_bottom = -48.0
+	start.grab_focus.call_deferred()
 	splash_root = root
 	_splash_art = art
 	_layout_splash_art()
-	var hold := 0.9 if OS.has_environment("VT_REDUCE_MOTION") else 1.5
-	get_tree().create_timer(hold).timeout.connect(_dismiss_splash)
 
 
 # Splash responsive (fix mobile v0.24): su portrait usa l'arte verticale
@@ -708,17 +725,15 @@ func _layout_splash_art() -> void:
 			else TextureRect.STRETCH_KEEP_ASPECT_COVERED
 
 
-func _on_splash_gui_input(event: InputEvent) -> void:
-	if (event is InputEventMouseButton or event is InputEventScreenTouch) and event.is_pressed():
-		_dismiss_splash()
-
-
 func _dismiss_splash() -> void:
 	if splash_root == null or not is_instance_valid(splash_root) or _splash_closing:
 		return
 	_splash_closing = true
 	var root := splash_root
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var start := root.get_node_or_null("SplashStart") as Button
+	if start != null:
+		start.disabled = true
 	var layer := splash_layer
 	splash_root = null
 	_splash_art = null
@@ -4421,6 +4436,9 @@ func _render_bankruptcy() -> void:
 # `application/config/quit_on_go_back=false` in project.godot l'uscita
 # automatica del motore è disattivata e la decide questa funzione.
 func _on_back_requested() -> void:
+	if splash_root != null and is_instance_valid(splash_root):
+		_dismiss_splash()
+		return
 	if _bankruptcy_open:
 		return
 	# 1) Popup di conferma (finestre native): Indietro = Annulla.
@@ -4462,11 +4480,6 @@ func _on_back_requested() -> void:
 # _unhandled_input, quindi nessun conflitto. L'evento viene marcato come
 # gestito per non propagarsi oltre.
 func _unhandled_input(event: InputEvent) -> void:
-	if splash_root != null and is_instance_valid(splash_root) \
-			and event is InputEventKey and event.is_pressed():
-		_dismiss_splash()
-		get_viewport().set_input_as_handled()
-		return
 	if not event.is_action_pressed("ui_cancel"):
 		return
 	if _bankruptcy_open:
