@@ -35,6 +35,7 @@ const CityActivity := preload("res://src/CityActivity.gd")
 const CityMapScript := preload("res://src/map/CityMap.gd")
 const Minimap := preload("res://src/map/Minimap.gd")
 const Design := preload("res://src/VendingTheme.gd")
+const Diagnostics := preload("res://src/core/GameDiagnostics.gd")
 const MENU_SHADE := preload("res://assets/ui/menu_vignette.gdshader")
 var _design_theme: Theme
 
@@ -297,6 +298,7 @@ var menu_contents: VBoxContainer
 var menu_settings_contents: VBoxContainer
 var menu_settings: Button
 var menu_settings_back: Button
+var _diagnostics_entry: Button
 var menu_save_game: Button
 var menu_load_manual: Button
 var checkpoint_prompt: VBoxContainer
@@ -1713,6 +1715,11 @@ func _build_settings(card: PanelContainer) -> void:
 		_volume_sliders[tipo] = slider
 		_volume_labels[tipo] = pct
 
+	var diagnostics_title := _label("Diagnostica", 14)
+	diagnostics_title.modulate = MapData.COL["highlight"]
+	contents.add_child(diagnostics_title)
+	_diagnostics_entry = _hq_button(contents, "Esporta diagnostica", _open_diagnostics)
+
 	menu_settings_back = Button.new()
 	menu_settings_back.text = "Torna al menu"
 	menu_settings_back.pressed.connect(_set_menu_settings.bind(false))
@@ -1730,6 +1737,168 @@ func _set_menu_settings(open: bool) -> void:
 		menu_settings_back.grab_focus()
 	else:
 		menu_settings.grab_focus()
+
+
+func _open_diagnostics() -> void:
+	var report: Dictionary
+	var snapshot: Dictionary
+	var source := "Partita corrente"
+	if playing:
+		report = Diagnostics.build_report(game)
+		snapshot = game._build_snapshot()
+	else:
+		# La normale ripresa può riparare l'autosave dal backup. Qui leggiamo
+		# soltanto, anche se il primo file non è utilizzabile.
+		for path in [SaveSystem.save_path, SaveSystem.manual_save_path]:
+			for candidate in [path, SaveSystem._backup_path(path)]:
+				var f := FileAccess.open(candidate, FileAccess.READ)
+				if f == null:
+					continue
+				var parser := JSON.new()
+				var err := parser.parse(f.get_as_text())
+				f.close()
+				if err != OK or not parser.data is Dictionary:
+					continue
+				var saved_report := Diagnostics.report_from_snapshot(parser.data)
+				if not saved_report.has("errore"):
+					report = saved_report
+					snapshot = SaveSystem._normalize_snapshot(parser.data)
+					source = "Salvataggio automatico" if path == SaveSystem.save_path else "Salvataggio manuale"
+					if candidate != path:
+						source += " (copia di riserva)"
+					break
+			if not snapshot.is_empty():
+				break
+		if snapshot.is_empty():
+			if game.has_saved_game() or game.has_manual_save():
+				report = {"errore": "Nessun salvataggio leggibile. Non è stato modificato alcun file."}
+			else:
+				report = {"errore": "Nessun salvataggio disponibile. Inizia una partita per creare un report."}
+	_draw_diagnostics(report, snapshot, source)
+
+
+func _draw_diagnostics(report: Dictionary, snapshot: Dictionary, source: String) -> void:
+	var fallback := func() -> void: _focus_if_possible(_diagnostics_entry)
+	if not _begin_route("modal", "diagnostics", _draw_diagnostics.bind(report, snapshot, source), true, fallback):
+		return
+	var contents := _new_modal_contents(false, false)
+	contents.add_child(_label("Esporta diagnostica", MODAL_TITLE_SIZE))
+	if report.has("errore"):
+		var error_label := _label(report["errore"], 15)
+		error_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		contents.add_child(error_label)
+		_hq_button(contents, "Chiudi", _close_surface)
+		_refresh_touch_heights()
+		return
+
+	var count := Diagnostics.issue_count(report["avvisi"])
+	var outcome := "Nessun problema rilevato" if count == 0 else ("1 avviso" if count == 1 else "%d avvisi" % count)
+	var status := _label("%s · %s" % [outcome, source], 15)
+	status.modulate = COL_OK if count == 0 else COL_WARN
+	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	contents.add_child(status)
+
+	var scroll := ScrollContainer.new()
+	scroll.name = "AnteprimaDiagnostica"
+	scroll.accessibility_name = "Anteprima del report"
+	scroll.focus_mode = Control.FOCUS_ALL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.custom_minimum_size.y = 110
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_make_scroll_touch_friendly(scroll)
+	contents.add_child(scroll)
+	var preview := RichTextLabel.new()
+	preview.name = "TestoDiagnostica"
+	preview.add_theme_font_size_override("normal_font_size", 15)
+	preview.fit_content = true
+	preview.scroll_active = false
+	preview.selection_enabled = not _modal_portrait
+	preview.mouse_filter = Control.MOUSE_FILTER_PASS if preview.selection_enabled else Control.MOUSE_FILTER_IGNORE
+	preview.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(preview)
+
+	var include_save := CheckButton.new()
+	include_save.text = "Includi salvataggio completo"
+	include_save.button_pressed = bool(_route.get("include_save", false))
+	contents.add_child(include_save)
+	var privacy := _label("Il salvataggio contiene solo lo stato di gioco. Nulla viene inviato automaticamente.", 13)
+	privacy.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	privacy.modulate = COL_DIM
+	contents.add_child(privacy)
+
+	var actions := HBoxContainer.new()
+	actions.add_theme_constant_override("separation", 6)
+	contents.add_child(actions)
+	var copy := _hq_button(actions, "Copia report", Callable(), true)
+	var save := _hq_button(actions, "Scarica" if OS.has_feature("web") else "Salva file", Callable())
+	_hq_button(actions, "Chiudi", _close_surface)
+
+	var feedback := _label("", 13)
+	feedback.name = "FeedbackDiagnostica"
+	feedback.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	feedback.accessibility_live = AccessibilityServer.LIVE_POLITE
+	contents.add_child(feedback)
+	var report_text := Diagnostics.format_text(report)
+	var set_preview := func(full: bool) -> void:
+		_route["include_save"] = full
+		preview.text = Diagnostics.format_json(snapshot) if full else report_text
+		scroll.accessibility_name = "Anteprima del salvataggio JSON" if full else "Anteprima del report"
+		scroll.scroll_vertical = 0
+		copy.text = "Copia JSON" if full else "Copia report"
+		feedback.text = "Verrà esportato il salvataggio JSON al posto del report." if full else ""
+	include_save.toggled.connect(set_preview)
+	set_preview.call(include_save.button_pressed)
+	_wire_action(copy, func() -> void:
+		if DisplayServer.get_name() == "headless":
+			feedback.text = "Appunti non disponibili. Il contenuto resta visibile nell'anteprima."
+			return
+		DisplayServer.clipboard_set(preview.text)
+		feedback.text = "Copia richiesta. Se il browser la blocca, usa Scarica." if OS.has_feature("web") \
+				else "Copiato negli appunti."
+	)
+	_wire_action(save, func() -> void:
+		feedback.text = _save_diagnostics_file(preview.text, int(report["giorno"]), include_save.button_pressed)
+	)
+	_refresh_touch_heights()
+
+
+func _save_diagnostics_file(text: String, day: int, full: bool) -> String:
+	var timestamp := Time.get_datetime_string_from_system(true).replace(":", "-")
+	var filename := "diagnostica_vending_%d_%s_%s.%s" % [
+		day, timestamp, Time.get_ticks_msec(), "json" if full else "txt"]
+	if OS.has_feature("web"):
+		# Solo ASCII controllato entra nello script; il contenuto è UTF-8
+		# in base64. Il download nasce dal clic, senza invii alla rete.
+		var payload := Marshalls.raw_to_base64(text.to_utf8_buffer())
+		var mime := "application/json" if full else "text/plain;charset=utf-8"
+		var started: Variant = JavaScriptBridge.eval("""(() => {
+			try {
+				const bytes = Uint8Array.from(atob('%s'), c => c.charCodeAt(0));
+				const url = URL.createObjectURL(new Blob([bytes], {type: '%s'}));
+				const link = document.createElement('a');
+				link.href = url;
+				link.download = '%s';
+				document.body.appendChild(link);
+				link.click();
+				link.remove();
+				setTimeout(() => URL.revokeObjectURL(url), 10000);
+				return true;
+			} catch (_) { return false; }
+		})()""" % [payload, mime, filename])
+		if started == true:
+			return "Download richiesto: %s" % filename
+		return "Download non disponibile. Copia il contenuto dall'anteprima."
+	var path := "user://" + filename
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	if f == null:
+		return "Impossibile salvare il file. Il contenuto resta disponibile nell'anteprima."
+	var wrote := f.store_string(text)
+	f.flush()
+	var err := f.get_error()
+	f.close()
+	if not wrote or err != OK:
+		return "Scrittura non riuscita. Il contenuto resta disponibile nell'anteprima."
+	return "File salvato in: %s" % ProjectSettings.globalize_path(path)
 
 
 func _build_checkpoint_prompt(card: PanelContainer) -> void:
@@ -2998,7 +3167,7 @@ func _on_district_clicked(loc_id: String) -> void:
 	_refresh_touch_heights()
 
 
-func _new_modal_contents(dismissible := true) -> VBoxContainer:
+func _new_modal_contents(dismissible := true, scroll_sheet := true) -> VBoxContainer:
 	_discard_contents(modal_panel)
 	var contents := VBoxContainer.new()
 	contents.child_entered_tree.connect(_dress_modal_title)
@@ -3007,7 +3176,7 @@ func _new_modal_contents(dismissible := true) -> VBoxContainer:
 	var portrait_modal := is_portrait_vp(get_viewport_rect().size)
 	_modal_portrait = portrait_modal
 	contents.add_theme_constant_override("separation", 6 if portrait_modal else 8)
-	if portrait_modal:
+	if portrait_modal and scroll_sheet:
 		var sheet := VBoxContainer.new()
 		sheet.add_theme_constant_override("separation", 6)
 		modal_panel.add_child(sheet)
@@ -4538,6 +4707,10 @@ func _hide_modal() -> void:
 
 
 func _clear_modal() -> void:
+	var layer := modal_panel.get_parent() as CanvasLayer
+	if layer.layer == 5:
+		layer.layer = 3
+		menu_root.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_INHERITED
 	modal_backdrop.hide()
 	modal_panel.hide()
 	_discard_contents(modal_panel)
@@ -4628,7 +4801,9 @@ func _wire_action(button: BaseButton, action: Callable, follow := false) -> void
 
 func _begin_route(kind: String, key: String, render: Callable, backdrop := true,
 		fallback := Callable()) -> bool:
-	if key != "bankruptcy" and (game.is_bankrupt() or _bankruptcy_open or menu_root.visible or splash_root != null):
+	var from_settings := key == "diagnostics" and menu_settings_contents.is_visible_in_tree()
+	if key != "bankruptcy" and (_bankruptcy_open or splash_root != null \
+			or ((game.is_bankrupt() or menu_root.visible) and not from_settings)):
 		return false
 	if _route_rendering:
 		_route_drawn = true
@@ -4652,6 +4827,11 @@ func _begin_route(kind: String, key: String, render: Callable, backdrop := true,
 	panel_backdrop.visible = panel.visible
 	modal_panel.visible = kind == "modal"
 	modal_backdrop.visible = modal_panel.visible
+	if from_settings:
+		# Riusa il modale e il backdrop della navigazione, sopra il menu
+		# (layer 4). Mantiene le Impostazioni visibili ma non interattive.
+		(modal_panel.get_parent() as CanvasLayer).layer = 5
+		menu_root.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_DISABLED
 	_sync_navigation_input()
 	if not _route_rendering and kind == "modal":
 		_focus_new_modal.call_deferred(_route_revision)
@@ -5038,7 +5218,9 @@ func _navigate_back() -> void:
 	if popup != null:
 		popup.hide()
 		return
-	if menu_root.visible:
+	if _route.get("key") == "diagnostics":
+		_close_surface()
+	elif menu_root.visible:
 		if checkpoint_prompt.visible:
 			_close_checkpoint_prompt()
 		elif menu_settings_contents.visible:

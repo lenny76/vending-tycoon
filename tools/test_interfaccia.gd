@@ -251,6 +251,10 @@ func _run() -> void:
 			or not app._musica_toggle.button_pressed or not app._suoni_toggle.button_pressed:
 		_finish("Impostazioni deve raccogliere volumi (musica ed effetti) e interruttori Musica/Effetti sonori.")
 		return
+	var diag_error: String = await _test_diagnostics_from_menu(app)
+	if not diag_error.is_empty():
+		_finish(diag_error)
+		return
 	_click(app.menu_settings_back.get_global_rect().get_center())
 	await process_frame
 	# Il percorso verifica le etichette delle scorte a tariffa base: isola
@@ -265,6 +269,10 @@ func _run() -> void:
 	app.menu_settings.pressed.emit()
 	if not app.menu_settings_contents.is_visible_in_tree() or not app.playing:
 		_finish("Impostazioni deve essere accessibile dal menu mentre giochi.")
+		return
+	diag_error = await _test_diagnostics_in_game(app)
+	if not diag_error.is_empty():
+		_finish(diag_error)
 		return
 	app.menu_settings_back.pressed.emit()
 	app.menu_resume.pressed.emit()
@@ -3607,6 +3615,103 @@ func _product_option_of(app) -> OptionButton:
 		if opt.item_count == GameData.PRODUCTS.size():
 			return opt
 	return null
+
+
+func _test_diagnostics_from_menu(app: MainApp) -> String:
+	var entry := _find_button(app.menu_settings_contents, "Esporta diagnostica")
+	if entry == null or not entry.is_visible_in_tree():
+		return "Diagnostica: voce assente nelle Impostazioni."
+	_click(entry.get_global_rect().get_center())
+	await process_frame
+	if not app.modal_panel.visible or not _modal_has_text(app, "Nessun salvataggio disponibile") \
+			or not _click_button(app.modal_panel, "Chiudi"):
+		return "Diagnostica: il menu senza partita deve mostrare il messaggio e il pulsante Chiudi."
+	await process_frame
+	if app.modal_panel.visible or not app.menu_settings_contents.is_visible_in_tree() \
+			or root.gui_get_focus_owner() != entry:
+		return "Diagnostica: Chiudi deve tornare alle Impostazioni e ripristinare il focus."
+	var before: Dictionary = app.game._build_snapshot()
+	var saved := before.duplicate(true)
+	saved["day"] = 17
+	saved["cash"] = 251.0
+	var backup := SaveSystem._backup_path(save_path)
+	if SaveSystem._write_file(save_path, "principale corrotto") != OK \
+			or SaveSystem._write_file(backup, JSON.stringify(saved)) != OK:
+		return "Diagnostica: preparazione del backup di prova non riuscita."
+	_click(entry.get_global_rect().get_center())
+	await process_frame
+	var preview := app.modal_panel.find_child("TestoDiagnostica", true, false) as RichTextLabel
+	if preview == null or not "Giorno 17" in preview.text or not "251,00 €" in preview.text \
+			or not _modal_has_text(app, "copia di riserva") or app.playing \
+			or app.game._build_snapshot() != before or FileAccess.get_file_as_string(save_path) != "principale corrotto":
+		return "Diagnostica: il backup va letto senza riparare il file o caricare la partita."
+	_nav_key(KEY_ESCAPE)
+	await process_frame
+	DirAccess.remove_absolute(save_path)
+	DirAccess.remove_absolute(backup)
+	if app.modal_panel.visible or not app.menu_settings_contents.is_visible_in_tree():
+		return "Diagnostica: ESC dal report del salvataggio deve tornare alle Impostazioni."
+	return ""
+
+
+func _test_diagnostics_in_game(app: MainApp) -> String:
+	var initial_size := root.size
+	var entry := _find_button(app.menu_settings_contents, "Esporta diagnostica")
+	var initial_cash: float = app.game.cash
+	app.game.cash += 0.13 # In memoria, non presente nell'autosave.
+	var live_cash := ("%.2f €" % app.game.cash).replace(".", ",")
+	for viewport_size in [Vector2i(1280, 720), Vector2i(430, 930)]:
+		root.size = viewport_size
+		await process_frame
+		await process_frame
+		_click(entry.get_global_rect().get_center())
+		await process_frame
+		await process_frame
+		var vp := app.get_viewport_rect()
+		var report_rect := app.modal_panel.get_global_rect()
+		var scroll := app.modal_panel.find_child("AnteprimaDiagnostica", true, false) as ScrollContainer
+		var preview := app.modal_panel.find_child("TestoDiagnostica", true, false) as RichTextLabel
+		var opt_in := app.modal_panel.find_children("*", "CheckButton", true, false)
+		var copy := _find_button(app.modal_panel, "Copia report")
+		var save := _find_button(app.modal_panel, "Salva file")
+		var close := _find_button(app.modal_panel, "Chiudi")
+		if not app.playing or not app.modal_panel.visible or not vp.encloses(report_rect) \
+				or not _modal_has_text(app, "Nessun problema rilevato") or not _modal_has_text(app, "Partita corrente") \
+				or preview == null or not "Giorno %d" % int(app.game.day) in preview.text \
+				or not live_cash in preview.text or not "AVVISI" in preview.text \
+				or scroll == null or not report_rect.encloses(scroll.get_global_rect()) \
+				or not scroll.get_v_scroll_bar().visible or preview.get_theme_font_size("normal_font_size") < 14 \
+				or copy == null or save == null or close == null or opt_in.size() != 1 \
+				or copy.get_global_rect().intersects(save.get_global_rect()) \
+				or save.get_global_rect().intersects(close.get_global_rect()) \
+				or not report_rect.encloses(close.get_global_rect()):
+			return "Diagnostica: report, esito e azioni non leggibili o non raggiungibili a %s." % viewport_size
+		var toggle := opt_in[0] as CheckButton
+		if toggle.button_pressed or (viewport_size.x < viewport_size.y and close.size.y < 44.0):
+			return "Diagnostica: il salvataggio completo dev'essere opt-in, con azioni touch da 44 px."
+		if DisplayServer.get_name() == "headless":
+			_click(copy.get_global_rect().get_center())
+			if not _modal_has_text(app, "Appunti non disponibili"):
+				return "Diagnostica: la copia headless deve mostrare il fallback senza usare gli appunti."
+		_click(toggle.get_global_rect().get_center())
+		var snapshot: Variant = JSON.parse_string(preview.text)
+		if not toggle.button_pressed or copy.text != "Copia JSON" or not snapshot is Dictionary \
+				or int(snapshot["schema_version"]) != 2 or SaveSystem.validate_snapshot(snapshot) != OK:
+			return "Diagnostica: l'opzione deve esporre un salvataggio schema 2 valido."
+		_click(toggle.get_global_rect().get_center())
+		if viewport_size.x < viewport_size.y:
+			app.notification(Node.NOTIFICATION_WM_GO_BACK_REQUEST)
+		else:
+			_click(Vector2(3, 3))
+		await process_frame
+		if app.modal_panel.visible or not app.menu_settings_contents.is_visible_in_tree() \
+				or root.gui_get_focus_owner() != entry:
+			return "Diagnostica: tocco esterno e Indietro devono chiudere solo il modale."
+	root.size = initial_size
+	app.game.cash = initial_cash
+	await process_frame
+	await process_frame
+	return ""
 
 
 func _modal_label_with(app, text: String) -> Label:
