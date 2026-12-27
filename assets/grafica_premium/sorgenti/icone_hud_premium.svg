@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="384" height="96" viewBox="0 0 384 96">
+  <title>Vending Tycoon — Icone HUD premium</title>
+  <defs>
+    <radialGradient id="shadow">
+      <stop offset="0" stop-color="#0A0E16" stop-opacity=".48"/>
+      <stop offset=".76" stop-color="#0A0E16" stop-opacity=".28"/>
+      <stop offset="1" stop-color="#0A0E16" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="gold-rim" x1="0%" y1="0%" x2="95%" y2="100%">
+      <stop offset="0" stop-color="#FFF3BA"/>
+      <stop offset=".5" stop-color="#E4C560"/>
+      <stop offset="1" stop-color="#AA7731"/>
+    </linearGradient>
+    <linearGradient id="gold-face" x1="9%" y1="3%" x2="86%" y2="99%">
+      <stop offset="0" stop-color="#FFF0AA"/>
+      <stop offset=".53" stop-color="#FADD60"/>
+      <stop offset="1" stop-color="#DBAA40"/>
+    </linearGradient>
+    <linearGradient id="calendar-edge" x1="4%" y1="8%" x2="92%" y2="92%">
+      <stop offset="0" stop-color="#8FC4E2"/>
+      <stop offset=".56" stop-color="#6D92C0"/>
+      <stop offset="1" stop-color="#6A6AC0"/>
+    </linearGradient>
+    <linearGradient id="calendar-page" x1="7%" y1="0%" x2="87%" y2="100%">
+      <stop offset="0" stop-color="#EDF4FB"/>
+      <stop offset="1" stop-color="#9BC7E1"/>
+    </linearGradient>
+    <radialGradient id="star-face" cx="37%" cy="28%" r="74%">
+      <stop offset="0" stop-color="#FFF2AE"/>
+      <stop offset=".55" stop-color="#FADD60"/>
+      <stop offset="1" stop-color="#D9A742"/>
+    </radialGradient>
+    <linearGradient id="status-rim" x1="10%" y1="2%" x2="91%" y2="98%">
+      <stop offset="0" stop-color="#8FC4E2"/>
+      <stop offset=".49" stop-color="#566F8E"/>
+      <stop offset="1" stop-color="#324560"/>
+    </linearGradient>
+    <linearGradient id="status-face" x1="13%" y1="6%" x2="88%" y2="97%">
+      <stop offset="0" stop-color="#283C54"/>
+      <stop offset=".54" stop-color="#202E40"/>
+      <stop offset="1" stop-color="#151E2B"/>
+    </linearGradient>
+    <radialGradient id="led-glow">
+      <stop offset="0" stop-color="#3ECF6E" stop-opacity=".72"/>
+      <stop offset=".57" stop-color="#3ECF6E" stop-opacity=".46"/>
+      <stop offset="1" stop-color="#3ECF6E" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="led-face" cx="33%" cy="24%" r="82%">
+      <stop offset="0" stop-color="#BDFFD2"/>
+      <stop offset=".55" stop-color="#3ECF6E"/>
+      <stop offset="1" stop-color="#27A955"/>
+    </radialGradient>
+  </defs>
+  <g id="Moneta_Euro">
+    <ellipse cx="50" cy="55" rx="43" ry="38" fill="url(#shadow)"/>
+    <circle cx="48" cy="50" r="37" fill="#946528"/>
+    <circle cx="47" cy="45" r="37" fill="url(#gold-rim)"/>
+    <circle cx="47" cy="45" r="29" fill="#BA8937"/>
+    <circle cx="47" cy="45" r="26.5" fill="url(#gold-face)"/>
+    <path d="M22 30 A29 29 0 0 1 43 16" fill="none" stroke="#FFF6CF" stroke-width="3.5" stroke-linecap="round"/>
+    <path d="M57 30 C51 25 36 29 36 45 C36 59 47 64 57 58 M30 41 H51 M30 49.5 H48"
+          fill="none" stroke="#63401C" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M73 63 A32 32 0 0 1 57 75" fill="none" stroke="#FADD60" stroke-opacity=".56" stroke-width="2.5" stroke-linecap="round"/>
+  </g>
+  <g id="Agenda_Giorno" transform="translate(96 0)">
+    <ellipse cx="50" cy="59" rx="44" ry="33" fill="url(#shadow)"/>
+    <rect x="10" y="21" width="76" height="65" rx="13" fill="#384C78"/>
+    <rect x="10" y="17" width="76" height="64" rx="13" fill="url(#calendar-edge)"/>
+    <path d="M15 42 H81 V68 Q81 76 73 76 H23 Q15 76 15 68 Z" fill="url(#calendar-page)"/>
+    <path d="M18 38 H78" fill="none" stroke="#8FC4E2" stroke-width="3" stroke-linecap="round"/>
+    <path d="M30 14 V31 M66 14 V31" fill="none" stroke="#354E70" stroke-width="13" stroke-linecap="round"/>
+    <path d="M29 12 V25 M65 12 V25" fill="none" stroke="#EDF4FB" stroke-width="8" stroke-linecap="round"/>
+    <rect x="23" y="49" width="12" height="9" rx="2" fill="#546C8A"/>
+    <rect x="42" y="49" width="12" height="9" rx="2" fill="#546C8A"/>
+    <rect x="61" y="49" width="12" height="9" rx="2" fill="#546C8A"/>
+    <rect x="23" y="63" width="12" height="8" rx="2" fill="#546C8A"/>
+    <rect x="41" y="62" width="14" height="10" rx="2.5" fill="#50529A"/>
+    <rect x="61" y="63" width="12" height="8" rx="2" fill="#546C8A"/>
+  </g>
+  <g id="Stella_Reputazione" transform="translate(192 0)">
+    <ellipse cx="50" cy="59" rx="44" ry="34" fill="url(#shadow)"/>
+    <path d="M48 9 60 33 86 37 67 55 71 82 48 69 25 82 29 55 10 37 36 33 Z"
+          transform="translate(1 4)" fill="#946528" stroke="#946528" stroke-width="6" stroke-linejoin="round"/>
+    <path d="M48 9 60 33 86 37 67 55 71 82 48 69 25 82 29 55 10 37 36 33 Z"
+          fill="url(#star-face)" stroke="url(#gold-rim)" stroke-width="6" stroke-linejoin="round"/>
+    <path d="M48 16 42 39 15 38 37 46 30 72 48 56 Z" fill="#FFF2B3" opacity=".58"/>
+    <path d="M48 56 65 74 61 53 79 40 56 38 Z" fill="#C68C31" opacity=".33"/>
+    <path d="M46 35 H50 L51 42 58 44 V48 L51 50 50 57 H46 L45 50 38 48 V44 L45 42 Z" fill="#FFF2B3" opacity=".86"/>
+  </g>
+  <g id="Stato_Citta" transform="translate(288 0)">
+    <ellipse cx="50" cy="55" rx="43" ry="38" fill="url(#shadow)"/>
+    <circle cx="48" cy="49" r="37" fill="#151E2B"/>
+    <circle cx="47" cy="45" r="37" fill="url(#status-rim)"/>
+    <circle cx="47" cy="45" r="31" fill="url(#status-face)"/>
+    <path d="M23 39 A25 25 0 0 1 41 21" fill="none" stroke="#8FC4E2" stroke-opacity=".7" stroke-width="3" stroke-linecap="round"/>
+    <path d="M71 51 A25 25 0 0 1 53 69" fill="none" stroke="#6D92C0" stroke-opacity=".64" stroke-width="3" stroke-linecap="round"/>
+    <circle cx="47" cy="45" r="26" fill="url(#led-glow)"/>
+    <circle cx="47" cy="45" r="17" fill="url(#led-face)"/>
+    <path d="M39 41 Q42 36 48 37" fill="none" stroke="#BDFFD2" stroke-width="3.5" stroke-linecap="round"/>
+  </g>
+</svg>

@@ -18,7 +18,9 @@ const MACHINE_ILLUSTRATIONS := {
 }
 const SPLASH_ART := preload("res://assets/grafica_premium/splash_vending_1280.png")
 const SPLASH_ART_PORTRAIT_PATH := "res://assets/grafica_premium/splash_vending_portrait.png"
-const HUD_GLYPHS := preload("res://assets/ui/hud_glyphs.svg")
+const HUD_GLYPHS := preload("res://assets/grafica_premium/icone_hud_premium.png")
+const HUD_ICON_CELL := 96
+const HUD_ICON_SIZE := Vector2(18, 18)
 const MENU_LOGO := preload("res://assets/grafica_premium/logo_vending_premium.png")
 const MENU_CITY := preload("res://assets/grafica_premium/menu_sfondo_premium.png")
 # Pagina della repo per il link del menu (issue #16).
@@ -226,6 +228,9 @@ var _world_identity := Vector2i.ZERO
 var _coverage_return: Dictionary = {}
 
 var menu_root: ColorRect
+var _menu_backdrop: TextureRect
+var _menu_drift_enabled := false
+var _menu_drift_time := 0.0
 var menu_resume: Button
 var menu_new_game: Button
 # Link alla repo nel menu, in basso a sinistra (issue #16).
@@ -1480,6 +1485,7 @@ func _build_menu() -> void:
 	menu_root.color = Color(0.06, 0.08, 0.12, 0.68)
 	menu_root.hide()
 	var backdrop := TextureRect.new()
+	_menu_backdrop = backdrop
 	backdrop.texture = MENU_CITY
 	backdrop.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	backdrop.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
@@ -1495,6 +1501,8 @@ func _build_menu() -> void:
 	backdrop.offset_top = -12.0
 	backdrop.offset_bottom = 12.0
 	if DisplayServer.get_name() != "headless" and not OS.has_environment("VT_REDUCE_MOTION"):
+		_menu_drift_enabled = not _debug_hooks or (OS.get_environment("VT_SHOT").is_empty()
+				and OS.get_environment("VT_SMOKE_PORTRAIT").is_empty())
 		menu_root.visibility_changed.connect(func() -> void:
 			if not menu_root.visible:
 				return
@@ -5452,12 +5460,16 @@ func _add_top_stat(parent: HBoxContainer, frame: int, value_label: Label) -> voi
 func _hud_icon(frame: int) -> TextureRect:
 	var atlas := AtlasTexture.new()
 	atlas.atlas = HUD_GLYPHS
-	atlas.region = Rect2(frame * 18, 0, 18, 18)
+	atlas.region = Rect2(frame * HUD_ICON_CELL, 0, HUD_ICON_CELL, HUD_ICON_CELL)
 	atlas.filter_clip = true
 	var icon := TextureRect.new()
 	icon.texture = atlas
-	icon.custom_minimum_size = Vector2(18, 18)
-	icon.stretch_mode = TextureRect.STRETCH_KEEP_CENTERED
+	icon.custom_minimum_size = HUD_ICON_SIZE
+	icon.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	icon.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	return icon
 
@@ -6015,6 +6027,12 @@ var _shot_frames := 0
 func _process(delta: float) -> void:
 	_tick_auto_day(delta)
 	city_activity_layer.animate(delta)
+	if _menu_drift_enabled and menu_root.is_visible_in_tree():
+		# Solo asse X: il tween d'ingresso conserva il controllo dell'asse Y.
+		_menu_drift_time = fposmod(_menu_drift_time + delta, 28.0)
+		var drift := 6.0 * sin(TAU * _menu_drift_time / 28.0)
+		_menu_backdrop.offset_left = -12.0 + drift
+		_menu_backdrop.offset_right = 12.0 + drift
 	if (not _debug_hooks) or OS.get_environment("VT_SHOT").is_empty():
 		return
 	_shot_frames += 1

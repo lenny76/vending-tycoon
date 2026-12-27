@@ -2233,6 +2233,34 @@ func _test_navigazione_dialoghi(app: MainApp, game: Node) -> String:
 
 # --- Helper -------------------------------------------------------------------
 
+func _premium_hud_error(app: MainApp, viewport: Rect2) -> String:
+	var atlas := MainApp.HUD_GLYPHS
+	if atlas.get_size() != Vector2(384, 96):
+		return "#68: l'atlante HUD deve contenere quattro celle 96×96."
+	var icons: Array[TextureRect] = [
+		app.cash_label.get_parent().get_parent().get_child(0) as TextureRect,
+		app.day_label.get_parent().get_child(0) as TextureRect,
+		app.rep_label.get_parent().get_child(0) as TextureRect,
+		app.city_clock_badge,
+	]
+	for frame in range(icons.size()):
+		var icon := icons[frame]
+		if icon == null or not icon.is_visible_in_tree() or not icon.texture is AtlasTexture:
+			return "#68: icona HUD %d assente." % frame
+		var region := icon.texture as AtlasTexture
+		var bounds := icon.get_global_rect()
+		var band := app.hud_top_band if frame < 3 else app.city_clock_band
+		if region.atlas != atlas or region.region != Rect2(frame * 96, 0, 96, 96) or not region.filter_clip \
+				or icon.texture_filter != CanvasItem.TEXTURE_FILTER_LINEAR \
+				or icon.expand_mode != TextureRect.EXPAND_IGNORE_SIZE \
+				or icon.stretch_mode != TextureRect.STRETCH_KEEP_ASPECT_CENTERED:
+			return "#68: atlante, ritaglio o filtro errato per icona HUD %d." % frame
+		if bounds.size != Vector2(18, 18) or not viewport.encloses(band.get_global_rect()) \
+				or not band.get_global_rect().encloses(bounds):
+			return "#68: l'icona HUD %d non rientra nella fascia a %s." % [frame, viewport.size]
+	return ""
+
+
 func _test_eventi_citta(app, game) -> String:
 	root.size = Vector2i(1280, 720)
 	# Cerca un seme con due notizie il primo giorno e almeno un annuncio.
@@ -2257,6 +2285,9 @@ func _test_eventi_citta(app, game) -> String:
 		var band: PanelContainer = app.city_events_band
 		var label: RichTextLabel = app.city_events_label
 		var viewport := Rect2(Vector2.ZERO, Vector2(vp_size))
+		var hud_error := _premium_hud_error(app, viewport)
+		if not hud_error.is_empty():
+			return hud_error
 		if not band.is_visible_in_tree() or not viewport.encloses(band.get_global_rect()) \
 				or label.get_content_height() <= 0 or label.get_content_height() > label.size.y + 1.0:
 			return "#31: fascia eventi non leggibile in %s." % str(vp_size)
@@ -2325,6 +2356,9 @@ func _test_eventi_citta(app, game) -> String:
 		app.city_map.set_time_of_day(1440, 3)
 		if app.city_map._sign_lights_enabled != (date != blackout_day):
 			return "#31: le luci delle insegne non rispettano il giorno della mappa."
+		if app.city_map._event_fx != CityMapScript.event_visual_flags(game.active_events(date)) \
+				or app.city_map._rain_enabled != CityMapScript.rain_on_day(game.seed, date):
+			return "#68: la cache FX di calendario e pioggia non segue il giorno."
 	if app.city_events_band.visible:
 		return "#31: la fascia deve sparire con calendario neutro."
 

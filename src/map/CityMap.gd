@@ -303,29 +303,17 @@ const SOUTH_BUILDING_FRAMES := {
 	"botanical": 2, "convention": 10, "brewery": 9, "observatory": 8,
 	"ice_rink": 7, "tech_hub": 1, "tram_depot": 0, "spa": 4,
 }
-# Issue #62 (world v3): le 24 nuove locazioni riusano le sagome degli atlanti
-# esistenti per famiglia (come le due fasce sud in v2): tinta dell'insegna,
-# nome e colore del lotto le distinguono. Nessuna asset nuova.
+# I 24 lotti v3 usano sagome distinte fra loro, scelte per famiglia:
+# servizi di vicinato nell'atlante quartiere, strutture ampie in quello città.
 const V3_NEIGHBORHOOD_FRAMES := {
-	"dental_clinic": 1, "veterinary": 1,        # sanità → clinic
-	"media_library": 2, "bookstore": 2,         # cultura → library
-	"food_hall": 0,                             # mercato → market
-	"science_museum": 3,                        # museo
-	"bowling": 4, "skate_park": 4,              # sport → sports_center
-	"arcade": 6,                                # intrattenimento → cinema
-	"live_club": 10, "hostel": 10,              # notte/ospitalità → hotel
-	"community_center": 9,                      # civico → post_office
-	"print_shop": 7,                            # stampa → workshop
-	"aquarium": 8, "water_park": 8,             # acque → swimming_pool
+	"food_hall": 0, "dental_clinic": 1, "media_library": 2, "science_museum": 3,
+	"bowling": 4, "bookstore": 5, "arcade": 6, "print_shop": 7,
+	"aquarium": 8, "community_center": 9, "hostel": 10, "live_club": 11,
 }
 const V3_BUILDING_FRAMES := {
-	"airport": 0,                               # trasporti → station
-	"business_park": 1,                         # uffici → office
-	"high_school": 3, "kindergarten": 3,        # scuola
-	"electronics": 6,                           # commercio → supermarket
-	"logistics_hub": 9, "solar_farm": 9,        # industriale → factory
-	"data_center": 8,                           # tech → university
-	"marina": 11,                               # approdi → bus_terminal
+	"airport": 0, "business_park": 1, "high_school": 3, "veterinary": 4,
+	"skate_park": 5, "electronics": 6, "water_park": 7, "data_center": 8,
+	"logistics_hub": 9, "marina": 11, "kindergarten": 13, "solar_farm": 14,
 }
 const DISTRICT_SIGN_SIZE := Vector2(24, 24)
 const DISTRICT_SIGN_CELL_SIZE := Vector2(128, 128)
@@ -409,9 +397,13 @@ const SIGNAL_GREEN := Color8(100, 230, 160)
 const SOFT_SHADOW := Color(0.039, 0.055, 0.086, 0.24)
 const SKY_NIGHT := Color("#121b3b")
 const SKY_DAWN := Color("#f3cfb2")
+const SKY_TWILIGHT := Color("#eda063")
+const UMBRELLA_COLORS := [Color("#52838d"), Color("#916478"), Color("#a38958")]
+const CONCERT_COLORS := [Color("#5ad9f0"), Color("#e87aaa"), Color("#ac9ffb")]
+enum EventFx { HEAT = 1, CONCERT = 2, BLACKOUT = 4 }
 const WINDOW_WARM := Color("#ffde9f")
 const CLOSE_DETAIL_ZOOM := 0.72
-var _window_rows := PackedVector2Array()
+var _window_rows := PackedVector3Array()
 var _name_plates: Dictionary = {}
 var _traffic_peak := 0.0
 const NIGHT_SIGN_IDS := [&"gym", &"supermarket", &"mall", &"market", &"bakery", &"cinema",
@@ -543,7 +535,48 @@ static func window_light(minute: int, powered: bool) -> float:
 
 
 static func dawn_light(minute: int) -> float:
-	return 0.10 * (1.0 - smoothstep(390.0, 545.0, float(minute)))
+	return 0.10 * smoothstep(355.0, 405.0, float(minute)) \
+			* (1.0 - smoothstep(425.0, 545.0, float(minute)))
+
+
+static func twilight_alpha(minute: int) -> float:
+	return 0.16 * smoothstep(960.0, 1035.0, float(minute)) \
+			* (1.0 - smoothstep(1060.0, 1160.0, float(minute)))
+
+
+static func morning_haze(minute: int) -> float:
+	return 0.13 * smoothstep(350.0, 390.0, float(minute)) \
+			* (1.0 - smoothstep(405.0, 530.0, float(minute)))
+
+
+# Slittamento in minuti a gruppi di accensione, indipendente dall'ordine
+# con cui i lotti entrano nella vista. A mezzanotte tutti a regime.
+static func light_delay(key: int) -> int:
+	return (posmod(key, 9) - 4) * 7
+
+
+static func event_visual_flags(events: Array) -> int:
+	var flags := 0
+	for entry: Dictionary in events:
+		match entry["id"]:
+			"heatwave": flags |= EventFx.HEAT
+			"stadium_concert": flags |= EventFx.CONCERT
+			"blackout": flags |= EventFx.BLACKOUT
+	return flags
+
+
+static func citizen_umbrella(crowd_seed: float) -> int:
+	# Il seme esiste già nel passante; uso la parte frazionaria moltiplicata
+	# per non correlare copertura e visibilità della folla.
+	var slot := int(fposmod(crowd_seed * 137.0, 1.0) * 5.0)
+	return slot if slot < UMBRELLA_COLORS.size() else -1
+
+
+static func v3_building_tint(id: String) -> Color:
+	var palette := posmod(id.hash(), 10) - 5
+	if palette >= 0:
+		palette += 1
+	return Color(1.0 + palette * 0.010, 1.0 + palette * 0.007, 1.0 + palette * 0.004)
 
 
 # Pioggia deterministica per (seme di partita, giorno): circa un giorno su
@@ -553,10 +586,7 @@ static func rain_on_day(seed_val: int, day: int) -> bool:
 
 
 static func sign_lights_enabled(events: Array) -> bool:
-	for entry: Dictionary in events:
-		if entry["id"] == "blackout":
-			return false
-	return true
+	return (event_visual_flags(events) & EventFx.BLACKOUT) == 0
 
 
 # Un passante è visibile se il suo seme casuale sta sotto la soglia della
@@ -613,15 +643,23 @@ var _street_signals: Array[Vector3] = []
 var _street_arrows: Array[Vector3] = []
 var _street_traffic: Array[Vector4] = []
 var _street_wet: Array[Vector3] = []
+var _street_lamps := PackedVector3Array()
 var _park_flights: Array[Vector4] = []
 var _night_signs: Array[Vector2] = []
 var _night_sign_colors: PackedColorArray = []
+var _sign_delays := PackedInt32Array()
 var _rain_seeds: PackedVector2Array = []
-var _rain_day := -1
 var _rain_enabled := false
 var _sign_lights_day := -1
 var _sign_lights_seed := 0
 var _sign_lights_enabled := true
+var _event_fx := 0
+var _stadium_lot := Rect2()
+var _heat_sources := PackedVector3Array()
+var _light_veil: GradientTexture2D
+var _haze_veil: GradientTexture2D
+var _beam_points := PackedVector2Array([Vector2.ZERO, Vector2.ZERO, Vector2.ZERO])
+var _beam_colors := PackedColorArray([Color.TRANSPARENT, Color.TRANSPARENT, Color.TRANSPARENT])
 var _water_seeds: PackedVector3Array = []
 var _decor_hq_sites: Dictionary = {}
 var _distance_values: Dictionary = {}
@@ -701,6 +739,17 @@ func _ready() -> void:
 	# sgranati: compromesso accettato per non toccare la geometria statica).
 	_fx.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	add_child(_fx)
+	var veil_gradient := Gradient.new()
+	veil_gradient.set_color(0, Color.WHITE)
+	veil_gradient.set_color(1, Color(1, 1, 1, 0))
+	_light_veil = GradientTexture2D.new()
+	_light_veil.gradient = veil_gradient
+	_light_veil.fill_from = Vector2(0, 1)
+	_light_veil.fill_to = Vector2(0.55, 0.1)
+	_haze_veil = GradientTexture2D.new()
+	_haze_veil.gradient = veil_gradient
+	_haze_veil.fill_from = Vector2(0, 1)
+	_haze_veil.fill_to = Vector2(0, 0.35)
 	game.changed.connect(_on_game_changed)
 	# Resize live (desktop) e cambio di orientamento (mobile): il segnale è
 	# guidato dal sistema, quindi il rifit non avviene a ogni frame (niente
@@ -935,9 +984,17 @@ func _rebuild_city_details(seed_value: int) -> void:
 	_street_arrows = plan["arrows"]
 	_street_traffic = plan["traffic"]
 	_street_wet = plan["wet"]
+	_street_lamps.clear()
+	for i in range(_street_props.size()):
+		var prop := _street_props[i]
+		if int(prop.w) == StreetProp.LAMP:
+			_street_lamps.append(Vector3(prop.x, prop.y, light_delay(i)))
+	_stadium_lot = Rect2()
+	_heat_sources.clear()
+	for i in range(0, _street_wet.size(), 2):
+		_heat_sources.append(_street_wet[i])
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_value ^ 0x46D564
-	_rain_day = -1
 	_rain_seeds.resize(70)
 	for i in range(_rain_seeds.size()):
 		_rain_seeds[i] = Vector2(rng.randf(), rng.randf())
@@ -951,6 +1008,7 @@ func _rebuild_city_details(seed_value: int) -> void:
 	_slot_pads.clear()
 	_night_signs.clear()
 	_night_sign_colors.clear()
+	_sign_delays.clear()
 	for d: Dictionary in _layout["districts"]:
 		var id := String(d["id"])
 		var col: Color = d["color"]
@@ -965,8 +1023,15 @@ func _rebuild_city_details(seed_value: int) -> void:
 				1, 3, SOFT_SHADOW)
 		var lot := _tile_rect(d["rect"])
 		var body := compact_footprint(lot, id) if _layout_wv >= 2 else lot.grow(-10.0)
-		if id not in [&"park", &"stadium", &"swimming_pool", &"sports_center"]:
-			_window_rows.append(body.get_center() + Vector2(-body.size.x * 0.13, body.size.y * 0.21))
+		var key := id.hash()
+		if id == "stadium":
+			_stadium_lot = lot
+		if posmod(key, 3) == 0:
+			var p := Vector2(body.get_center().x, body.end.y - 4.0)
+			_heat_sources.append(Vector3(p.x, p.y, posmod(key, 101) / 101.0))
+		if id not in [&"park", &"stadium", &"swimming_pool", &"sports_center", &"water_park"]:
+			var p := body.get_center() + Vector2(-body.size.x * 0.13, body.size.y * 0.21)
+			_window_rows.append(Vector3(p.x, p.y, light_delay(key)))
 		if id == &"park":
 			var park := _park_center(lot)
 			for i in range(6):
@@ -975,6 +1040,7 @@ func _rebuild_city_details(seed_value: int) -> void:
 		if id in NIGHT_SIGN_IDS:
 			_night_signs.append(body.get_center() + Vector2(body.size.x * 0.24, body.size.y * 0.24))
 			_night_sign_colors.append(d["color"])
+			_sign_delays.append(light_delay(key))
 
 
 # --- Furgone delle consegne: API pubblica -----------------------------------
@@ -1096,8 +1162,8 @@ func set_time_of_day(minute: int, phase: int) -> void:
 	_request_fx_redraw()
 
 
-# Come per la pioggia, le luci seguono game.day, non il giorno della previsione.
-# La consultazione del calendario avviene solo al cambio di giorno o seme.
+# Luci e meteo seguono game.day, non il giorno della previsione. La cache
+# compatta degli eventi si aggiorna solo al cambio giorno/seme, mai nel draw.
 func _sync_sign_lights() -> bool:
 	if game == null:
 		return false
@@ -1107,9 +1173,12 @@ func _sync_sign_lights() -> bool:
 		return false
 	_sign_lights_day = day
 	_sign_lights_seed = seed_value
-	var enabled := sign_lights_enabled(game.active_events(day))
-	var changed := enabled != _sign_lights_enabled
-	_sign_lights_enabled = enabled
+	var flags := event_visual_flags(game.active_events(day))
+	var wet := rain_on_day(seed_value, day)
+	var changed := flags != _event_fx or wet != _rain_enabled
+	_event_fx = flags
+	_rain_enabled = wet
+	_sign_lights_enabled = (flags & EventFx.BLACKOUT) == 0
 	return changed
 
 
@@ -1283,6 +1352,7 @@ func _seed_citizens() -> void:
 		# dei passanti segue il transito del quartiere (issue #18).
 		c["district"] = _nearest_district_id(c["pos"])
 		c["crowd_seed"] = rng.randf()
+		c["umbrella"] = citizen_umbrella(c["crowd_seed"])
 		# Variante fissa dell'archetipo (issue #41): ciascun valore 0..7
 		# seleziona una riga del foglio premium esteso (issue #66).
 		c["variant"] = rng.randi_range(0, 7)
@@ -2046,7 +2116,9 @@ func _draw_district(c: CanvasItem, d: Dictionary) -> void:
 			c.draw_line(shade.position + Vector2(3, shade.size.y - 4),
 				shade.end - Vector2(3, 4), Color(SOFT_SHADOW, 0.30), 5, true)
 			var atlas := NEIGHBORHOOD_ATLAS if neighborhood else BUILDING_ATLAS
-			_draw_building_frame(c, _fit_building(bld), frame, Color.WHITE, atlas)
+			var tint := v3_building_tint(id) if V3_NEIGHBORHOOD_FRAMES.has(id) \
+					or V3_BUILDING_FRAMES.has(id) else Color.WHITE
+			_draw_building_frame(c, _fit_building(bld), frame, tint, atlas)
 			if id != "stadium" and id != "swimming_pool" and id != "sports_center":
 				_draw_roof_details(c, bld, id)
 			return
@@ -2234,11 +2306,15 @@ func _draw_fx_content(c: CanvasItem) -> void:
 	var view := camera_world_view().grow(24.0)
 	if _layout_wv >= 2:
 		_draw_water_shimmer(c, view)
-	# Tinta serale del ciclo giorno/notte (sopra al mondo, sotto a tutto il
-	# resto): le insegne si accendono dopo, nel disegno dei quartieri.
+	# Atmosfera sopra al fondo ma sotto le luci, gli overlay e le etichette.
 	_draw_time_tint(c)
-	# Ombre di nuvole in movimento.
 	_draw_cloud_shadows(c)
+	if _event_fx != 0:
+		_draw_event_atmosphere(c, view)
+	if _rain_enabled:
+		c.draw_rect(view.intersection(Rect2(0, 0, _layout_world_w(), _layout_world_h())),
+				Color("#6d8ca7", 0.08))
+		_draw_wet_streets(c, view)
 	_draw_street_motion(c, view)
 	_draw_city_lights(c, view)
 	if close_detail(camera.zoom.x):
@@ -2264,7 +2340,8 @@ func _draw_fx_content(c: CanvasItem) -> void:
 	# Cittadini (densità legata al ritmo città)
 	_draw_citizens(c, view)
 	# Pioggia deterministica nei giorni piovosi
-	_draw_rain(c, view)
+	if _rain_enabled:
+		_draw_rain(c, view)
 	# Overlay di stato dei quartieri (lucchetto / concessione scaduta): sono
 	# informazione, non etichetta — restano a ogni zoom (issue #62).
 	for d in _layout["districts"]:
@@ -2435,8 +2512,12 @@ func _draw_street_motion(c: CanvasItem, view: Rect2) -> void:
 			var half_stop := size.x * (0.10 if cell == 6 else 0.20)
 			c.draw_line(Vector2(0, front), Vector2(0, front - size.x), Color(WINDOW_WARM, 0.23 * night * alpha),
 					size.x * (0.32 if cell == 6 else 0.50), true)
-			c.draw_line(Vector2(-half_stop, rear), Vector2(half_stop, rear), Color(SIGNAL_RED, night * alpha), 1.5, true)
+			var tail_glow := 0.83 + 0.17 * sin(_anim_time * 2.8 + vehicle.z * TAU)
+			c.draw_line(Vector2(-half_stop, rear), Vector2(half_stop, rear),
+					Color(SIGNAL_RED, night * alpha * tail_glow), 1.5, true)
 	c.draw_set_transform(Vector2.ZERO)
+	if not _sign_lights_enabled:
+		return
 	for s in _street_signals:
 		var p := Vector2(s.x, s.y)
 		if view.has_point(p):
@@ -2444,23 +2525,30 @@ func _draw_street_motion(c: CanvasItem, view: Rect2) -> void:
 
 
 func _draw_city_lights(c: CanvasItem, view: Rect2) -> void:
-	var night := time_tint_alpha(_day_minute) / 0.42
-	if night < 0.08 or not _sign_lights_enabled:
+	if _day_minute < 965 or not _sign_lights_enabled:
 		return
-	for prop in _street_props:
-		var p := Vector2(prop.x, prop.y)
-		if int(prop.w) == StreetProp.LAMP and view.has_point(p):
-			_draw_warm_light(c, p, night)
-	var glow := window_light(_day_minute, true)
-	if glow > 0.0 and close_detail(camera.zoom.x):
-		for p in _window_rows:
+	for lamp in _street_lamps:
+		var p := Vector2(lamp.x, lamp.y)
+		if view.has_point(p):
+			var glow := smoothstep(980.0, 1240.0, float(_day_minute - int(lamp.z)))
+			if glow > 0.01:
+				_draw_warm_light(c, p, glow)
+	if _day_minute >= 1030 and close_detail(camera.zoom.x):
+		for row in _window_rows:
+			var p := Vector2(row.x, row.y)
 			if view.has_point(p):
+				var glow := window_light(_day_minute - int(row.z), true)
+				if glow <= 0.01:
+					continue
 				c.draw_line(p, p + Vector2(19, 0), Color(WINDOW_WARM, glow * 0.16), 6, true)
 				for j in range(3):
 					c.draw_rect(Rect2(p + Vector2(j * 7, -1), Vector2(4, 2)), Color(WINDOW_WARM, glow * 0.86))
 	for i in range(_night_signs.size()):
 		var p := _night_signs[i]
 		if view.has_point(p):
+			var night := smoothstep(1020.0, 1330.0, float(_day_minute - _sign_delays[i]))
+			if night <= 0.01:
+				continue
 			var col := _night_sign_colors[i].lightened(0.47)
 			var pulse := 0.90 + 0.10 * sin(_anim_time * 2.0 + i)
 			c.draw_circle(p, 15.0, Color(col, 0.15 * night * pulse), true, -1, true)
@@ -2528,13 +2616,68 @@ func _draw_water_shimmer(c: CanvasItem, view: Rect2) -> void:
 # Tinta serale del ciclo giorno/notte (issue #18): rettangolo scuro-su-blu
 # su tutto il mondo attivo; l'alpha cresce dalle 16:00 (vedi time_tint_alpha).
 func _draw_time_tint(c: CanvasItem) -> void:
-	var a := time_tint_alpha(_day_minute)
-	var world := Rect2(0, 0, _layout_world_w(), _layout_world_h())
-	if a > 0.0:
-		c.draw_rect(world, Color(SKY_NIGHT, a))
+	var night := time_tint_alpha(_day_minute)
 	var dawn := dawn_light(_day_minute)
-	if dawn > 0.0:
-		c.draw_rect(world, Color(SKY_DAWN, dawn))
+	var twilight := twilight_alpha(_day_minute)
+	var haze := morning_haze(_day_minute)
+	if night + dawn + twilight + haze <= 0.0:
+		return
+	var world := Rect2(0, 0, _layout_world_w(), _layout_world_h())
+	if night > 0.0:
+		c.draw_rect(world, Color(SKY_NIGHT, night))
+	var warm := dawn + twilight
+	if warm > 0.0:
+		var sun := SKY_DAWN if dawn > 0.0 else SKY_TWILIGHT
+		c.draw_rect(world, Color(sun, warm * 0.75))
+		c.draw_texture_rect(_light_veil, world, false, Color(sun.lightened(0.20), warm * 0.85))
+	if haze > 0.0:
+		# Velo radente separato: massimo in basso, senza giunte fra strade e lotti.
+		c.draw_texture_rect(_haze_veil, world, false, Color("#f0ded0", haze))
+
+
+func _draw_event_atmosphere(c: CanvasItem, view: Rect2) -> void:
+	var night := smoothstep(1000.0, 1350.0, float(_day_minute))
+	var world := Rect2(0, 0, _layout_world_w(), _layout_world_h())
+	if (_event_fx & EventFx.HEAT) != 0:
+		var heat := 0.035 + 0.075 * smoothstep(400.0, 650.0, float(_day_minute)) * (1.0 - night)
+		c.draw_rect(world, Color("#ebae65", heat * 0.45))
+		c.draw_texture_rect(_light_veil, world, false, Color("#ebae65", heat))
+		if close_detail(camera.zoom.x):
+			for source in _heat_sources:
+				var pos := Vector2(source.x, source.y)
+				if not view.has_point(pos):
+					continue
+				var rise := fposmod(_anim_time * 0.6 + source.z, 1.0)
+				var p := pos + Vector2(sin(rise * TAU + source.z * TAU) * 4.0, -rise * 12.0)
+				var glint := Color("#ffe4a0", sin(rise * PI) * heat * 2.4)
+				c.draw_line(p - Vector2(10, 0), p, glint, 1.5, true)
+				c.draw_line(p, p + Vector2(8, -2), glint, 1.5, true)
+	if (_event_fx & EventFx.BLACKOUT) != 0:
+		c.draw_rect(world, Color("#161c31", 0.05 + 0.16 * night))
+	elif (_event_fx & EventFx.CONCERT) != 0 and _stadium_lot.has_area() \
+			and view.intersects(_stadium_lot.grow(110.0)):
+		_draw_concert(c, night)
+
+
+func _draw_concert(c: CanvasItem, night: float) -> void:
+	var center := _stadium_lot.get_center()
+	for i in range(CONCERT_COLORS.size()):
+		var phase := _anim_time * (0.62 + i * 0.09) + i * 1.8
+		var p := center + Vector2((i - 1) * _stadium_lot.size.x * 0.21, 6)
+		var heading := Vector2.UP.rotated((i - 1) * 0.64 + sin(phase) * 0.31)
+		var end := p + heading * (_stadium_lot.size.y * 0.43 + 54.0)
+		var edge := heading.orthogonal() * (12.0 + 5.0 * sin(phase * 0.67))
+		var pulse := (0.68 + 0.32 * sin(phase * 1.7)) * lerpf(0.14, 0.96, night)
+		var hue: Color = CONCERT_COLORS[i]
+		_beam_points[0] = p
+		_beam_points[1] = end + edge
+		_beam_points[2] = end - edge
+		_beam_colors[0] = Color(hue, pulse * 0.88)
+		_beam_colors[1] = Color(hue, pulse * 0.07)
+		_beam_colors[2] = _beam_colors[1]
+		c.draw_polygon(_beam_points, _beam_colors)
+		c.draw_circle(p, 8.0, Color(hue, pulse * 0.24), true, -1, true)
+		c.draw_circle(p, 3.2, Color(hue.lightened(0.40), pulse), true, -1, true)
 
 
 # Ombre di nuvole (issue #18): tre masse di cerchi sovrapposti che derivano
@@ -2557,32 +2700,37 @@ func _draw_cloud_shadows(c: CanvasItem) -> void:
 # Pioggia deterministica (issue #18): solo nei giorni di rain_on_day, tratti
 # obliqui dentro la vista corrente, posizioni stabili per drop e caduta in
 # loop con _anim_time. Cosmetica: nessun effetto sulla simulazione.
-func _draw_rain(c: CanvasItem, view: Rect2) -> void:
-	var day := int(game.day)
-	if day != _rain_day:
-		_rain_day = day
-		_rain_enabled = rain_on_day(_layout_seed, day)
-	if not _rain_enabled:
-		return
+func _draw_wet_streets(c: CanvasItem, view: Rect2) -> void:
 	var close := close_detail(camera.zoom.x)
 	for wet in _street_wet:
 		var p := Vector2(wet.x, wet.y)
 		if not view.has_point(p):
 			continue
-		c.draw_line(p - Vector2(5, 0), p + Vector2(5, 0), Color("#719fc5a6"), 3.5, true)
+		var width := 6.0 + wet.z * 5.0
+		c.draw_line(p - Vector2(width, 0), p + Vector2(width, 0), Color("#6396bc68"), 4.0, true)
 		if not close:
 			continue
+		c.draw_rect(Rect2(p - Vector2(width - 2.0, 3.0), Vector2(width * 2.0 - 4.0, 6.0)),
+				Color("#3b668a47"))
 		var ripple := fposmod(_anim_time * 1.3 + wet.z, 1.0)
+		var glint := 0.20 + 0.12 * sin(TAU * ripple)
+		c.draw_line(p - Vector2(width - 2.0, 2.0), p + Vector2(1.0, -2.0),
+				Color("#b0dbf5", glint), 1.0, true)
 		var src := Rect2(Vector2(int(ripple * 6.0) * RAIN_SPLASH_CELL_SIZE.x, 0), RAIN_SPLASH_CELL_SIZE)
 		c.draw_texture_rect_region(RAIN_SPLASH_SHEET, Rect2(p - RAIN_SPLASH_DRAW_SIZE / 2.0, RAIN_SPLASH_DRAW_SIZE),
-				src, Color(1, 1, 1, 0.85 - 0.40 * ripple))
-	var col := Color(0.68, 0.80, 0.95, 0.28)
+				src, Color(0.80, 0.92, 1.0, 0.64 - 0.32 * ripple))
+
+
+func _draw_rain(c: CanvasItem, view: Rect2) -> void:
+	var close := close_detail(camera.zoom.x)
+	var col := Color(0.68, 0.80, 0.95, 0.35)
 	for i in range(_rain_seeds.size() if close else 35):
 		var drop := _rain_seeds[i]
 		var speed := 260.0 + 120.0 * drop.x
 		var x := view.position.x + fposmod(drop.x * view.size.x + _anim_time * 60.0, view.size.x)
 		var y := view.position.y + fposmod(drop.y * view.size.y + _anim_time * speed, view.size.y)
-		c.draw_line(Vector2(x, y), Vector2(x - 3.0, y + 9.0), col, 1.0)
+		var length := 8.0 + drop.x * 5.0
+		c.draw_line(Vector2(x, y), Vector2(x - length / 3.0, y + length), col, 1.0)
 
 
 # Pop-up «+€» delle vendite (issue #18): il frame del foglio cambia con la
@@ -2844,6 +2992,7 @@ func _draw_citizens(c: CanvasItem, view: Rect2) -> void:
 	# passante è visibile con probabilità crowd_visible(seme, quota del suo
 	# quartiere); senza dati di transito la folla è tutta visibile (comportamento
 	# storico).
+	var close := close_detail(camera.zoom.x)
 	for ct in _citizens:
 		var center: Vector2 = ct["pos"]
 		if not view.has_point(center):
@@ -2860,6 +3009,18 @@ func _draw_citizens(c: CanvasItem, view: Rect2) -> void:
 		var frame := citizen_walk_frame(float(ct["s"]), float(ct["walk_offset"]))
 		var source := Rect2(citizen_cell_origin(int(ct.get("variant", 0)), frame), CITIZEN_CELL_SIZE)
 		c.draw_texture_rect_region(CITIZEN_SHEET, Rect2(center - CITIZEN_DRAW_SIZE / 2.0, CITIZEN_DRAW_SIZE), source)
+		if _rain_enabled and int(ct["umbrella"]) >= 0:
+			_draw_umbrella(c, center.floor(), UMBRELLA_COLORS[int(ct["umbrella"])], close)
+
+
+func _draw_umbrella(c: CanvasItem, p: Vector2, col: Color, close: bool) -> void:
+	if not close:
+		c.draw_rect(Rect2(p + Vector2(-4, -7), Vector2(8, 3)), col)
+		return
+	c.draw_rect(Rect2(p + Vector2(0, -5), Vector2(1, 6)), Color("#263341"))
+	c.draw_rect(Rect2(p + Vector2(-5, -6), Vector2(10, 2)), col.darkened(0.20))
+	c.draw_rect(Rect2(p + Vector2(-4, -7), Vector2(8, 2)), col)
+	c.draw_rect(Rect2(p + Vector2(-2, -8), Vector2(4, 1)), col.lightened(0.22))
 
 
 # Overlay di stato del quartiere (lucchetto / concessione scaduta): è
@@ -2986,10 +3147,11 @@ func _draw_district_label(c: CanvasItem, d: Dictionary) -> void:
 			_draw_procedural_sign(c, String(d["id"]), sign_pos, col)
 		# Insegna illuminata di notte (issue #18): alone del colore del
 		# quartiere sopra la tinta serale, alpha proporzionale alla notte.
-		if _sign_lights_enabled and time_tint_alpha(_day_minute) > 0.1:
-			var night := time_tint_alpha(_day_minute) / 0.42
-			c.draw_rect(Rect2(sign_pos - Vector2(3, 3), DISTRICT_SIGN_SIZE + Vector2(6, 6)),
-					Color(col.r, col.g, col.b, 0.22 * night))
+		if _sign_lights_enabled and _day_minute > 1000:
+			var night := smoothstep(1050.0, 1340.0, float(_day_minute - light_delay(id.hash())))
+			if night > 0.01:
+				c.draw_rect(Rect2(sign_pos - Vector2(3, 3), DISTRICT_SIGN_SIZE + Vector2(6, 6)),
+						Color(col.r, col.g, col.b, 0.22 * night))
 	if locked or expired:
 		_draw_district_marker(c, (pos + Vector2(0, -11)).floor(), locked)
 		pos.x += marker_width

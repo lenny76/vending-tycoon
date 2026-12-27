@@ -104,6 +104,53 @@ func _test_visual_depth() -> void:
 		"Finestre spente di giorno e in blackout, crescendo serale con alimentazione")
 	_check(CityMapScript.dawn_light(420) > CityMapScript.dawn_light(515)
 		and CityMapScript.dawn_light(720) == 0.0, "Foschia calda circoscritta all'alba")
+	_check(CityMapScript.morning_haze(390) > CityMapScript.morning_haze(485)
+		and CityMapScript.morning_haze(485) > CityMapScript.morning_haze(600),
+		"Velo mattutino: picco all'alba e dissolvenza prima del giorno")
+	_check(CityMapScript.twilight_alpha(960) == 0.0
+		and CityMapScript.twilight_alpha(1040) > CityMapScript.twilight_alpha(1140)
+		and CityMapScript.twilight_alpha(1140) > CityMapScript.twilight_alpha(1160)
+		and CityMapScript.twilight_alpha(1440) == 0.0, "Tramonto dorato, distinto dalla notte blu")
+	var early := CityMapScript.light_delay(0)
+	var late := CityMapScript.light_delay(8)
+	_check(early < late and early >= -28 and late <= 28
+		and CityMapScript.window_light(1190 - early, true) > CityMapScript.window_light(1190 - late, true),
+		"Accensione scaglionata a parità d'orario")
+	var flags := CityMapScript.event_visual_flags([
+		{"id": "heatwave"}, {"id": "stadium_concert"}, {"id": "blackout"}, {"id": "boom"},
+	])
+	_check(flags == (CityMapScript.EventFx.HEAT | CityMapScript.EventFx.CONCERT | CityMapScript.EventFx.BLACKOUT)
+		and CityMapScript.event_visual_flags([{"id": "boom"}]) == 0
+		and CityMapScript.event_visual_flags([]) == 0, "Cache FX: eventi indipendenti, ignora i non visivi")
+	var covered := 0
+	var umbrella_ok := true
+	for i in range(100):
+		var seed_value := float(i) / 100.0
+		var slot := CityMapScript.citizen_umbrella(seed_value)
+		umbrella_ok = umbrella_ok and slot == CityMapScript.citizen_umbrella(seed_value) \
+				and slot >= -1 and slot < CityMapScript.UMBRELLA_COLORS.size()
+		if slot >= 0:
+			covered += 1
+	_check(umbrella_ok and covered >= 50 and covered <= 70, "Ombrelli: quota e colore deterministici")
+	var neighborhood: Dictionary = CityMapScript.V3_NEIGHBORHOOD_FRAMES
+	var city: Dictionary = CityMapScript.V3_BUILDING_FRAMES
+	var signatures := {}
+	var tints := {}
+	var art_ok := true
+	for district: Dictionary in MapData.DISTRICTS_V3_NEW:
+		var id := String(district["id"])
+		var local_atlas := neighborhood.has(id)
+		var frame := int(neighborhood.get(id, city.get(id, -1)))
+		var signature := frame if local_atlas else 100 + frame
+		art_ok = art_ok and local_atlas != city.has(id) and frame >= 0 \
+				and frame < (12 if local_atlas else 15) and not signatures.has(signature)
+		signatures[signature] = true
+		var tint := CityMapScript.v3_building_tint(id)
+		art_ok = art_ok and tint != Color.WHITE and tint == CityMapScript.v3_building_tint(id) \
+				and absf(tint.r - 1.0) <= 0.05001
+		tints[tint] = true
+	_check(art_ok and signatures.size() == 24 and tints.size() > 5,
+		"V3: 24 sagome distinte negli atlanti e modulazione discreta per lotto")
 
 
 # --- Scenari ----------------------------------------------------------------

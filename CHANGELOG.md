@@ -2,6 +2,10 @@
 
 Le novità e le correzioni rilevanti per chi gioca vengono raccolte sotto **In sviluppo** fino al prossimo rilascio. Al rilascio, le voci passano in una sezione con numero di versione e data.
 
+## 0.29 - 2026-12-27
+
+- **Grafica premium fase 3 — rifiniture AAA (issue #68):** ciclo giorno/notte più cinematografico con alba e foschia mattutina, tramonto dorato, notte blu e accensione progressiva di finestre, lampioni e insegne (spente durante il blackout); pioggia con riflessi/pozzanghere, schizzi premium e ombrelli su una parte dei passanti; effetti visivi dedicati per l'ondata di calore (velo dorato e onde di calore) e per il concerto allo Stadio (fasci di luce colorati); nuove **icone HUD premium** (moneta/euro, agenda/giorno, stella reputazione, indicatore stato) al posto delle vecchie glyph; lieve parallasse continua dello sfondo del menu principale; i 24 lotti v3 usano sagome più varie e variazioni cromatiche deterministiche per ridurre le ripetizioni. Tutto con LOD e costi contenuti sul layer animato.
+
 ## 0.28 - 2026-12-27
 
 - **Navigazione UI coerente (issue #65):** audit completo di tasti, menu, modali, pannelli, dialoghi e overlay (documento `docs/audit_navigazione.md`). Ora esiste una sola superficie di gioco per volta (modal/pannello/menu non si sovrappongono), ESC e tasto Indietro Android seguono la stessa gerarchia, backdrop e doppi clic non attivano l'HUD sottostante, i ritorni da sotto-modali e anteprime conservano scheda/slot/focus/scroll/bozza, `game.changed` non sovrascrive più il contesto aperto, etichette uniformate («Chiudi» / «Annulla» / «Torna a…»), focus tastiera gestito e comportamento coerente anche con resize/rotazione. Aggiunti test UI di navigazione per 430×930 e 1280×720.

@@ -615,3 +615,34 @@ Sorgenti in `assets/grafica_premium/sorgenti/` (`menu_sfondo_premium.*`, `logo_v
 ### 12.3 Verifiche
 - PIL: dimensioni/mode come in tabella; tutte le celle non vuote (pop-up 4/4, particelle 8/8, pioggia 6/6, cittadini 32/32, veicoli 10/10); righe cittadini 0–3 e celle veicoli 0–5 identiche ai fogli precedenti; logo alpha 0 ai quattro angoli.
 - Verifiche visive in gioco: da fare al momento dell'integrazione (`Main.gd`/`CityMap.gd`), con suite 22/22 e screenshot 1280×720 / 430×930.
+
+---
+
+## 13. Fase 3 — Icone HUD premium (issue #68)
+
+| File | Dimensioni | Griglia / celle | Ordine da sinistra a destra |
+|---|---|---|---|
+| `assets/grafica_premium/icone_hud_premium.png` | 384×96 RGBA (29 992 byte) | 4×1, celle 96×96 | **0** Moneta/Euro · **1** Agenda/Giorno · **2** Stella/Reputazione · **3** Stato/Città |
+
+Stessa semantica di `assets/ui/hud_glyphs.svg`: moneta oro con € inciso, calendario blu
+con anelli e caselle, stella oro a cinque punte con luce interna, badge blu-notte con LED
+verde. Luce NW, spessore e ombra morbida SE; nessun testo oltre a `€` (tracciato).
+In `assets/grafica_premium/sorgenti/`: `icone_hud_premium.svg` (tracciati SVG),
+`icone_hud_premium.vectorcraft` (quattro livelli vettoriali) e `icone_hud_premium.pcraft`
+(quattro livelli raster). VectorCraft MCP per il master 1×; PhotoCraft MCP per separare i
+frame in livelli ed esportare il PNG finale.
+
+**Integrazione prevista in `Main.gd` (non applicata):** puntare `HUD_GLYPHS` al PNG,
+mantenere gli indici e in `_hud_icon(frame)` usare `AtlasTexture.region =
+Rect2(frame * 96, 0, 96, 96)` con `filter_clip = true`. Sul `TextureRect` impostare
+`EXPAND_IGNORE_SIZE` e `STRETCH_KEEP_ASPECT_CENTERED` al posto di `STRETCH_KEEP_CENTERED`,
+così la regione viene ridotta, non solo centrata. Usare `custom_minimum_size` di 18×18 px
+per l'HUD compatto o 22×22 px per la variante più grande e non espandere lo slot oltre
+la misura desiderata.
+
+**Verifiche:** PNG riaperto in Pillow; alpha esattamente 0 sui quattro bordi di tutte
+le celle. Ritaglio per frame e riduzione Lanczos a **18×18** e **22×22**: anteprima su
+`#151E2B` e `#202E40` con € e anelli/caselle ancora leggibili, sagoma a cinque punte e
+LED verde riconoscibili. Campioni su `#151E2B`, a 18 / 22 px: contrasto locale
+€–faccia oro **4,85:1 / 5,88:1**, casella–pagina **3,70:1 / 5,96:1**, LED–ghiera
+**4,81:1 / 5,56:1**. Nessuna verifica in Godot in questa fase.
