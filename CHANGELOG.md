@@ -2,6 +2,10 @@
 
 Le novità e le correzioni rilevanti per chi gioca vengono raccolte sotto **In sviluppo** fino al prossimo rilascio. Al rilascio, le voci passano in una sezione con numero di versione e data.
 
+## In sviluppo
+
+- **Schermo intero (issue #74):** nuovo interruttore in **Impostazioni → Schermo**, accessibile anche in partita. Su desktop puoi usare **F11** e la scelta viene ricordata al riavvio. Sul web lo schermo intero si attiva dal pulsante e lo stato si aggiorna anche all’uscita con Esc.
+
 ## 0.31 - 2026-12-27
 
 - **Diagnostica condivisibile della partita (issue #69):** in **Impostazioni → Esporta diagnostica** compare un report della partita corrente (o di un salvataggio letto senza caricarlo) con stato, contabilità, sedi (risorse, squadre e copertura), concessioni/distributori, piano consegne, eventi e **avvisi automatici** (squadre a 0 con motivo, giro bloccato per cassa, concessioni sospese, guasti/scorte, sedi non collegate). Il report si può copiare o salvare/scaricare (file in `user://` su desktop/Android, download su web) e c'è un'opzione separata per includere il salvataggio JSON completo; nulla viene inviato automaticamente. Aggiunto il tool CLI `tools/diagnostica_partita.gd` per analizzare salvataggi o report JSON in stato isolato (exit 0/2/1) e il test `tools/test_diagnostica.gd` (suite ora 23 test).

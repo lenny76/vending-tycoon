@@ -269,6 +269,14 @@ var _suoni_attivi := true
 var _musica_toggle: CheckButton
 var _suoni_toggle: CheckButton
 
+# Schermo (#74): la preferenza salvata è distinta dallo stato della finestra
+# (sul web, in particolare, non si può riapplicare senza un gesto).
+var _schermo_intero := false
+var _fullscreen_active := false
+var _fullscreen_toggle: CheckButton
+var _fullscreen_feedback: Label
+var _web_fullscreen_available := false
+
 # Riferimenti dell'HUD per il layout responsivo (v0.6.0).
 var hud_top_h: HBoxContainer
 # Top bar a due righe in portrait (v0.7.0): la banda scura, il VBox delle
@@ -629,6 +637,7 @@ func _ready() -> void:
 	_build_panel()
 	_build_modal()
 	_build_menu()
+	_setup_fullscreen()
 	menu_root.visibility_changed.connect(_sync_navigation_input)
 	_world_identity = Vector2i(int(game.world_version), int(game.seed))
 	# Layout responsivo (v0.6.0): si applica alla size REALE del viewport e
@@ -683,6 +692,8 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	if _web_fullscreen_available:
+		JavaScriptBridge.eval("window.vendingFullscreen.dispose()", true)
 	# Stop pulito della musica (nessun playback pendente all'uscita/test).
 	if _player_musica != null and _player_musica.playing:
 		_player_musica.stop()
@@ -1654,13 +1665,27 @@ func _build_menu() -> void:
 
 func _build_settings(card: PanelContainer) -> void:
 	var contents := VBoxContainer.new()
-	contents.add_theme_constant_override("separation", 10)
+	contents.add_theme_constant_override("separation", 4)
 	card.add_child(contents)
 	menu_settings_contents = contents
 	contents.hide()
 	var title := _label("Impostazioni", 18)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	contents.add_child(title)
+	var screen_title := _label("Schermo", 14)
+	screen_title.modulate = MapData.COL["highlight"]
+	contents.add_child(screen_title)
+	_fullscreen_toggle = CheckButton.new()
+	_fullscreen_toggle.text = "Schermo intero"
+	if _is_fullscreen_desktop():
+		_fullscreen_toggle.tooltip_text = "Passa da finestra a schermo intero e viceversa (F11)."
+	_fullscreen_toggle.add_theme_font_size_override("font_size", 13)
+	_fullscreen_toggle.toggled.connect(_toggle_fullscreen)
+	contents.add_child(_fullscreen_toggle)
+	_fullscreen_feedback = _label("", 13)
+	_fullscreen_feedback.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_fullscreen_feedback.hide()
+	contents.add_child(_fullscreen_feedback)
 	# Interruttori audio (#57): musica ed effetti si possono disattivare
 	# completamente, senza perdere i volumi regolati.
 	var audio_title := _label("Audio", 14)
@@ -1734,9 +1759,142 @@ func _set_menu_settings(open: bool) -> void:
 	repo_link_btn.visible = not open
 	menu_scroll.scroll_vertical = 0
 	if open:
+		_sync_native_fullscreen()
 		menu_settings_back.grab_focus()
 	else:
 		menu_settings.grab_focus()
+
+
+func _is_fullscreen_desktop() -> bool:
+	return not OS.has_feature("web") and not OS.has_feature("mobile")
+
+
+func _setup_fullscreen() -> void:
+	if DisplayServer.get_name() == "headless":
+		_show_fullscreen_state(_schermo_intero)
+	elif OS.has_feature("web"):
+		_setup_web_fullscreen()
+	else:
+		if _is_fullscreen_desktop():
+			# Non alterare una finestra già corretta (es. avviata massimizzata).
+			_sync_native_fullscreen()
+			if _fullscreen_active != _schermo_intero:
+				_set_desktop_fullscreen(_schermo_intero)
+		else:
+			_fullscreen_toggle.disabled = true
+			_show_fullscreen_feedback("La modalità finestra non è disponibile nell’app mobile.")
+		_sync_native_fullscreen()
+
+
+func _show_fullscreen_state(active: bool) -> void:
+	_fullscreen_active = active
+	_fullscreen_toggle.set_pressed_no_signal(active)
+
+
+func _show_fullscreen_feedback(message: String) -> void:
+	_fullscreen_feedback.text = message
+	_fullscreen_feedback.visible = not message.is_empty()
+
+
+func _sync_native_fullscreen() -> void:
+	if OS.has_feature("web") or DisplayServer.get_name() == "headless":
+		return
+	var mode := DisplayServer.window_get_mode()
+	_show_fullscreen_state(mode == DisplayServer.WINDOW_MODE_FULLSCREEN \
+			or mode == DisplayServer.WINDOW_MODE_EXCLUSIVE_FULLSCREEN)
+
+
+func _set_desktop_fullscreen(enabled: bool) -> void:
+	DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN \
+			if enabled else DisplayServer.WINDOW_MODE_WINDOWED)
+
+
+func _toggle_fullscreen(enabled: bool) -> void:
+	if DisplayServer.get_name() == "headless":
+		_show_fullscreen_state(enabled)
+	elif OS.has_feature("web"):
+		# Il CheckButton cambia prima di emettere toggled: lo riportiamo allo
+		# stato confermato, finché il browser non emette fullscreenchange.
+		_show_fullscreen_state(_fullscreen_active)
+		if _web_fullscreen_available:
+			_show_fullscreen_feedback("")
+			# Non differire: la chiamata deve restare nel gesto dell'utente.
+			JavaScriptBridge.eval("window.vendingFullscreen.toggle()", true)
+		return
+	elif _is_fullscreen_desktop():
+		_set_desktop_fullscreen(enabled)
+		_sync_native_fullscreen()
+	else:
+		return
+	_schermo_intero = enabled
+	_save_impostazioni()
+
+
+func _setup_web_fullscreen() -> void:
+	# Il bridge espone solo l'osservazione dello stato e l'azione richiesta
+	# dal tasto. Nessuna richiesta fullscreen durante il caricamento.
+	var initial: Variant = JavaScriptBridge.eval("""(() => {
+		if (document.fullscreenEnabled === false ||
+				typeof document.documentElement.requestFullscreen !== 'function' ||
+				typeof document.exitFullscreen !== 'function') return 'unsupported';
+		let event = '';
+		let pending = false;
+		const active = () => Boolean(document.fullscreenElement);
+		const changed = () => { event = active() ? 'on' : 'off'; };
+		document.addEventListener('fullscreenchange', changed);
+		window.vendingFullscreen = {
+			takeEvent() {
+				const result = event;
+				event = '';
+				return result;
+			},
+			toggle() {
+				if (pending) return;
+				pending = true;
+				const failed = () => {
+					pending = false;
+					event = active() ? 'error-on' : 'error-off';
+				};
+				try {
+					const request = active() ? document.exitFullscreen() :
+							document.documentElement.requestFullscreen();
+					Promise.resolve(request).then(() => { pending = false; }, failed);
+				} catch (_) { failed(); }
+			},
+			dispose() {
+				document.removeEventListener('fullscreenchange', changed);
+				delete window.vendingFullscreen;
+			}
+		};
+		return active() ? 'on' : 'off';
+	})()""", true)
+	_web_fullscreen_available = initial == "on" or initial == "off"
+	if not _web_fullscreen_available:
+		_fullscreen_toggle.disabled = true
+		_show_fullscreen_feedback("Schermo intero non disponibile in questo browser o su questa pagina.")
+		return
+	_show_fullscreen_state(initial == "on")
+	# Il listener JS registra anche l'uscita con Esc mentre il menu è chiuso.
+	var events := Timer.new()
+	events.wait_time = 0.1
+	events.timeout.connect(_read_web_fullscreen_event)
+	add_child(events)
+	events.start()
+
+
+func _read_web_fullscreen_event() -> void:
+	var event: Variant = JavaScriptBridge.eval("window.vendingFullscreen.takeEvent()", true)
+	match event:
+		"error-on", "error-off":
+			_show_fullscreen_state(event == "error-on")
+			_show_fullscreen_feedback("Il browser non ha consentito il cambio di modalità.")
+		"on", "off":
+			var active: bool = event == "on"
+			_show_fullscreen_state(active)
+			_show_fullscreen_feedback("")
+			if _schermo_intero != active:
+				_schermo_intero = active
+				_save_impostazioni()
 
 
 func _open_diagnostics() -> void:
@@ -5247,6 +5405,14 @@ func _unhandled_input(event: InputEvent) -> void:
 		_navigate_back()
 
 
+func _unhandled_key_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.keycode == KEY_F11 and event.pressed \
+			and not event.is_echo() and _is_fullscreen_desktop():
+		get_viewport().set_input_as_handled()
+		_sync_native_fullscreen()
+		_toggle_fullscreen(not _fullscreen_active)
+
+
 func _hq_resource_count(key: String) -> int:
 	var total := 0
 	for id in game.owned_hq_ids():
@@ -6108,7 +6274,7 @@ func _incassi_per_locazione_del_giorno() -> Dictionary:
 
 # --- Impostazioni audio (user://vending_settings.json) -----------------------
 
-# Carica i volumi dal file (contratto vedi costanti SUONI). File mancante,
+# Carica le impostazioni dal file. File mancante,
 # JSON non valido o valori non numerici => DEFAULT_VOLUME per quella chiave;
 # valori numerici fuori [0, 1] clampati. Nessun crash in nessun caso.
 func _load_impostazioni() -> void:
@@ -6116,6 +6282,7 @@ func _load_impostazioni() -> void:
 			"musica": MUSICA_VOLUME_DEFAULT}
 	_musica_attiva = true
 	_suoni_attivi = true
+	_schermo_intero = false
 	if not FileAccess.file_exists(settings_path):
 		return
 	var f := FileAccess.open(settings_path, FileAccess.READ)
@@ -6138,9 +6305,12 @@ func _load_impostazioni() -> void:
 	var sa: Variant = d.get("suoni_attivi", null)
 	if typeof(sa) == TYPE_BOOL:
 		_suoni_attivi = bool(sa)
+	var fullscreen: Variant = d.get("schermo_intero", null)
+	if typeof(fullscreen) == TYPE_BOOL:
+		_schermo_intero = bool(fullscreen)
 
 
-# Riscrive il file con i volumi correnti (a ogni modifica degli slider).
+# Riscrive il file con le impostazioni correnti.
 # Un errore di scrittura non blocca il gioco: al restart si riparte dal
 # contenuto dell'ultimo file valido o dai default.
 func _save_impostazioni() -> void:
@@ -6151,10 +6321,11 @@ func _save_impostazioni() -> void:
 		"volume_musica": float(_volumi["musica"]),
 		"musica_attiva": _musica_attiva,
 		"suoni_attivi": _suoni_attivi,
+		"schermo_intero": _schermo_intero,
 	}
 	var f := FileAccess.open(settings_path, FileAccess.WRITE)
 	if f == null:
-		push_warning("Audio: impossibile aprire il file impostazioni (%s)." \
+		push_warning("Impossibile aprire il file impostazioni (%s)." \
 				% error_string(FileAccess.get_open_error()))
 		return
 	f.store_string(JSON.stringify(data))
@@ -6162,7 +6333,7 @@ func _save_impostazioni() -> void:
 	var err: Error = f.get_error()
 	f.close()
 	if err != OK:
-		push_warning("Audio: scrittura del file impostazioni fallita (%s)." % error_string(err))
+		push_warning("Scrittura del file impostazioni fallita (%s)." % error_string(err))
 
 
 # Slider del menu (valore 0–100): aggiorna volumi correnti, etichetta
@@ -6219,6 +6390,9 @@ var _shot_frames := 0
 func _process(delta: float) -> void:
 	_tick_auto_day(delta)
 	city_activity_layer.animate(delta)
+	# Alcuni WM confermano il cambio di modalità dopo la richiesta.
+	if menu_settings_contents.is_visible_in_tree() and _is_fullscreen_desktop():
+		_sync_native_fullscreen()
 	if _menu_drift_enabled and menu_root.is_visible_in_tree():
 		# Solo asse X: il tween d'ingresso conserva il controllo dell'asse Y.
 		_menu_drift_time = fposmod(_menu_drift_time + delta, 28.0)
