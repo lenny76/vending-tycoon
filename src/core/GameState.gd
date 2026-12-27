@@ -1017,6 +1017,38 @@ func _hq_teams(site: Dictionary) -> int:
 	return mini(int(site["vehicles"]), int(site["staff"]))
 
 
+# Diagnostica squadre (issue #64 follow-up): spiega perché una sede può avere
+# risorse ma zero squadre attive. Serve un furgone E un operatore per squadra.
+# Stringa corta ("mancano furgoni" / "manca un operatore") o vuota se ok.
+func hq_team_shortage(site_id: String) -> String:
+	if not has_hq() or not hq_sites.has(site_id):
+		return ""
+	var site: Dictionary = hq_sites[site_id]
+	var vehicles := int(site["vehicles"])
+	var staff := int(site["staff"])
+	if vehicles > 0 and staff > 0:
+		return ""
+	if staff > 0 and vehicles <= 0:
+		return "mancano furgoni"
+	if vehicles > 0 and staff <= 0:
+		return "manca un operatore"
+	return ""
+
+
+func hq_team_issue(site_id: String) -> String:
+	if not has_hq() or not hq_sites.has(site_id):
+		return ""
+	var shortage := hq_team_shortage(site_id)
+	if shortage.is_empty():
+		return ""
+	var site: Dictionary = hq_sites[site_id]
+	var staff := int(site["staff"])
+	var vehicles := int(site["vehicles"])
+	if shortage == "mancano furgoni":
+		return "%d operatori ma nessun furgone in questa sede: le squadre attive sono 0. Sposta qui un furgone o comprane uno." % staff
+	return "%d furgoni ma nessun operatore in questa sede: le squadre attive sono 0. Sposta qui un operatore o assumine uno." % vehicles
+
+
 func hq_offer(site_id: String) -> Dictionary:
 	var catalog := GameData.hq_sites_for_world(world_version)
 	if not catalog.has(site_id):

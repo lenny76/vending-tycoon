@@ -3404,6 +3404,9 @@ func _show_hq_site(site_id: String, confirm_sale := false, confirm_upgrade := fa
 	else:
 		_add_summary_line(contents, "%s · Raggio %d tile" % [_hq_level(level), offer["radius"]])
 		_add_summary_line(contents, _hq_used_line(resources, offer["capacity"]))
+		var shortage: String = game.hq_team_shortage(site_id)
+		if not shortage.is_empty():
+			_add_summary_line(contents, "Squadre a 0: %s." % shortage, MODAL_SMALL_SIZE).modulate = COL_WARN
 		_add_summary_line(contents, "Squadre attive %d · Costo €%.2f/giorno" % [offer["teams"], offer["daily_cost"]])
 		# Issue #64: riassunto compatto della rete (stessi numeri di HUD e anelli).
 		var cov: Dictionary = game.hq_coverage(site_id)
@@ -3628,10 +3631,14 @@ func _show_delivery_team(site_id: String) -> void:
 	# furgone libero (non dal limite della sede).
 	if int(res["staff"]) < int(cap["staff"]) and int(res["staff"]) >= int(res["vehicles"]):
 		lines.append("Per assumere un altro operatore serve prima un furgone.")
+	var team_issue: String = game.hq_team_issue(site_id)
+	if not team_issue.is_empty():
+		lines.append(team_issue)
 	if int(report["requested"]) == 0:
 		lines.append("Nessun distributore da rifornire.")
 	elif int(report["teams"]) == 0:
-		lines.append("Per partire servono almeno un furgone e un operatore.")
+		if team_issue.is_empty():
+			lines.append("Per partire servono almeno un furgone e un operatore.")
 	elif game.cash < float(report["cost"]):
 		lines.append("Cassa insufficiente per scorte e trasporti previsti.")
 	if not report["missed"].is_empty() and int(report["teams"]) > 0:
@@ -4476,6 +4483,9 @@ func _build_network_hq(contents: VBoxContainer) -> void:
 		rows.add_child(row)
 		var label := _label("%s · %s\nSquadre: %d · €%.2f/giorno" % [
 			hq["name"], _hq_level(hq["level"]), hq["teams"], hq["daily_cost"]], MODAL_BODY_SIZE)
+		var shortage: String = game.hq_team_shortage(id)
+		if not shortage.is_empty():
+			label.text += " (%s)" % shortage
 		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		row.add_child(label)

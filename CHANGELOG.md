@@ -2,6 +2,10 @@
 
 Le novità e le correzioni rilevanti per chi gioca vengono raccolte sotto **In sviluppo** fino al prossimo rilascio. Al rilascio, le voci passano in una sezione con numero di versione e data.
 
+## 0.30 - 2026-12-27
+
+- **Diagnostica chiara per sedi con squadre a zero (fix v0.30):** una squadra richiede un furgone **e** un operatore nella stessa sede (`squadre = min(furgoni, operatori)`). Ora, se in una sede ci sono operatori ma nessun furgone (o furgoni senza operatori), la Sede, il modal «Squadra e capacità consegne» e l'elenco Rete → Sede spiegano il motivo («mancano furgoni» / «manca un operatore») e che le squadre attive sono 0; il giro automatico non parte e i clienti risultano scoperti con motivo «nessuna squadra operativa».
+
 ## 0.29 - 2026-12-27
 
 - **Grafica premium fase 3 — rifiniture AAA (issue #68):** ciclo giorno/notte più cinematografico con alba e foschia mattutina, tramonto dorato, notte blu e accensione progressiva di finestre, lampioni e insegne (spente durante il blackout); pioggia con riflessi/pozzanghere, schizzi premium e ombrelli su una parte dei passanti; effetti visivi dedicati per l'ondata di calore (velo dorato e onde di calore) e per il concerto allo Stadio (fasci di luce colorati); nuove **icone HUD premium** (moneta/euro, agenda/giorno, stella reputazione, indicatore stato) al posto delle vecchie glyph; lieve parallasse continua dello sfondo del menu principale; i 24 lotti v3 usano sagome più varie e variazioni cromatiche deterministiche per ridurre le ripetizioni. Tutto con LOD e costi contenuti sul layer animato.

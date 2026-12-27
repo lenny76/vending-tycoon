@@ -30,6 +30,7 @@ func _run() -> void:
 	_test_snapshots()
 	_test_world_v3()
 	_test_coverage()
+	_test_team_mismatch()
 	for suffix in ["", ".bak", ".tmp"]:
 		DirAccess.remove_absolute(SaveSystem.save_path + suffix)
 	SaveSystem.save_path = original
@@ -509,3 +510,40 @@ func _test_coverage() -> void:
 			and g4.hq_coverage_next(CENTER).is_empty() and g4.hq_coverage_next("hq_nord").is_empty(),
 			"livello massimo: nessuna anteprima successiva; id ignoto => {}")
 	g4.free()
+
+
+# Diagnostica squadre: una sede con 5 operatori e 0 furgoni non ha squadre e
+# non serve clienti; i messaggi devono spiegare il motivo.
+func _test_team_mismatch() -> void:
+	print("-- squadre: operatori senza furgoni / furgoni senza operatori --")
+	var g := _game()
+	g.cash = 5000.0
+	_check(g.buy_hq(CENTER) and g.buy_hq(SOUTH), "squadre: due sedi")
+	for i in range(4):
+		g.upgrade_hq(SOUTH)
+	_check(int(g.hq_offer(SOUTH)["level"]) == 5, "squadre: sede sud portata al livello 5")
+	_add_sandwich(g, "gym", [0])
+	g.hq_sites[SOUTH]["staff"] = 5  # fixture: 5 operatori spostati qui, 0 furgoni
+	_check(int(g.hq_offer(SOUTH)["teams"]) == 0 and g.hq_team_shortage(SOUTH) == "mancano furgoni",
+			"5 operatori e 0 furgoni: squadre 0, motivo «mancano furgoni»")
+	_check(g.hq_team_issue(SOUTH).contains("5 operatori ma nessun furgone")
+			and g.hq_team_issue(SOUTH).contains("squadre attive sono 0"),
+			"messaggio esplicito: 5 operatori ma nessun furgone")
+	var cap: Dictionary = g.delivery_capacity(g.day + 1)
+	_check(int(cap["teams"]) == 0 and (cap["stops"] as Array).is_empty()
+			and not (cap["missed"] as Array).is_empty()
+			and String(cap["missed"][0]["reason"]) == g.MISS_REASON_NO_TEAM,
+			"giro: 0 squadre => nessuna sosta, cliente scoperto per «nessuna squadra operativa»")
+	g.hq_sites[SOUTH]["vehicles"] = 1
+	_check(int(g.hq_offer(SOUTH)["teams"]) == 1 and g.hq_team_shortage(SOUTH).is_empty()
+			and g.hq_team_issue(SOUTH).is_empty()
+			and int(g.delivery_capacity(g.day + 1)["teams"]) == 1,
+			"con un furgone nella sede: 1 squadra attiva e giro operativo")
+	g.hq_sites[SOUTH]["staff"] = 0
+	_check(int(g.hq_offer(SOUTH)["teams"]) == 0 and g.hq_team_shortage(SOUTH) == "manca un operatore"
+			and g.hq_team_issue(SOUTH).contains("1 furgoni ma nessun operatore"),
+			"1 furgone e 0 operatori: squadre 0, motivo «manca un operatore»")
+	_check(g.hq_team_shortage(CENTER).is_empty() and g.hq_team_shortage("hq_nord").is_empty()
+			and g.hq_team_issue(CENTER).is_empty(),
+			"sede vuota (0/0) o id ignoto: nessun avviso di squilibrio")
+	g.free()
