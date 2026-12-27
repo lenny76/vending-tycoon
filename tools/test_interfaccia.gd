@@ -60,6 +60,7 @@ extends SceneTree
 # ---------------------------------------------------------------------------
 
 var save_path := ""
+var manual_path := ""
 const Design := preload("res://src/VendingTheme.gd")
 
 
@@ -95,6 +96,8 @@ func _style_contract_error() -> String:
 func _run() -> void:
 	save_path = "user://test_interfaccia_%d_%d.json" % [OS.get_process_id(), Time.get_ticks_usec()]
 	SaveSystem.save_path = save_path
+	manual_path = save_path + ".manual"
+	SaveSystem.manual_save_path = manual_path
 	var review := _style_contract_error()
 	if not review.is_empty():
 		_finish(review)
@@ -467,8 +470,8 @@ func _run() -> void:
 		_finish("Il rinnovo dalla vista Rete deve scalare €%.2f (trovata variazione €%.2f)." \
 				% [fee, cash_before_renew - game.cash])
 		return
-	if app.modal_panel.visible:
-		_finish("Dopo il rinnovo dalla vista Rete il modal deve chiudersi.")
+	if not app._network_open or app._network_tab != 0 or app.panel.visible:
+		_finish("Dopo il rinnovo dalla vista Rete si deve tornare alla Panoramica.")
 		return
 
 	# Seconda città cliccabile (issue #21): il click su un lotto attivo senza
@@ -1286,7 +1289,7 @@ func _run() -> void:
 	var rec_gym: Dictionary = game._finance_record("gym")
 	var rev_before := float(rec_gym["revenue"])
 	rec_gym["revenue"] = exp_spese + 50.0
-	app._show_network()
+	game.changed.emit()
 	await process_frame
 	var pos_margin_lbl := _modal_label_with(app, "Margine = incassi − spese:")
 	if pos_margin_lbl == null or pos_margin_lbl.modulate != MainApp.COL_OK \
@@ -1842,7 +1845,390 @@ func _run() -> void:
 	if not surprise_error.is_empty():
 		_finish(surprise_error)
 		return
-	_finish(await _test_rinnova_visibile(app, game))
+	var renew_error: String = await _test_rinnova_visibile(app, game)
+	_finish(renew_error if not renew_error.is_empty() else await _test_navigazione(app, game))
+
+
+# --- Issue #65: stessa navigazione tra superfici, tastiera e Android ---------
+
+func _nav_key(key: Key, shift := false, viewport: Window = root) -> void:
+	for pressed in [true, false]:
+		var event := InputEventKey.new()
+		event.keycode = key
+		event.shift_pressed = shift
+		event.pressed = pressed
+		if viewport == root:
+			viewport.push_input(event, true)
+		else:
+			# push_input agisce sul Viewport, non sul dispatch della finestra.
+			viewport.window_input.emit(event)
+
+
+func _nav_back(app, method: String, surface: Control = null, label := "Chiudi") -> bool:
+	match method:
+		"pulsante":
+			for node in surface.find_children("*", "Button", true, false):
+				if node.text == label and node.is_visible_in_tree() and not node.disabled:
+					node.pressed.emit()
+					return true
+			return false
+		"backdrop":
+			_click(Vector2(3, 3))
+		"ESC":
+			_nav_key(KEY_ESCAPE)
+		"Android":
+			app.notification(Node.NOTIFICATION_WM_GO_BACK_REQUEST)
+	return true
+
+
+func _nav_state(app, want: String) -> bool:
+	return String(app._route.get("key", "")) == want \
+		and app.modal_backdrop.visible == app.modal_panel.visible \
+		and app.panel_backdrop.visible == app.panel.visible \
+		and not app.menu_root.visible and not (app.modal_panel.visible and app.panel.visible) \
+		and (app.modal_panel.visible or app.panel.visible) == not want.is_empty()
+
+
+func _test_navigazione(app: MainApp, game: Node) -> String:
+	var prefix := "#65: "
+	root.size = Vector2i(1280, 720)
+	app.seed_input.text = "87654"
+	app._start_new_game()
+	game.cash = 9000.0
+	if not game.buy_hq("hq_centro") or not game.buy_hq("hq_est"):
+		return prefix + "fixture: due sedi."
+	for id in ["gym", "office"]:
+		game.sign_agreement(id)
+		if not bool(game._location(id)["unlocked"]):
+			return prefix + "fixture: contratti diretti."
+	for i in 2:
+		if not game.manage_warehouse("hq_centro", "buy") or not game.buy_machine("gym", "hq_centro"):
+			return prefix + "fixture: due slot Palestra."
+	if not game.manage_warehouse("hq_centro", "buy") or not game.manage_warehouse("hq_est", "buy"):
+		return prefix + "fixture: due magazzini con stock."
+	game.restock("gym", 1)
+	game._location("office")["concessione"]["scaduta"] = true
+	game._location("office")["concessione"]["scade_al"] = game.day - 1
+	game.changed.emit()
+	await process_frame
+
+	var exits := ["pulsante", "backdrop", "ESC", "Android"]
+	var routes := [
+		["network", func() -> void: app.btn_network.pressed.emit(), "Chiudi"],
+		["gazette", func() -> void: app.btn_gazette.pressed.emit(), "Chiudi"],
+		["district:station", app._on_district_clicked.bind("station"), "Chiudi"],
+		["district:factory", app._on_district_clicked.bind("factory"), "Chiudi"],
+		["district:office", app._on_district_clicked.bind("office"), "Chiudi"],
+		["hq:site:hq_centro", app._on_hq_site_clicked.bind("hq_centro"), "Chiudi"],
+		["machine:gym", app._on_machine_clicked.bind("gym", 1), "Chiudi"],
+		["picker:Inquadra una sede", func() -> void: app.map_home.pressed.emit(), "Annulla"],
+	]
+	for size in [Vector2i(1280, 720), Vector2i(430, 930)]:
+		root.size = size
+		await process_frame
+		await process_frame
+		for entry in routes:
+			for method in exits:
+				var key: String = entry[0]
+				var open: Callable = entry[1]
+				open.call()
+				await process_frame
+				var surface: Control = app.panel if app.panel.visible else app.modal_panel
+				var focus := root.gui_get_focus_owner()
+				if not _nav_state(app, key) or focus == null or not surface.is_ancestor_of(focus):
+					return prefix + "%s %s: apertura/precedenza/focus non validi (%s)." % [size, key, method]
+				var first := surface.get_child(0)
+				open.call()
+				if first != surface.get_child(0):
+					return prefix + "%s: doppia apertura ha rimpiazzato i controlli." % key
+				if not _nav_back(app, method, surface, entry[2]) or not _nav_state(app, ""):
+					return prefix + "%s %s: chiusura con %s non torna alla mappa." % [size, key, method]
+
+	root.size = Vector2i(1280, 720)
+	await process_frame
+	await process_frame
+	app._select_data_overlay(5)
+	app._isolate_coverage_site("hq_centro")
+	await process_frame
+	app.btn_network.grab_focus()
+	app.btn_network.pressed.emit()
+	await process_frame
+	var current_focus := root.gui_get_focus_owner()
+	_nav_key(KEY_TAB, true)
+	if root.gui_get_focus_owner() == current_focus or not app.modal_panel.is_ancestor_of(root.gui_get_focus_owner()):
+		return prefix + "Shift+TAB deve restare nel modal e ciclare."
+	_nav_key(KEY_TAB)
+	if root.gui_get_focus_owner() != current_focus:
+		return prefix + "TAB non torna al controllo iniziale."
+	var previous_day: int = game.day
+	var day_button := app.next_day.get_global_rect().get_center()
+	_click(day_button)
+	var second_click := InputEventMouseButton.new()
+	second_click.button_index = MOUSE_BUTTON_LEFT
+	second_click.position = day_button
+	second_click.pressed = true
+	second_click.double_click = true
+	root.push_input(second_click, true)
+	_push_mouse(false, day_button)
+	if game.day != previous_day or not _nav_state(app, "") or root.gui_get_focus_owner() != app.btn_network \
+			or not app.coverage_panel.visible or app.city_map.get_coverage_focus() != "hq_centro":
+		return prefix + "il backdrop (anche al doppio clic) non deve azionare l'HUD né perdere il focus o i dati."
+
+	# Rete e Gazzetta aprono lo stesso slot del pannello mappa; risalita con
+	# tab, ordinamento e focus conservati. Il rinnovo ha anche l'ingresso pannello.
+	app.btn_network.pressed.emit()
+	_press_network_tab(app, "Distributori")
+	var order := _find_button(app.modal_panel, "Ordine:")
+	order.pressed.emit()
+	var machine := _machine_row(_machine_rows(app), "gym", 1)
+	machine.grab_focus()
+	machine.pressed.emit()
+	if not _nav_state(app, "machine:gym") or app._selected_slot != 1:
+		return prefix + "Rete non apre il secondo slot."
+	await process_frame
+	var scroll: ScrollContainer = app.panel.find_children("*", "ScrollContainer", true, false)[0]
+	scroll.scroll_vertical = 60
+	var scroll_before := scroll.scroll_vertical
+	root.size = Vector2i(430, 930)
+	await process_frame
+	await process_frame
+	var portrait_scroll: ScrollContainer = app.panel.find_children("*", "ScrollContainer", true, false)[0]
+	if not _nav_state(app, "machine:gym") or app._selected_slot != 1 or scroll == portrait_scroll \
+			or portrait_scroll.scroll_vertical != mini(scroll_before, int(portrait_scroll.get_v_scroll_bar().max_value - portrait_scroll.get_v_scroll_bar().page)):
+		return prefix + "rotazione del pannello: slot e posizione di scroll."
+	_nav_back(app, "Android")
+	var restored_machine := _machine_row(_machine_rows(app), "gym", 1)
+	if not _nav_state(app, "network") or app._network_tab != 3 or not app._machines_by_client \
+			or root.gui_get_focus_owner() != restored_machine:
+		return prefix + "il pannello non ripristina scheda, ordinamento e riga di Rete."
+	_nav_back(app, "ESC")
+	app.btn_gazette.pressed.emit()
+	var empty_slot: Button = _button_with_meta(app.modal_panel, "pending_loc", "gym")
+	if empty_slot == null:
+		return prefix + "manca il pendente del distributore in Gazzetta."
+	empty_slot.pressed.emit()
+	if not _nav_state(app, "machine:gym") or app._selected_slot != 0:
+		return prefix + "Gazzetta non apre il pannello della Palestra."
+	_nav_back(app, "ESC")
+	var expired: Button = _button_with_meta(app.modal_panel, "pending_loc", "office")
+	if expired == null:
+		return prefix + "manca il rinnovo in Gazzetta."
+	expired.pressed.emit()
+	if not _nav_state(app, "district:office"):
+		return prefix + "Gazzetta non apre il medesimo rinnovo."
+	_nav_back(app, "ESC")
+	if not _nav_state(app, "gazette"):
+		return prefix + "rinnovo non torna alla Gazzetta."
+	_nav_back(app, "ESC")
+	app._on_machine_clicked("office")
+	var renew := _find_button(app.panel, "Rinnova concessione")
+	renew.pressed.emit()
+	var give_up := _find_button(app.modal_panel, "Rinuncia")
+	give_up.pressed.emit()
+	_nav_back(app, "backdrop")
+	if not _nav_state(app, "abandon:office"):
+		return prefix + "il backdrop chiude la conferma di rinuncia."
+	_nav_back(app, "ESC")
+	if not _nav_state(app, "district:office"):
+		return prefix + "conferma di rinuncia non torna al rinnovo."
+	_nav_back(app, "pulsante", app.modal_panel, "Torna al distributore")
+	if not _nav_state(app, "machine:office"):
+		return prefix + "rinnovo non torna al pannello."
+	_nav_back(app, "ESC")
+	app._on_machine_clicked("office")
+	var install := _find_button(app.panel, "Installa dal magazzino")
+	if install != null:
+		return prefix + "installazione disponibile in concessione scaduta."
+	_nav_back(app, "ESC")
+	game.renew_concession("office")
+	app.btn_gazette.pressed.emit()
+	var storage := _button_with_meta(app.modal_panel, "pending_kind", "warehouse")
+	if storage == null:
+		return prefix + "manca la scorciatoia Gazzetta per il magazzino."
+	storage.pressed.emit()
+	if not _nav_state(app, "picker:Scegli un magazzino"):
+		return prefix + "Gazzetta non permette di scegliere fra due magazzini."
+	_find_button(app.modal_panel, "Apri · Garage centrale").pressed.emit()
+	if not _nav_state(app, "hq:warehouse:hq_centro"):
+		return prefix + "Gazzetta non risolve l'ID del magazzino."
+	_nav_back(app, "pulsante", app.modal_panel, "Torna alla scelta")
+	_nav_back(app, "ESC")
+	if not _nav_state(app, "gazette"):
+		return prefix + "il picker non torna al suo ingresso Gazzetta."
+	_nav_back(app, "ESC")
+	app._on_machine_clicked("office")
+	install = _find_button(app.panel, "Installa dal magazzino")
+	if install == null:
+		return prefix + "fixture: slot libero senza azione Installa."
+	install.pressed.emit()
+	if not _nav_state(app, "picker:Da quale magazzino vuoi installare?"):
+		return prefix + "picker proveniente dal distributore."
+	_nav_back(app, "Android")
+	if not _nav_state(app, "machine:office"):
+		return prefix + "il picker non torna al distributore."
+	_nav_back(app, "ESC")
+
+	app.btn_network.pressed.emit()
+	_press_network_tab(app, "Sede")
+	var manage := _find_button(app.modal_panel, "Gestisci")
+	manage.pressed.emit()
+	if not _nav_state(app, "hq:site:hq_centro"):
+		return prefix + "Gestisci da Rete apre una Sede diversa."
+	_find_button(app.modal_panel, "Magazzino distributori").pressed.emit()
+	var count: int = int(game.hq_offer("hq_centro")["resources"]["machines"])
+	var buy := _find_button(app.modal_panel, "Compra distributore")
+	buy.pressed.emit()
+	buy.pressed.emit() # stesso controllo già staccato, ma non ancora liberato
+	game.changed.emit()
+	root.size = Vector2i(1280, 720)
+	await process_frame
+	await process_frame
+	if not _nav_state(app, "hq:warehouse:hq_centro") \
+			or not _modal_has_text(app, "%d/" % (count + 1)) \
+			or int(game.hq_offer("hq_centro")["resources"]["machines"]) != count + 1:
+		return prefix + "magazzino: changed/rotazione perdono la scheda o ripetono l'acquisto."
+	_nav_back(app, "backdrop")
+	if not _nav_state(app, "hq:site:hq_centro"):
+		return prefix + "il backdrop del magazzino non torna alla Sede."
+	_find_button(app.modal_panel, "Squadra e capacità consegne").pressed.emit()
+	game.changed.emit()
+	await process_frame
+	if not _nav_state(app, "hq:team:hq_centro") or not _modal_has_text(app, "Squadra · Garage centrale"):
+		return prefix + "changed non aggiorna la squadra restando nella scheda."
+	_nav_back(app, "pulsante", app.modal_panel, "Torna alla sede")
+	_find_button(app.modal_panel, "Sposta risorse").pressed.emit()
+	_find_button(app.modal_panel, "Scegli · Lotto est").pressed.emit()
+	for button in app._focus_controls(app.modal_panel):
+		if button.accessibility_name == "Sposta più distributori":
+			button.pressed.emit()
+	game.changed.emit()
+	await process_frame
+	if not _nav_state(app, "hq:move:hq_centro:hq_est") \
+			or _find_button(app.modal_panel, "Conferma spostamento").disabled:
+		return prefix + "changed perde la bozza di spostamento."
+	_nav_back(app, "Android")
+	_nav_back(app, "ESC")
+	_find_button(app.modal_panel, "Potenzia sede").pressed.emit()
+	_nav_back(app, "backdrop")
+	if not _nav_state(app, "hq:upgrade:hq_centro"):
+		return prefix + "il backdrop chiude la conferma di potenziamento."
+	_find_button(app.modal_panel, "Mostra raggio sulla mappa").pressed.emit()
+	if not _nav_state(app, "") or app.city_map.get_coverage_focus_level() != 2:
+		return prefix + "anteprima di raggio non visibile sulla mappa."
+	_nav_back(app, "ESC")
+	if not _nav_state(app, "hq:upgrade:hq_centro") or app.city_map.get_coverage_focus_level() != 0:
+		return prefix + "ESC non ripristina preventivo e precedente copertura."
+	_nav_back(app, "Android")
+	_nav_back(app, "ESC")
+	if not _nav_state(app, "network") or app._network_tab != 2:
+		return prefix + "la Sede non torna alla scheda Sede di Rete."
+	_nav_back(app, "ESC")
+
+	var native_error := await _test_navigazione_dialoghi(app, game)
+	if not native_error.is_empty():
+		return native_error
+	# Sede isolata, cambio mondo esterno, nuova partita e copia manuale non
+	# devono lasciare cache o cronologia della partita precedente.
+	app._select_data_overlay(5)
+	app._isolate_coverage_site("hq_centro")
+	app._show_machine_warehouse("hq_centro")
+	game.sell_hq("hq_est")
+	game.sell_hq("hq_centro")
+	await process_frame
+	if app.city_map.get_coverage_focus() != "" or app.coverage_panel.visible or not _nav_state(app, "hq:site:hq_centro"):
+		return prefix + "ultima sede venduta: focus o magazzino non validi."
+	game.world_version = GameData.CURRENT_WORLD
+	game._init_locations()
+	game.changed.emit()
+	if not _nav_state(app, "") or app.city_map.data_overlay != "" or not app._route_history.is_empty():
+		return prefix + "cambio mondo non azzera schede/copertura."
+	return ""
+
+
+func _test_navigazione_dialoghi(app: MainApp, game: Node) -> String:
+	var prefix := "#65: "
+	app._on_machine_clicked("gym", 1)
+	for method in ["pulsante", "ESC", "Android"]:
+		for dialog in [app.product_confirm, app.machine_remove_confirm]:
+			if dialog == app.product_confirm:
+				app._on_product_selected("gym", app._product_index("coffee"), 1)
+				app._on_product_selected("gym", app._product_index("coffee"), 1)
+			else:
+				app._on_machine_remove_pressed("gym", 1)
+				app._on_machine_remove_pressed("gym", 0)
+			await process_frame
+			_click(Vector2(3, 3))
+			if not dialog.visible or not _nav_state(app, "machine:gym"):
+				return prefix + "la conferma del distributore non è esclusiva."
+			match method:
+				"pulsante": dialog.get_cancel_button().pressed.emit()
+				"ESC": _nav_key(KEY_ESCAPE, false, dialog)
+				"Android": _nav_back(app, "Android")
+			await process_frame
+			if dialog.visible or app._pending_product_id != "" or app._remove_slot != -1 \
+					or not _nav_state(app, "machine:gym") or app._selected_slot != 1:
+				return prefix + "annullamento del dialogo del distributore: " + method
+	app._on_product_selected("gym", app._product_index("coffee"), 1)
+	var changed_slot: Dictionary = game.machine_at("gym", 1)
+	changed_slot["stock"] = int(changed_slot["stock"]) - 1
+	game.changed.emit()
+	await process_frame
+	if app.product_confirm.visible or app._pending_product_id != "" or not _nav_state(app, "machine:gym"):
+		return prefix + "una conferma sullo stock non aggiornato è ancora pendente."
+	_nav_back(app, "ESC")
+	app._select_data_overlay(0)
+	for method in ["pulsante", "ESC", "Android"]:
+		app._show_menu()
+		app.menu_settings.pressed.emit()
+		_click(Vector2(3, 3))
+		if not app.menu_settings_contents.visible:
+			return prefix + "backdrop chiude le impostazioni."
+		if method == "pulsante":
+			app.menu_settings_back.pressed.emit()
+		else:
+			_nav_back(app, method)
+		if not app.menu_root.visible or app.menu_settings_contents.visible or root.gui_get_focus_owner() != app.menu_settings:
+			return prefix + "ritorno dalle impostazioni: " + method
+		app.menu_new_game.pressed.emit()
+		if not app.restart_confirm.visible:
+			return prefix + "manca la conferma sostituzione partita."
+		match method:
+			"pulsante": app.restart_confirm.get_cancel_button().pressed.emit()
+			"ESC": _nav_key(KEY_ESCAPE, false, app.restart_confirm)
+			"Android": _nav_back(app, "Android")
+		await process_frame
+		if app.restart_confirm.visible or not app.menu_root.visible:
+			return prefix + "annullamento della sostituzione: " + method
+		if method == "pulsante":
+			app.menu_resume.pressed.emit()
+		else:
+			_nav_back(app, method)
+		if not _nav_state(app, "") or app.menu_root.visible:
+			return prefix + "il menu pausa non riprende la partita: " + method
+
+	if game.save_manual_game() != OK:
+		return prefix + "fixture: copia manuale."
+	app._select_data_overlay(5)
+	app._isolate_coverage_site("hq_est")
+	app._show_menu()
+	for action in ["save", "load"]:
+		for method in ["pulsante", "ESC", "Android"]:
+			app._request_checkpoint(action)
+			_click(Vector2(3, 3))
+			if not app.checkpoint_prompt.visible:
+				return prefix + "backdrop chiude la conferma checkpoint."
+			if method == "pulsante":
+				app.checkpoint_cancel.pressed.emit()
+			else:
+				_nav_back(app, method)
+			var source := app.menu_save_game if action == "save" else app.menu_load_manual
+			if app.checkpoint_prompt.visible or app._checkpoint_action != "" or root.gui_get_focus_owner() != source:
+				return prefix + "ritorno da checkpoint %s: %s." % [action, method]
+	app._request_checkpoint("load")
+	app.checkpoint_confirm.pressed.emit()
+	if app.menu_root.visible or not _nav_state(app, "") or app.city_map.data_overlay != "" or app.coverage_panel.visible:
+		return prefix + "caricamento manuale non pulisce il contesto."
+	return ""
 
 
 # --- Helper -------------------------------------------------------------------
@@ -2150,7 +2536,7 @@ func _test_gazzetta_dati_citta(app, game) -> String:
 			or not _modal_has_text(app, "Prestigio: 50/100 (Neutro) · traffico +0%"):
 		return "#34/#35: clic dalla bacheca, nebbia, fondi o prestigio del bando incoerenti."
 	game.cash = 6000.0
-	app._on_district_clicked("station")
+	game.changed.emit()
 	await process_frame
 	await process_frame
 	survey = _find_button(app.modal_panel, survey_text)
@@ -3233,17 +3619,13 @@ func _network_tab_button(app, text: String) -> Button:
 	return null
 
 
-# Premia il pulsante della scheda Rete indicata: clic reale, con fallback sul
-# segnale press come per gli altri pulsanti del test. Ritorna false se la
-# scheda non esiste.
+# Attiva il segnale della scheda anche prima del primo layout; i percorsi
+# che verificano l'hitbox aspettano invece che il Container abbia le misure.
 func _press_network_tab(app, text: String) -> bool:
 	for node in app.modal_panel.find_children("*", "Button", true, false):
 		var btn := node as Button
 		if btn.visible and btn.has_meta("network_tab") and btn.text == text:
-			var idx := int(btn.get_meta("network_tab"))
-			_click(btn.get_global_rect().get_center())
-			if int(app._network_tab) != idx:
-				btn.pressed.emit()
+			btn.pressed.emit()
 			return true
 	return false
 
@@ -3342,12 +3724,13 @@ func _station_world_center(map) -> Vector2:
 
 
 func _finish(failure: String) -> void:
-	for suffix: String in ["", ".bak", ".tmp"]:
-		var path := save_path + suffix
-		if FileAccess.file_exists(path):
-			DirAccess.remove_absolute(path)
+	for slot in [save_path, manual_path]:
+		for suffix: String in ["", ".bak", ".tmp"]:
+			var path: String = slot + suffix
+			if FileAccess.file_exists(path):
+				DirAccess.remove_absolute(path)
 	if failure.is_empty():
-		print("OK: menu e bando, rete e pannello multi-distributore, layout e navigazione touch, città viva, eventi della città (#31), elenco e salto allo slot (#36), previsione e formule (#37), fine partita e ripresa (#39), contabilità (#40), imprevisti (#49).")
+		print("OK: menu e bando, rete e pannello multi-distributore, layout e navigazione touch, città viva, eventi della città (#31), elenco e salto allo slot (#36), previsione e formule (#37), fine partita e ripresa (#39), contabilità (#40), imprevisti (#49), navigazione e ritorno al contesto (#65).")
 		quit()
 	else:
 		push_error(failure)

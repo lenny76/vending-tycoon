@@ -662,6 +662,7 @@ var _stop_van_timer := 0.0
 
 # pan
 var _dragging := false
+var _navigation_blocked := false
 var _moved := false
 var _drag_screen := Vector2.ZERO
 var _cam_start := Vector2.ZERO
@@ -719,6 +720,20 @@ func _on_viewport_size_changed() -> void:
 	_dragging = false
 	_pinch_dist = 0.0
 	_fit_camera()
+
+
+# HUD con backdrop: termina anche un gesto cominciato prima dell'apertura,
+# altrimenti il suo rilascio potrebbe essere interpretato come un tap.
+func set_navigation_blocked(blocked: bool) -> void:
+	if _navigation_blocked == blocked:
+		return
+	_navigation_blocked = blocked
+	if blocked:
+		_fingers.clear()
+		_dragging = false
+		_pinch_dist = 0.0
+		_hover = {}
+		_request_fx_redraw()
 
 
 # Ricostruisce il layout attivo dal seme di partita E dalla versione del mondo
@@ -1504,6 +1519,8 @@ func _max_machines_of(loc: Dictionary, machines: Array) -> int:
 # --- Input -----------------------------------------------------------------
 
 func _unhandled_input(event: InputEvent) -> void:
+	if _navigation_blocked:
+		return
 	# Su mobile il motore emula il mouse dal primo dito (device = EMULATION,
 	# vedi core/input/input.cpp): quegli eventi sono GIÀ coperti dai gesti
 	# touch nativi qui sotto — gestirli anche noi significherebbe pan/click

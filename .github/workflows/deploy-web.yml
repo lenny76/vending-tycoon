@@ -71,12 +71,34 @@ jobs:
         run: ~/godot-tools/Godot --headless --path . --import
 
       - name: Test Godot headless
-        timeout-minutes: 2
+        timeout-minutes: 10
         run: |
           set -euo pipefail
-          for test in concessioni salvataggio interfaccia economia layout audio simulatore consegne pianificatore sede routeplanner consegne_carriera avvisi_mappa slot_mappa multi_distributori; do
-            ~/godot-tools/Godot --headless --path . --script "tools/test_${test}.gd"
+          export LC_ALL=C
+          shopt -s nullglob
+          tests=(tools/test_*.gd)
+          ((${#tests[@]} > 0))
+          failed=()
+          for test in "${tests[@]}"; do
+            echo "::group::$test"
+            output="$(mktemp)"
+            status=0
+            timeout 90s ~/godot-tools/Godot --headless --path . --script "$test" 2>&1 | tee "$output" || status=$?
+            if grep -Eq 'SCRIPT ERROR|\bFAIL\b' "$output"; then
+              status=1
+            fi
+            rm -f "$output"
+            echo "::endgroup::"
+            if ((status != 0)); then
+              echo "::error file=$test::Test fallito (exit $status)"
+              failed+=("$test")
+            fi
           done
+          if ((${#failed[@]} > 0)); then
+            printf 'Falliti: %s\n' "${failed[*]}"
+            exit 1
+          fi
+          printf '%d/%d TUTTI VERDI\n' "${#tests[@]}" "${#tests[@]}"
 
       - name: Export web
         run: |

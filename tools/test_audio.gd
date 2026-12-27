@@ -267,6 +267,7 @@ func _test_trigger(app) -> void:
 	print("-- Trigger: monete / erogazione / guasto (diff) --")
 	var game = root.get_node("Game")
 	_check(game.start_new_game(12345) == OK, "nuova partita (seme fisso) per il test")
+	app._resume_game() # il pulsante del turno non è più attivo dietro il menu
 	game.cash = 5000.0
 	game.submit_bid("station", game.rival_bid("station"))
 	# Fixture (#56): sede acquistata e distributore pronto in magazzino.

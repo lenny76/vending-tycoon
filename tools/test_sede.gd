@@ -268,7 +268,7 @@ func _check_transfer_ui(app: MainApp, game: Node) -> void:
 	_press(app, "Annulla")
 	_check(game.hq_offer(source)["owned"] and not game.hq_offer("hq_sud_a")["owned"]
 			and game.cash == cash_before, "annullare non trasferisce la sede")
-	_press(app, "Trasferisci una sede qui")
+	# Il preventivo torna al selettore già aperto, senza far ripetere l'ingresso.
 	_press(app, "Trasferisci · Capannone periferico")
 	_press(app, "Conferma trasferimento")
 	_check(not game.hq_offer(source)["owned"] and game.hq_offer(source)["can_buy"]

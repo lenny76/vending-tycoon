@@ -2,6 +2,11 @@
 
 Le novità e le correzioni rilevanti per chi gioca vengono raccolte sotto **In sviluppo** fino al prossimo rilascio. Al rilascio, le voci passano in una sezione con numero di versione e data.
 
+## 0.28 - 2026-12-27
+
+- **Navigazione UI coerente (issue #65):** audit completo di tasti, menu, modali, pannelli, dialoghi e overlay (documento `docs/audit_navigazione.md`). Ora esiste una sola superficie di gioco per volta (modal/pannello/menu non si sovrappongono), ESC e tasto Indietro Android seguono la stessa gerarchia, backdrop e doppi clic non attivano l'HUD sottostante, i ritorni da sotto-modali e anteprime conservano scheda/slot/focus/scroll/bozza, `game.changed` non sovrascrive più il contesto aperto, etichette uniformate («Chiudi» / «Annulla» / «Torna a…»), focus tastiera gestito e comportamento coerente anche con resize/rotazione. Aggiunti test UI di navigazione per 430×930 e 1280×720.
+- **Strumenti e loader web (issue #67):** nuovo `tools/run_tests.ps1` versionato che esegue i 22 test headless con riepilogo e codice d'uscita; la CI GitHub Pages ora esegue tutti i 22 test (prima 15) con timeout per test; il loader web dell'export usa il boot splash premium e barra di avanzamento/avviso riordinati (oro `#fadd60`, font Manrope).
+
 ## 0.27 - 2026-12-27
 
 - **Schermata iniziale con «Inizia» e boot splash Godot personalizzato (fix v0.27):** lo splash all'avvio non sparisce più da solo dopo pochi secondi: resta visibile finché il giocatore non preme il pulsante **«Inizia»** (o Invio/Spazio, o Indietro su Android), poi sfuma sul menu. Anche il boot splash nativo di Godot usa ora l'immagine premium dello splash (sfondo `#0a0e16`, durata minima 600 ms) al posto di quello predefinito del motore.

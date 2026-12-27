@@ -171,7 +171,10 @@ var _remove_slot := -1
 # Modal locazione (bando / accordo diretto / rinnovo concessione)
 var modal_backdrop: ColorRect
 var modal_panel: PanelContainer
-var modal_loc_id := ""
+var modal_loc_id: String:
+	get:
+		var key := String(_route.get("key", ""))
+		return key.trim_prefix("district:") if key.begins_with("district:") else ""
 var btn_gazette: Button
 var gazette_badge: Label
 var next_day_badge: Label
@@ -185,16 +188,42 @@ var coverage_panel: PanelContainer
 var coverage_list_scroll: ScrollContainer
 var coverage_list: VBoxContainer
 var coverage_detail: VBoxContainer
-var _gazette_open := false
+var _gazette_open: bool:
+	get:
+		return _route.get("key") == "gazette"
 # Vista Rete: gli indici delle prime tre schede restano stabili.
 # Azzerato a ogni apertura di _show_network(); il cambio tab ricostruisce il
 # contenuto del modal.
 var _network_tab := 0
-var _network_open := false
+var _network_open: bool:
+	get:
+		return _route.get("key") == "network"
 var _machines_by_client := false
 var _modal_portrait := false
 var _bankruptcy_open := false
 var _bankruptcy_notice: Label
+
+# La navigazione di gioco ha una sola superficie attiva. Le pagine di ritorno
+# sono descrittori (funzione + stato UI), mai nodi o backdrop ancora visibili.
+var _route: Dictionary = {}
+var _route_history: Array[Dictionary] = []
+var _route_follow := false
+var _route_rendering := false
+var _route_drawn := false
+var _route_revision := 0
+var _map_focus: WeakRef
+var _map_focus_key := ""
+var _hud_root: Control
+var _native_focus: WeakRef
+var _native_dirty := false
+var _native_machine: Dictionary = {}
+var _native_stock := 0
+var _native_product := ""
+var _backdrop_press := Vector2.INF
+var _swallow_double_release := false
+var _swallow_double_touch := -1
+var _world_identity := Vector2i.ZERO
+var _coverage_return: Dictionary = {}
 
 var menu_root: ColorRect
 var menu_resume: Button
@@ -593,6 +622,8 @@ func _ready() -> void:
 	_build_panel()
 	_build_modal()
 	_build_menu()
+	menu_root.visibility_changed.connect(_sync_navigation_input)
+	_world_identity = Vector2i(int(game.world_version), int(game.seed))
 	# Layout responsivo (v0.6.0): si applica alla size REALE del viewport e
 	# si riapplica a ogni cambio di size (resize desktop, rotazione mobile).
 	# Il segnale è guidato dal sistema: niente rifit a ogni frame (niente
@@ -700,8 +731,9 @@ func _build_splash() -> void:
 	start.offset_right = 110.0
 	start.offset_top = -104.0
 	start.offset_bottom = -48.0
-	start.grab_focus.call_deferred()
 	splash_root = root
+	start.grab_focus()
+	_sync_navigation_input()
 	_splash_art = art
 	_layout_splash_art()
 
@@ -734,9 +766,13 @@ func _dismiss_splash() -> void:
 	var start := root.get_node_or_null("SplashStart") as Button
 	if start != null:
 		start.disabled = true
+		start.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var layer := splash_layer
 	splash_root = null
 	_splash_art = null
+	_sync_navigation_input()
+	if menu_root.visible:
+		_focus_menu_entry()
 	if layer == null or not is_instance_valid(layer):
 		return
 	if DisplayServer.get_name() == "headless" or OS.has_environment("VT_REDUCE_MOTION"):
@@ -805,6 +841,7 @@ func _build_hud() -> void:
 	add_child(layer)
 
 	var root := Control.new()
+	_hud_root = root
 	root.theme = _design_theme
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -870,13 +907,13 @@ func _build_hud() -> void:
 	_style_top_cta(next_day)
 	# Handler dedicato (v0.5.0): prima della simulazione salva i flag guasto,
 	# dopo confronta per triggerare i suoni di guasto/incassi (vedi _on_next_day).
-	next_day.pressed.connect(_on_next_day)
+	_wire_action(next_day, _on_next_day)
 	top_h.add_child(next_day)
 	next_day_badge = _pending_badge(top_h)
 	auto_day = Button.new()
 	auto_day.custom_minimum_size.x = 50
 	_style_secondary(auto_day)
-	auto_day.pressed.connect(_toggle_auto_day)
+	_wire_action(auto_day, _toggle_auto_day)
 	top_h.add_child(auto_day)
 
 	# Secondari top-right (v0.7.0, audit P2-6): outline tenue e sfondo
@@ -885,21 +922,24 @@ func _build_hud() -> void:
 	# bar a due righe (ri-parenting in _apply_top_bar_layout).
 	btn_network = Button.new()
 	btn_network.text = "Rete"
+	btn_network.tooltip_text = "Apri il riepilogo della tua rete"
+	btn_network.accessibility_name = "Apri il riepilogo della rete"
 	_style_secondary(btn_network)
-	btn_network.pressed.connect(_show_network)
+	_wire_action(btn_network, _show_network)
 	top_h.add_child(btn_network)
 
 	btn_gazette = Button.new()
 	btn_gazette.text = "Gazzetta"
+	btn_gazette.accessibility_name = "Apri la Gazzetta del giorno"
 	_style_secondary(btn_gazette)
-	btn_gazette.pressed.connect(_show_gazette)
+	_wire_action(btn_gazette, _show_gazette)
 	top_h.add_child(btn_gazette)
 	gazette_badge = _pending_badge(top_h)
 
 	btn_menu = Button.new()
 	btn_menu.text = "Menu"
 	_style_secondary(btn_menu)
-	btn_menu.pressed.connect(_show_menu)
+	_wire_action(btn_menu, _show_menu)
 	top_h.add_child(btn_menu)
 
 	hud_notices = VBoxContainer.new()
@@ -1043,7 +1083,8 @@ func _build_data_chips() -> void:
 		var chip := Button.new()
 		chip.text = DATA_CHIPS[i]
 		chip.toggle_mode = true
-		chip.pressed.connect(_select_data_overlay.bind(i))
+		chip.accessibility_name = "Strato dati: " + chip.text
+		_wire_action(chip, _select_data_overlay.bind(i))
 		row.add_child(chip)
 		data_chips.append(chip)
 	data_legend = _add_summary_line(contents, "", MODAL_SMALL_SIZE)
@@ -1052,6 +1093,7 @@ func _build_data_chips() -> void:
 
 
 func _select_data_overlay(index: int) -> void:
+	_coverage_return.clear()
 	city_map.set_data_overlay(CityMapScript.DATA_MODES[index])
 	for i in data_chips.size():
 		var chip := data_chips[i]
@@ -1123,6 +1165,11 @@ func _refresh_coverage_panel() -> void:
 	if coverage_panel == null or city_map == null:
 		return
 	var overlay: String = city_map.data_overlay
+	var owner := get_viewport().gui_get_focus_owner()
+	var previous_focus := _focus_key(owner) if owner != null and coverage_panel.is_ancestor_of(owner) else ""
+	if not _coverage_return.is_empty() and _coverage_return["sites"] != _coverage_sites():
+		_coverage_return.clear()
+		city_map.set_coverage_focus("")
 	var owned: Dictionary = {}
 	var focus := ""
 	var focus_level := 0
@@ -1148,6 +1195,12 @@ func _refresh_coverage_panel() -> void:
 			coverage_detail.visible = true
 			_refresh_coverage_detail(focus, focus_level)
 		_apply_coverage_touch_heights(is_portrait_vp(get_viewport().get_visible_rect().size))
+	if not previous_focus.is_empty() and _route.is_empty() and not menu_root.visible:
+		var next := _find_action(coverage_panel, previous_focus)
+		if next == null:
+			var choices := _focus_controls(coverage_panel)
+			next = choices[0] if not choices.is_empty() else data_chips[CityMapScript.DATA_MODES.find(overlay)]
+		_focus_if_possible(next)
 
 
 # Lista delle sedi possedute (focus vuoto): max COVERAGE_LIST_MAX_ROWS righe
@@ -1158,6 +1211,7 @@ const COVERAGE_LIST_MAX_ROWS := 12
 
 func _refresh_coverage_list(owned: Dictionary) -> void:
 	for child in coverage_list.get_children():
+		coverage_list.remove_child(child)
 		child.queue_free()
 	var ids: Array = game.owned_hq_ids()
 	var shown := 0
@@ -1185,7 +1239,8 @@ func _refresh_coverage_list(owned: Dictionary) -> void:
 		# _apply_touch_heights non scansiona l'HUD) va riapplicato per riga.
 		row.mouse_filter = Control.MOUSE_FILTER_PASS
 		row.action_mode = BaseButton.ACTION_MODE_BUTTON_RELEASE
-		row.pressed.connect(_isolate_coverage_site.bind(sid, 0))
+		row.set_meta("nav_key", "coverage:" + sid)
+		_wire_action(row, _isolate_coverage_site.bind(sid, 0))
 		coverage_list.add_child(row)
 	if ids.size() > shown:
 		var more := _label("+%d altre sedi: gli anelli restano tutti sulla mappa." % (ids.size() - shown), MODAL_SMALL_SIZE)
@@ -1201,6 +1256,7 @@ func _refresh_coverage_list(owned: Dictionary) -> void:
 # hq_coverage + note su hq_coverage_next per il potenziamento.
 func _refresh_coverage_detail(focus: String, level: int) -> void:
 	for child in coverage_detail.get_children():
+		coverage_detail.remove_child(child)
 		child.queue_free()
 	var cov: Dictionary = game.hq_coverage(focus, level) if level > 0 else game.hq_coverage(focus)
 	if cov.is_empty():
@@ -1235,12 +1291,13 @@ func _refresh_coverage_detail(focus: String, level: int) -> void:
 			_add_coverage_line("Anelli tratteggiati = livello successivo", COL_DIM)
 	var actions := _pair_box(is_portrait_vp(get_viewport().get_visible_rect().size))
 	coverage_detail.add_child(actions)
-	_hq_button(actions, "Tutte le sedi", func() -> void:
-		city_map.set_coverage_focus("")
-		_refresh_coverage_panel())
+	_hq_button(actions, "Tutte le sedi", _isolate_coverage_site.bind(""))
 	_hq_button(actions, "Inquadra", _frame_coverage_site.bind(focus))
 	if bool(cov["owned"]):
-		_hq_button(actions, "Scheda sede", _show_hq_site.bind(focus))
+		var site := _hq_button(actions, "Scheda sede", _show_hq_site.bind(focus))
+		site.set_meta("nav_key", "coverage_manage:" + focus)
+	if not _coverage_return.is_empty():
+		_hq_button(coverage_detail, "Torna alla scheda", _return_from_coverage)
 
 
 # Riga di dettaglio del pannello copertura (autowrap, dimensione DETAIL): la
@@ -1254,6 +1311,7 @@ func _add_coverage_line(text: String, col: Color) -> Label:
 # Isola (focus vuoto = tutte le sedi) una sede sotto l'overlay «Rete»: nessun
 # centraggio della camera, solo anelli + pannello.
 func _isolate_coverage_site(site_id: String, level := 0) -> void:
+	_coverage_return.clear()
 	city_map.set_coverage_focus(site_id, level)
 	_refresh_coverage_panel()
 
@@ -1269,14 +1327,47 @@ func _frame_coverage_site(site_id: String) -> void:
 # Anteprima dalla scheda sede (issue #64): chiude il modal, porta sulla mappa
 # l'overlay «Rete», isola la sede al livello indicato (0 = attuale) e inquadra.
 func _show_coverage_preview(site_id: String, level_override := 0) -> void:
-	_hide_modal()
-	if city_map.data_overlay != "distance":
-		_select_data_overlay(CityMapScript.DATA_MODES.size() - 1)
-	else:
-		_refresh_coverage_panel()
+	if _route.is_empty():
+		return
+	var origin := _map_focus
+	var origin_key := _map_focus_key
+	_route["view"] = _capture_view(modal_panel)
+	var preview := {
+		"route": _route, "history": _route_history.duplicate(), "sites": _coverage_sites(),
+		"overlay": _coverage_return.get("overlay", city_map.data_overlay),
+		"focus": _coverage_return.get("focus", city_map.get_coverage_focus()),
+		"level": _coverage_return.get("level", city_map.get_coverage_focus_level()),
+		"opener": origin, "opener_key": origin_key,
+	}
+	_clear_navigation(false)
+	_select_data_overlay(CityMapScript.DATA_MODES.find("distance"))
+	_coverage_return = preview
 	city_map.set_coverage_focus(site_id, level_override)
 	_refresh_coverage_panel()
 	_frame_coverage_site(site_id)
+	_focus_if_possible(_find_action(coverage_detail, "Torna alla scheda"))
+
+
+func _coverage_sites() -> Dictionary:
+	var levels := {}
+	for id in game.owned_hq_ids():
+		levels[id] = int(game.hq_offer(id)["level"])
+	return levels
+
+
+func _return_from_coverage() -> void:
+	var snapshot := _coverage_return.duplicate()
+	if snapshot.is_empty():
+		return
+	_select_data_overlay(CityMapScript.DATA_MODES.find(snapshot["overlay"]))
+	city_map.set_coverage_focus(snapshot["focus"], snapshot["level"])
+	_refresh_coverage_panel()
+	_route = snapshot["route"]
+	_route_history.assign(snapshot["history"])
+	_map_focus = snapshot["opener"]
+	_map_focus_key = snapshot["opener_key"]
+	if not _draw_route():
+		_close_surface()
 
 
 # Righe compatte di copertura per i modal sede (issue #64): raggio, fasce e
@@ -1342,9 +1433,10 @@ func _map_control(title: String, description: String, parent: Control, action: C
 	button.text = title
 	Design.style_button(button, "secondary", 4, 4, MODAL_SMALL_SIZE)
 	button.tooltip_text = description
+	button.accessibility_name = description
 	button.custom_minimum_size = Vector2(44, 44)
 	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	button.pressed.connect(action)
+	_wire_action(button, action)
 	parent.add_child(button)
 	return button
 
@@ -1356,7 +1448,7 @@ func _on_map_home_pressed() -> void:
 	if ids.size() == 1:
 		_focus_hq(String(ids[0]))
 	elif ids.size() > 1:
-		_show_hq_picker("Inquadra una sede", "Inquadra", ids, _focus_hq, _hide_modal)
+		_show_hq_picker("Inquadra una sede", "Inquadra", game.owned_hq_ids, _focus_hq, Callable())
 
 
 func _focus_hq(site_id: String) -> void:
@@ -1446,6 +1538,7 @@ func _build_menu() -> void:
 	repo_link_btn = Button.new()
 	repo_link_btn.text = "Codice su GitHub »"
 	repo_link_btn.tooltip_text = "Apri la pagina del progetto su GitHub"
+	repo_link_btn.accessibility_name = "Apri il progetto su GitHub"
 	repo_link_btn.flat = true
 	repo_link_btn.add_theme_font_size_override("font_size", 13)
 	repo_link_btn.custom_minimum_size = Vector2(0, 44)
@@ -1507,6 +1600,7 @@ func _build_menu() -> void:
 	var seed_title := _label("Seme (opzionale):", 13)
 	seed_row.add_child(seed_title)
 	seed_input = LineEdit.new()
+	seed_input.accessibility_name = "Seme della nuova partita"
 	seed_input.placeholder_text = "casuale"
 	seed_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	seed_input.tooltip_text = "Lascia vuoto per un seme casuale: lo stesso seme genera la stessa città."
@@ -1545,6 +1639,7 @@ func _build_menu() -> void:
 	restart_confirm.cancel_button_text = "Annulla"
 	restart_confirm.confirmed.connect(_start_new_game)
 	add_child(restart_confirm)
+	_register_native(restart_confirm)
 
 
 func _build_settings(card: PanelContainer) -> void:
@@ -1621,6 +1716,7 @@ func _set_menu_settings(open: bool) -> void:
 	_checkpoint_action = ""
 	menu_settings_contents.visible = open
 	menu_contents.visible = not open
+	repo_link_btn.visible = not open
 	menu_scroll.scroll_vertical = 0
 	if open:
 		menu_settings_back.grab_focus()
@@ -1653,6 +1749,8 @@ func _update_checkpoint_buttons() -> void:
 
 
 func _request_checkpoint(action: String) -> void:
+	if not menu_contents.is_visible_in_tree() or _native_dialog() != null:
+		return
 	if action == "save":
 		if not playing:
 			return
@@ -1669,16 +1767,20 @@ func _request_checkpoint(action: String) -> void:
 	checkpoint_confirm.text = "Sostituisci copia manuale" if saving else "Carica copia manuale"
 	menu_contents.hide()
 	menu_settings_contents.hide()
+	repo_link_btn.hide()
 	checkpoint_prompt.show()
 	menu_scroll.scroll_vertical = 0
 	checkpoint_cancel.grab_focus()
 
 
 func _close_checkpoint_prompt() -> void:
+	if not checkpoint_prompt.visible:
+		return
 	var action := _checkpoint_action
 	_checkpoint_action = ""
 	checkpoint_prompt.hide()
 	menu_contents.show()
+	repo_link_btn.show()
 	if action == "save":
 		menu_save_game.grab_focus()
 	else:
@@ -1731,20 +1833,23 @@ func _sync_web_canvas_scale() -> void:
 
 
 func _apply_responsive_layout() -> void:
+	var focus := get_viewport().gui_get_focus_owner()
+	var hud_focused := focus != null and _hud_root.is_ancestor_of(focus)
 	_layout_responsive(get_viewport().get_visible_rect().size)
 	_layout_splash_art()
 	# Issue #64: il pannello copertura vive nell'HUD (fuori da _apply_touch_heights):
 	# dopo il rifit si riapplica orientamento e contenuti.
 	_refresh_coverage_panel()
-	if _modal_portrait != is_portrait_vp(get_viewport().get_visible_rect().size):
-		if _bankruptcy_open:
-			_render_bankruptcy()
-		elif _network_open:
-			_render_network()
-		elif _gazette_open:
-			_show_gazette()
-		elif modal_panel.visible and not modal_loc_id.is_empty():
-			_on_district_clicked(modal_loc_id)
+	if hud_focused and get_viewport().gui_get_focus_owner() == null:
+		_focus_if_possible(focus)
+	if not _route.is_empty() and bool(_route.get("portrait", false)) != is_portrait_vp(get_viewport_rect().size):
+		if _native_dialog() != null:
+			_native_dirty = true
+		elif _active_option_popup() != null:
+			_active_option_popup().hide()
+			_refresh_route()
+		else:
+			_refresh_route()
 
 
 # Applica il layout a una size data. Deterministica (stessa size ⇒ stesso
@@ -1835,11 +1940,11 @@ func _layout_responsive(vp_size: Vector2) -> void:
 
 
 func _show_menu() -> void:
-	if _bankruptcy_open:
+	if _bankruptcy_open or menu_root.visible or splash_root != null:
 		return
+	_capture_map_focus()
 	_set_auto_day(false)
-	_hide_panel()
-	_hide_modal()
+	_clear_navigation(false)
 	var saved: bool = game.has_saved_game()
 	menu_resume.text = "Torna alla partita" if playing else "Continua"
 	menu_resume.disabled = not playing and not saved
@@ -1848,6 +1953,10 @@ func _show_menu() -> void:
 	menu_root.show()
 	_set_menu_settings(false)
 	_sync_city_clock(true)
+	_focus_menu_entry()
+
+
+func _focus_menu_entry() -> void:
 	if menu_resume.disabled:
 		menu_new_game.grab_focus()
 	else:
@@ -1859,10 +1968,17 @@ func _resume_game() -> void:
 		if game.load_saved_game() != OK:
 			menu_status.text = "Impossibile caricare il salvataggio. Puoi provare di nuovo o iniziare una nuova partita."
 			return
-	_enter_loaded_game()
+		_enter_loaded_game()
+	else:
+		menu_root.hide()
+		_restore_map_focus()
+		_refresh_clock_buttons()
+		_sync_city_clock(true)
+		_check_bankruptcy()
 
 
 func _enter_loaded_game() -> void:
+	_reset_session_navigation()
 	playing = true
 	save_notice.hide()
 	menu_root.hide()
@@ -1876,8 +1992,10 @@ func _enter_loaded_game() -> void:
 
 
 func _request_new_game() -> void:
+	if not menu_contents.is_visible_in_tree() or _native_dialog() != null:
+		return
 	if playing or game.has_saved_game():
-		restart_confirm.popup_centered()
+		_show_native(restart_confirm, menu_new_game)
 	else:
 		_start_new_game()
 
@@ -1904,10 +2022,7 @@ func _start_new_game() -> void:
 			_bankruptcy_notice.text = menu_status.text
 			_bankruptcy_notice.show()
 		return
-	if _bankruptcy_open:
-		_bankruptcy_open = false
-		_bankruptcy_notice = null
-		_hide_modal()
+	_reset_session_navigation()
 	playing = true
 	save_notice.hide()
 	menu_root.hide()
@@ -1970,64 +2085,69 @@ func _build_panel() -> void:
 	product_confirm = ConfirmationDialog.new()
 	product_confirm.title = "Cambiare prodotto?"
 	product_confirm.ok_button_text = "Cambia e svuota"
-	product_confirm.cancel_button_text = "Mantieni prodotto"
+	product_confirm.cancel_button_text = "Annulla"
 	product_confirm.confirmed.connect(_on_product_change_confirmed)
 	add_child(product_confirm)
+	_register_native(product_confirm)
 
 	# Conferma rimozione distributore (issue #12): stessa logica del cambio
 	# prodotto — dialog persistente fuori dal pannello, stato in membri.
 	machine_remove_confirm = ConfirmationDialog.new()
 	machine_remove_confirm.title = "Rimuovere il distributore?"
 	machine_remove_confirm.ok_button_text = "Rimuovi"
-	machine_remove_confirm.cancel_button_text = "Mantieni distributore"
+	machine_remove_confirm.cancel_button_text = "Annulla"
 	machine_remove_confirm.confirmed.connect(_on_machine_remove_confirmed)
 	add_child(machine_remove_confirm)
+	_register_native(machine_remove_confirm)
 
 
 func _on_backdrop_input(event: InputEvent) -> void:
-	if event is InputEventMouseButton \
-			and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
-		_hide_panel()
+	_handle_backdrop(panel_backdrop, event)
 
 
 func _on_machine_clicked(loc_id: String, slot := 0) -> void:
-	if game.is_bankrupt():
+	if panel.visible and selected_loc_id == loc_id and not _route_rendering:
+		if _selected_slot != slot and _native_dialog() == null:
+			_on_slot_tab_pressed(slot)
+		return
+	var loc: Dictionary = game._location(loc_id)
+	if loc.is_empty() or not bool(loc["unlocked"]):
+		return
+	if not _begin_route("panel", "machine:" + loc_id, _restore_machine_panel.bind(loc_id)):
 		return
 	selected_loc_id = loc_id
 	_selected_slot = slot
-	panel_backdrop.visible = true
-	panel.visible = true
 	_rebuild_panel()
 
 
+func _restore_machine_panel(loc_id: String) -> void:
+	_on_machine_clicked(loc_id, int(_route.get("slot", 0)))
+
+
 func _hide_panel() -> void:
+	if panel.visible:
+		_clear_navigation()
+
+
+func _clear_panel() -> void:
 	if not price_save_timer.is_stopped():
 		price_save_timer.stop()
 		_save_price()
 	# Chiude anche l'eventuale conferma cambio prodotto pendente.
-	product_confirm.hide()
-	_pending_product_id = ""
-	_confirm_loc_id = ""
-	_confirm_slot = 0
-	# Idem per la conferma di rimozione distributore (issue #12).
-	machine_remove_confirm.hide()
-	_remove_loc_id = ""
-	_remove_slot = -1
+	_dismiss_native(product_confirm)
+	_dismiss_native(machine_remove_confirm)
+	_native_dirty = false
 	_prod_opt = null
 	_selected_slot = 0
 	selected_loc_id = ""
 	panel_backdrop.visible = false
 	panel.visible = false
+	_discard_contents(panel)
 
 
 func _rebuild_panel() -> void:
-	for c in panel.get_children():
-		panel.remove_child(c)
-		# queue_free, non free: il pulsante d'azione può chiamare la
-		# ricostruzione mentre sta ancora emettendo il proprio segnale
-		# (pressed → restock → changed → rebuild): liberarlo subito
-		# spegnerebbe l'emissione in corso.
-		c.queue_free()
+	var view := _capture_view(panel)
+	_discard_contents(panel)
 	_prod_opt = null
 	var loc: Dictionary = game._location(selected_loc_id)
 	if loc.is_empty():
@@ -2038,17 +2158,19 @@ func _rebuild_panel() -> void:
 	var k: int = game.machine_count(lid)
 	var max_k: int = game.location_max_machines(lid)
 	_selected_slot = clampi(_selected_slot, 0, maxi(k - 1, 0))
+	_route["slot"] = _selected_slot
 
 	# Scroll di sicurezza: il pannello resta entro il viewport anche se il
 	# contenuto cresce (avvisi in più), senza mai tagliare le azioni.
 	var scroll := ScrollContainer.new()
+	scroll.set_meta("nav_key", "panel_scroll")
 	_make_scroll_touch_friendly(scroll)
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	var portrait := is_portrait_vp(get_viewport_rect().size)
 	if portrait:
 		var sheet := VBoxContainer.new()
 		panel.add_child(sheet)
-		_add_mobile_sheet_close(sheet, _hide_panel)
+		_add_mobile_sheet_close(sheet, _close_surface)
 		scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		sheet.add_child(scroll)
 	else:
@@ -2087,9 +2209,8 @@ func _rebuild_panel() -> void:
 	header.add_child(sp)
 	if not portrait:
 		var close := Button.new()
-		# «×» (moltiplicazione U+00D7) è nel font di fallback; «✕» (U+2715) no.
-		close.text = "Chiudi"
-		close.pressed.connect(_hide_panel)
+		close.text = _close_caption()
+		_wire_action(close, _close_surface)
 		header.add_child(close)
 	var header_card := PanelContainer.new()
 	header_card.add_theme_stylebox_override("panel", Design.box(Design.RAISED, Design.EDGE, 8, 8, 3))
@@ -2138,7 +2259,7 @@ func _rebuild_panel() -> void:
 	if loc["unlocked"] and bool(c["scaduta"]):
 		var renew_btn := Button.new()
 		renew_btn.text = "Rinnova concessione…"
-		renew_btn.pressed.connect(_on_district_clicked.bind(lid))
+		_wire_action(renew_btn, _on_district_clicked.bind(lid), true)
 		_style_cta(renew_btn, true)
 		vbox.add_child(renew_btn)
 
@@ -2164,6 +2285,8 @@ func _rebuild_panel() -> void:
 		_build_slot_actions_ui(vbox, loc, k, max_k)
 	# I controlli appena ricostruiti seguono la misura touch corrente (P1-5).
 	_refresh_touch_heights()
+	if not _route_rendering:
+		_restore_view(panel, view)
 
 
 # Selettore distributore a pulsanti (issue #12, UX): un pulsante per macchina
@@ -2188,6 +2311,7 @@ func _build_slot_tabs(vbox: VBoxContainer, lid: String, k: int) -> void:
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		btn.tooltip_text = "Distributore %d di %d — clicca per selezionarlo" % [i + 1, k]
 		btn.set_meta("slot_tab", true)
+		btn.set_meta("nav_key", "slot:%d" % i)
 		if i == _selected_slot:
 			var sb := StyleBoxFlat.new()
 			sb.bg_color = Color(1, 1, 1, 0.08)
@@ -2204,7 +2328,7 @@ func _build_slot_tabs(vbox: VBoxContainer, lid: String, k: int) -> void:
 		# Font DOPO lo stile: i tab restano a 13 px in entrambi gli stati
 		# (_style_secondary porta i secondari a 14).
 		btn.add_theme_font_size_override("font_size", 13)
-		btn.pressed.connect(_on_slot_tab_pressed.bind(i))
+		_wire_action(btn, _on_slot_tab_pressed.bind(i))
 		row.add_child(btn)
 		if i < k - 1 and (i + 1) % per_row == 0:
 			vbox.add_child(row)
@@ -2278,7 +2402,7 @@ func _build_slot_actions_ui(vbox: VBoxContainer, loc: Dictionary, k: int, max_k:
 		# L'installazione è gratuita: il blocco dipende SOLO dal magazzino,
 		# mai dalla cassa (issue #21).
 		install.disabled = hq_stock == 0
-		install.pressed.connect(_install_from_slot.bind(lid))
+		_wire_action(install, _install_from_slot.bind(lid))
 		_style_cta(install, not install.disabled)
 		vbox.add_child(install)
 		if hq_stock == 0:
@@ -2296,7 +2420,7 @@ func _build_slot_actions_ui(vbox: VBoxContainer, loc: Dictionary, k: int, max_k:
 		# La rimozione riporta la macchina in magazzino: serve un posto libero
 		# nella sede posseduta (issue #22).
 		remove.disabled = space <= 0
-		remove.pressed.connect(_on_machine_remove_pressed.bind(lid, _selected_slot))
+		_wire_action(remove, _on_machine_remove_pressed.bind(lid, _selected_slot))
 		_style_secondary(remove)
 		vbox.add_child(remove)
 		if space <= 0:
@@ -2310,40 +2434,53 @@ func _build_slot_actions_ui(vbox: VBoxContainer, loc: Dictionary, k: int, max_k:
 
 
 func _on_machine_remove_pressed(loc_id: String, slot: int) -> void:
+	if not panel.visible or _native_dialog() != null:
+		return
 	var m: Dictionary = game.machine_at(loc_id, slot)
 	if m.is_empty():
 		return
 	_remove_loc_id = loc_id
 	_remove_slot = slot
+	_remember_native_machine(m)
 	machine_remove_confirm.dialog_text = \
 			"Il distributore dello slot %d verrà rimosso: le sue %d unità andranno perse.\nTorna in magazzino (nessun rimborso in cassa)." \
 			% [slot + 1, int(m["stock"])]
-	machine_remove_confirm.popup_centered()
+	_show_native(machine_remove_confirm, _find_action(panel, "Rimuovi distributore (torna in magazzino)"))
 
 
 func _install_from_slot(loc_id: String) -> void:
-	var stocked: Array = []
-	for id in game.owned_hq_ids():
-		if int(game.hq_offer(id)["resources"]["machines"]) > 0:
-			stocked.append(id)
+	var stocked := _stocked_sites()
 	if stocked.size() == 1:
 		game.buy_machine(loc_id, stocked[0])
 	elif stocked.size() > 1:
-		_show_hq_picker("Da quale magazzino vuoi installare?", "Usa", stocked,
-			_install_from_hq_picker.bind(loc_id), _hide_modal)
+		_follow(_show_hq_picker.bind("Da quale magazzino vuoi installare?", "Usa", _stocked_sites_for.bind(loc_id),
+			_install_from_hq_picker.bind(loc_id), Callable()))
+
+
+func _stocked_sites() -> Array:
+	return game.owned_hq_ids().filter(func(id: String) -> bool:
+		return int(game.hq_offer(id)["resources"]["machines"]) > 0)
+
+
+func _stocked_sites_for(loc_id: String) -> Array:
+	var loc: Dictionary = game._location(loc_id)
+	if loc.is_empty() or not bool(loc["unlocked"]) or bool(loc["concessione"]["scaduta"]) \
+			or game.machine_count(loc_id) >= game.location_max_machines(loc_id):
+		return []
+	return _stocked_sites()
 
 
 func _install_from_hq_picker(site_id: String, loc_id: String) -> void:
 	if game.buy_machine(loc_id, site_id):
-		_hide_modal()
+		_close_surface()
 
 
 func _on_machine_remove_confirmed() -> void:
 	var lid := _remove_loc_id
 	var slot := _remove_slot
-	_remove_loc_id = ""
-	_remove_slot = -1
-	if lid.is_empty() or slot < 0:
+	var valid := _same_native_machine(lid, slot)
+	_clear_native_pending(machine_remove_confirm)
+	if not valid:
 		return
 	game.remove_machine(lid, slot)
 
@@ -2516,7 +2653,7 @@ func _build_machine_ui(vbox: VBoxContainer, loc: Dictionary, m: Dictionary, slot
 	restock_btn.disabled = missing <= 0 or blocked_broken or blocked_cash
 	_style_cta(restock_btn, not restock_btn.disabled)
 	if missing > 0:
-		restock_btn.pressed.connect(_on_restock_pressed.bind(lid, slot))
+		_wire_action(restock_btn, _on_restock_pressed.bind(lid, slot))
 	vbox.add_child(restock_btn)
 
 	var explain := _label(_restock_explanation(blocked_broken, missing, total), 12)
@@ -2537,6 +2674,8 @@ func _build_machine_ui(vbox: VBoxContainer, loc: Dictionary, m: Dictionary, slot
 	var base_price := float(prod["price"])
 	var slider := HSlider.new()
 	slider.min_value = base_price * 0.5
+	slider.set_meta("nav_key", "price")
+	slider.accessibility_name = "Prezzo di vendita"
 	slider.max_value = base_price * 2.5
 	slider.step = 0.05
 	slider.value = float(m["price"])
@@ -2611,12 +2750,15 @@ func _build_machine_ui(vbox: VBoxContainer, loc: Dictionary, m: Dictionary, slot
 		var repair_btn := Button.new()
 		repair_btn.text = "Ripara (€%.2f)" % GameData.REPAIR_COST
 		repair_btn.disabled = game.cash < GameData.REPAIR_COST
-		repair_btn.pressed.connect(game.repair.bind(lid, slot))
+		_wire_action(repair_btn, game.repair.bind(lid, slot))
 		vbox.add_child(repair_btn)
 
 	if game.has_hq() and not bool(loc["concessione"]["scaduta"]):
 		_section(vbox, "CONSEGNE AUTOMATICHE")
 		var priority := OptionButton.new()
+		priority.set_meta("nav_key", "priority")
+		priority.accessibility_name = "Priorità di consegna"
+		_register_choice_popup(priority)
 		priority.tooltip_text = "A parità di priorità, viene servito prima chi ha meno scorte."
 		var ids := ["high", "normal", "low"]
 		for title in ["Priorità alta", "Priorità normale", "Priorità bassa"]:
@@ -2644,6 +2786,9 @@ func _section(vbox: VBoxContainer, title: String) -> void:
 # (issue #12) identifica la macchina su cui agisce il selettore.
 func _product_option(loc_id: String, product_id: String, slot := 0) -> OptionButton:
 	var prod_opt := OptionButton.new()
+	prod_opt.set_meta("nav_key", "product")
+	prod_opt.accessibility_name = "Prodotto in vendita"
+	_register_choice_popup(prod_opt)
 	prod_opt.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
 	for i in range(GameData.PRODUCTS.size()):
 		var product: Dictionary = GameData.PRODUCTS[i]
@@ -2666,6 +2811,8 @@ func _product_option(loc_id: String, product_id: String, slot := 0) -> OptionBut
 # perderebbe (GameState.set_product azzera lo stock): chiediamo conferma e
 # riportiamo la selezione al prodotto attuale fino alla risposta del giocatore.
 func _on_product_selected(loc_id: String, idx: int, slot := 0) -> void:
+	if not panel.visible or _native_dialog() != null:
+		return
 	var loc: Dictionary = game._location(loc_id)
 	if loc.is_empty():
 		return
@@ -2682,12 +2829,13 @@ func _on_product_selected(loc_id: String, idx: int, slot := 0) -> void:
 		_pending_product_id = pid
 		_confirm_loc_id = loc_id
 		_confirm_slot = slot
+		_remember_native_machine(m)
 		var old_prod := GameData.product_by_id(String(m["product_id"]))
 		var new_prod := GameData.product_by_id(pid)
 		product_confirm.dialog_text = \
 				"Cambi da %s a %s.\nLe %d unità rimaste andranno perse.\nIl prezzo di vendita torna a €%.2f." \
 				% [old_prod["name"], new_prod["name"], stock, float(new_prod["price"])]
-		product_confirm.popup_centered()
+		_show_native(product_confirm, _prod_opt)
 	else:
 		game.set_product(loc_id, pid, slot)
 
@@ -2718,10 +2866,9 @@ func _on_product_change_confirmed() -> void:
 	var lid := _confirm_loc_id
 	var pid := _pending_product_id
 	var slot := _confirm_slot
-	_pending_product_id = ""
-	_confirm_loc_id = ""
-	_confirm_slot = 0
-	if lid.is_empty() or pid.is_empty():
+	var valid := not pid.is_empty() and _same_native_machine(lid, slot)
+	_clear_native_pending(product_confirm)
+	if not valid:
 		return
 	game.set_product(lid, pid, slot)
 
@@ -2817,17 +2964,19 @@ func _build_modal() -> void:
 
 
 func _on_modal_backdrop_input(event: InputEvent) -> void:
-	if event is InputEventMouseButton \
-			and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
-		_hide_modal()
+	_handle_backdrop(modal_backdrop, event)
 
 
 func _on_district_clicked(loc_id: String) -> void:
-	if game.is_bankrupt():
-		return
 	var loc: Dictionary = game._location(loc_id)
-	if loc.is_empty():
+	if loc.is_empty() or (bool(loc["unlocked"]) and not bool(loc["concessione"]["scaduta"])):
 		return
+	var renewal := bool(loc["unlocked"])
+	if _route_rendering and renewal != bool(_route.get("renewal", false)):
+		return
+	if not _begin_route("modal", "district:" + loc_id, _on_district_clicked.bind(loc_id)):
+		return
+	_route["renewal"] = renewal
 	var vbox := _new_modal_contents()
 
 	if not loc["unlocked"]:
@@ -2837,21 +2986,12 @@ func _on_district_clicked(loc_id: String) -> void:
 			_build_accordo_ui(vbox, loc)
 	elif bool(loc["concessione"]["scaduta"]):
 		_build_rinnovo_ui(vbox, loc)
-	else:
-		return
-	modal_loc_id = loc_id
-	modal_backdrop.visible = true
-	modal_panel.visible = true
 	# Il modal appena costruito riceve la misura touch della size corrente (P1-5).
 	_refresh_touch_heights()
 
 
 func _new_modal_contents(dismissible := true) -> VBoxContainer:
-	_network_open = false
-	_gazette_open = false
-	for child in modal_panel.get_children():
-		modal_panel.remove_child(child)
-		child.queue_free()
+	_discard_contents(modal_panel)
 	var contents := VBoxContainer.new()
 	contents.child_entered_tree.connect(_dress_modal_title)
 	# Separazione compatta (issue #7): 8 px tra le righe del modal; in
@@ -2864,8 +3004,9 @@ func _new_modal_contents(dismissible := true) -> VBoxContainer:
 		sheet.add_theme_constant_override("separation", 6)
 		modal_panel.add_child(sheet)
 		if dismissible:
-			_add_mobile_sheet_close(sheet, _hide_modal)
+			_add_mobile_sheet_close(sheet, _close_surface)
 		var scroll := ScrollContainer.new()
+		scroll.set_meta("nav_key", "sheet_scroll")
 		_make_scroll_touch_friendly(scroll)
 		scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 		scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -2921,11 +3062,12 @@ static func _fade_in(surface: Control) -> void:
 
 func _add_mobile_sheet_close(sheet: VBoxContainer, action: Callable) -> void:
 	var close := Button.new()
-	close.text = "Chiudi"
-	close.tooltip_text = "Chiudi scheda"
+	close.text = _close_caption()
+	close.tooltip_text = close.text
+	close.accessibility_name = close.text
 	close.custom_minimum_size = Vector2(44, 44)
 	close.size_flags_horizontal = Control.SIZE_SHRINK_END
-	close.pressed.connect(action)
+	_wire_action(close, action)
 	sheet.add_child(close)
 
 
@@ -2948,11 +3090,9 @@ func _add_rows_block(contents: VBoxContainer, rows: VBoxContainer, wrap: bool, m
 
 
 func _show_gazette() -> void:
-	if game.is_bankrupt():
+	if not _begin_route("modal", "gazette", _show_gazette):
 		return
 	var contents := _new_modal_contents()
-	_gazette_open = true
-	modal_loc_id = ""
 	contents.add_child(_label("Gazzetta del giorno", MODAL_TITLE_SIZE))
 	var rows := VBoxContainer.new()
 	rows.add_theme_constant_override("separation", 3)
@@ -3000,9 +3140,7 @@ func _show_gazette() -> void:
 		_add_summary_line(rows, line, MODAL_SMALL_SIZE).modulate = COL_DIM
 	_add_rows_block(contents, rows, not _modal_portrait, 100.0)
 	if not _modal_portrait:
-		_add_row_link(contents, "Chiudi", _hide_modal).alignment = HORIZONTAL_ALIGNMENT_CENTER
-	modal_backdrop.show()
-	modal_panel.show()
+		_add_row_link(contents, _close_caption(), _close_surface).alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_refresh_touch_heights()
 
 
@@ -3091,7 +3229,7 @@ func _add_row_link(parent: VBoxContainer, text: String, action: Callable) -> But
 	_style_secondary(button)
 	button.add_theme_font_size_override("font_size", MODAL_BODY_SIZE)
 	parent.add_child(button)
-	button.pressed.connect(action)
+	_wire_action(button, action, true)
 	return button
 
 
@@ -3114,10 +3252,15 @@ func _add_gazette_advice(rows: VBoxContainer, pending: Array) -> void:
 
 func _open_gazette_decision(decision: Dictionary) -> void:
 	var lid := String(decision["loc_id"])
-	if not lid.is_empty() or decision["kind"] == "warehouse":
+	if decision["kind"] == "warehouse":
+		var sites := _stocked_sites()
+		if sites.size() == 1:
+			_show_machine_warehouse(String(sites[0]))
+		elif sites.size() > 1:
+			_show_hq_picker("Scegli un magazzino", "Apri", _stocked_sites, _show_machine_warehouse, Callable())
+	elif not lid.is_empty():
 		_open_network_machine(lid, 0)
 	else:
-		_hide_modal()
 		_show_network()
 
 
@@ -3138,13 +3281,13 @@ func _on_hq_site_clicked(site_id: String) -> void:
 	_show_hq_site(site_id)
 
 
-func _hq_button(parent: Container, title: String, action: Callable, primary := false, disabled := false) -> Button:
+func _hq_button(parent: Container, title: String, action: Callable, primary := false, disabled := false, follow := false) -> Button:
 	var button := Button.new()
 	button.text = title
 	button.disabled = disabled
 	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	if action.is_valid():
-		button.pressed.connect(action)
+		_wire_action(button, action, follow)
 	if primary:
 		_style_top_cta(button)
 	else:
@@ -3157,13 +3300,6 @@ func _hq_modal(title: String) -> VBoxContainer:
 	var contents := _new_modal_contents(false)
 	_add_summary_line(contents, title, MODAL_TITLE_SIZE)
 	return contents
-
-
-func _open_hq_modal() -> void:
-	modal_loc_id = ""
-	modal_panel.show()
-	modal_backdrop.show()
-	_refresh_touch_heights()
 
 
 func _hq_level(level: int) -> String:
@@ -3191,6 +3327,15 @@ func _show_hq_site(site_id: String, confirm_sale := false, confirm_upgrade := fa
 	var offer: Dictionary = game.hq_offer(site_id)
 	if offer.is_empty():
 		return
+	var mode := "sale" if confirm_sale else ("upgrade" if confirm_upgrade else "site")
+	if mode != "site" and not bool(offer["owned"]):
+		return
+	if confirm_upgrade and int(offer["level"]) >= int(offer["max_level"]):
+		return
+	if not _begin_route("modal", "hq:%s:%s" % [mode, site_id],
+			_show_hq_site.bind(site_id, confirm_sale, confirm_upgrade),
+			mode == "site", _show_hq_site.bind(site_id) if mode != "site" else Callable()):
+		return
 	var contents := _hq_modal(String(offer["name"]))
 	var level := int(offer["level"])
 	var resources: Dictionary = offer["resources"]
@@ -3208,11 +3353,11 @@ func _show_hq_site(site_id: String, confirm_sale := false, confirm_upgrade := fa
 		contents.add_child(buy_row)
 		_hq_button(buy_row, "Acquista sede · €%.2f" % offer["price"], func() -> void:
 			if game.buy_hq(site_id):
-				_show_hq_site(site_id)
+				_refresh_route()
 		, true, not bool(offer["can_buy"]))
 		_coverage_preview_btn(buy_row, site_id, 1)
 		if game.has_hq():
-			_hq_button(contents, "Trasferisci una sede qui…", _choose_hq_transfer.bind(site_id))
+			_hq_button(contents, "Trasferisci una sede qui…", _choose_hq_transfer.bind(site_id), false, false, true)
 	elif confirm_sale:
 		var vans := int(resources["vehicles"]) * GameData.VEHICLE_RESALE
 		var stock := int(resources["machines"]) * GameData.MACHINE_WAREHOUSE_RESALE
@@ -3224,7 +3369,7 @@ func _show_hq_site(site_id: String, confirm_sale := false, confirm_upgrade := fa
 			_add_summary_line(contents, "È l’ultima sede: senza una sede non puoi installare o rimuovere distributori.").modulate = COL_ALERT
 		_hq_button(contents, "Conferma vendita", func() -> void:
 			if game.sell_hq(site_id):
-				_show_hq_site(site_id)
+				_finish_hq_change(site_id)
 		, true)
 	elif confirm_upgrade and level < int(offer["max_level"]):
 		var next := GameData.hq_capacity(level + 1)
@@ -3245,7 +3390,7 @@ func _show_hq_site(site_id: String, confirm_sale := false, confirm_upgrade := fa
 		contents.add_child(upgrade_row)
 		_hq_button(upgrade_row, "Conferma potenziamento · €%.2f" % offer["upgrade_cost"], func() -> void:
 			if game.upgrade_hq(site_id):
-				_show_hq_site(site_id)
+				_finish_hq_change(site_id)
 		, true, not bool(offer["can_upgrade"]))
 		_coverage_preview_btn(upgrade_row, site_id, level + 1)
 	else:
@@ -3261,25 +3406,25 @@ func _show_hq_site(site_id: String, confirm_sale := false, confirm_upgrade := fa
 		# si impilano: le etichette non si tagliano a 414 px).
 		var actions_row := _pair_box(_modal_portrait)
 		contents.add_child(actions_row)
-		_hq_button(actions_row, "Squadra e capacità consegne", _show_delivery_team.bind(site_id))
-		_hq_button(actions_row, "Magazzino distributori", _show_machine_warehouse.bind(site_id))
+		_hq_button(actions_row, "Squadra e capacità consegne", _show_delivery_team.bind(site_id), false, false, true)
+		_hq_button(actions_row, "Magazzino distributori", _show_machine_warehouse.bind(site_id), false, false, true)
 		if level < int(offer["max_level"]):
 			_hq_shortfall(contents, float(offer["upgrade_cost"]), "per potenziare la sede")
 			var upgrade_pair := _pair_box(_modal_portrait)
 			contents.add_child(upgrade_pair)
 			_hq_button(upgrade_pair, "Potenzia sede · €%.2f" % offer["upgrade_cost"],
-				_show_hq_site.bind(site_id, false, true), true, not bool(offer["can_upgrade"]))
+				_show_hq_site.bind(site_id, false, true), true, not bool(offer["can_upgrade"]), true)
 			_coverage_preview_btn(upgrade_pair, site_id, 0)
 		else:
 			_coverage_preview_btn(contents, site_id, 0)
 		if game.owned_hq_ids().size() > 1:
-			_hq_button(contents, "Sposta risorse…", _choose_hq_move.bind(site_id))
-		_hq_button(contents, "Vendi sede…", _show_hq_site.bind(site_id, true))
+			_hq_button(contents, "Sposta risorse…", _choose_hq_move.bind(site_id), false, false, true)
+		_hq_button(contents, "Vendi sede…", _show_hq_site.bind(site_id, true), false, false, true)
 	if confirm_sale or confirm_upgrade:
-		_hq_button(contents, "Annulla", _show_hq_site.bind(site_id))
+		_hq_button(contents, "Annulla", _close_surface)
 	else:
-		_hq_button(contents, "Chiudi", _hide_modal)
-	_open_hq_modal()
+		_hq_button(contents, _close_caption(), _close_surface)
+	_refresh_touch_heights()
 
 
 func _choose_hq_transfer(to_id: String) -> void:
@@ -3287,14 +3432,22 @@ func _choose_hq_transfer(to_id: String) -> void:
 	if ids.size() == 1:
 		_preview_hq_transfer(String(ids[0]), to_id)
 	elif ids.size() > 1:
-		_show_hq_picker("Quale sede vuoi trasferire?", "Trasferisci", ids,
+		_show_hq_picker("Quale sede vuoi trasferire?", "Trasferisci", _transfer_sources.bind(to_id),
 			func(from_id: String) -> void: _preview_hq_transfer(from_id, to_id), _show_hq_site.bind(to_id))
+
+
+func _transfer_sources(to_id: String) -> Array:
+	var offer: Dictionary = game.hq_offer(to_id)
+	return [] if offer.is_empty() or bool(offer["owned"]) else game.owned_hq_ids()
 
 
 func _preview_hq_transfer(from_id: String, to_id: String) -> void:
 	var origin: Dictionary = game.hq_offer(from_id)
 	var target: Dictionary = game.hq_offer(to_id)
 	if not bool(origin.get("owned", false)) or target.is_empty() or bool(target["owned"]):
+		return
+	if not _begin_route("modal", "hq:transfer:%s:%s" % [from_id, to_id],
+			_preview_hq_transfer.bind(from_id, to_id), false, _show_hq_site.bind(to_id)):
 		return
 	var contents := _hq_modal("Conferma trasferimento sede")
 	var trade_in := GameData.HQ_LOT_PRICE * GameData.HQ_RESALE_FRACTION
@@ -3314,27 +3467,35 @@ func _preview_hq_transfer(from_id: String, to_id: String) -> void:
 	contents.add_child(confirm_row)
 	_hq_button(confirm_row, "Conferma trasferimento", func() -> void:
 		if game.transfer_hq(from_id, to_id):
-			_show_hq_site(to_id)
+			_finish_hq_change(to_id)
 	, true, game.cash < due)
 	_coverage_preview_btn(confirm_row, to_id, int(origin["level"]))
-	_hq_button(contents, "Annulla", _show_hq_site.bind(to_id))
-	_open_hq_modal()
+	_hq_button(contents, "Annulla", _close_surface)
+	_refresh_touch_heights()
 
 
-func _show_hq_picker(title: String, action: String, ids: Array, selected: Callable, back: Callable) -> void:
+func _show_hq_picker(title: String, action: String, choices: Callable, selected: Callable, back: Callable) -> void:
+	var ids: Array = choices.call()
+	if ids.is_empty():
+		return
+	if not _begin_route("modal", "picker:" + title,
+			_show_hq_picker.bind(title, action, choices, selected, back), true, back):
+		return
 	var contents := _hq_modal(title)
 	var rows := VBoxContainer.new()
 	for id: String in ids:
 		var offer: Dictionary = game.hq_offer(id)
-		_hq_button(rows, "%s · %s · Liv. %d" % [action, offer["name"], offer["level"]], selected.bind(id))
+		_hq_button(rows, "%s · %s · Liv. %d" % [action, offer["name"], offer["level"]],
+			selected.bind(id), false, false, action in ["Scegli", "Trasferisci", "Apri"])
 	_add_rows_block(contents, rows, ids.size() > 5 and not _modal_portrait, 220.0)
-	_hq_button(contents, "Annulla", back)
-	_open_hq_modal()
+	_hq_button(contents, "Annulla", _close_surface)
+	_refresh_touch_heights()
 
 
 func _choose_hq_move(from_id: String) -> void:
-	var targets: Array = game.owned_hq_ids()
-	targets.erase(from_id)
+	var targets := func() -> Array:
+		var ids: Array = game.owned_hq_ids()
+		return ids.filter(func(id: String) -> bool: return id != from_id) if ids.has(from_id) else []
 	_show_hq_picker("Sposta risorse · scegli la destinazione", "Scegli", targets,
 		func(to_id: String) -> void: _show_hq_move(from_id, to_id), _show_hq_site.bind(from_id))
 
@@ -3344,11 +3505,15 @@ func _show_hq_move(from_id: String, to_id: String) -> void:
 	var target: Dictionary = game.hq_offer(to_id)
 	if not bool(origin.get("owned", false)) or not bool(target.get("owned", false)):
 		return
+	if not _begin_route("modal", "hq:move:%s:%s" % [from_id, to_id],
+			_show_hq_move.bind(from_id, to_id), true, _show_hq_site.bind(from_id)):
+		return
 	var contents := _hq_modal("Sposta risorse")
 	_add_summary_line(contents, "%s → %s" % [origin["name"], target["name"]])
 	var cap: Dictionary = target["capacity"]
 	var incoming := {}
-	var amounts := {}
+	var amounts: Dictionary = _route.get("amounts", {})
+	_route["amounts"] = amounts
 	var preview := _label("", MODAL_SMALL_SIZE)
 	preview.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	var confirm := Button.new()
@@ -3366,19 +3531,19 @@ func _show_hq_move(from_id: String, to_id: String) -> void:
 	for pair in [["vehicles", "Furgoni"], ["staff", "Operatori"], ["technicians", "Tecnici"], ["machines", "Distributori"]]:
 		var key := String(pair[0])
 		var limit := int(cap["storage" if key == "machines" else key]) - int(target["resources"][key])
-		var available := mini(limit, int(origin["resources"][key]))
-		amounts[key] = 0
+		var available := maxi(0, mini(limit, int(origin["resources"][key])))
+		amounts[key] = clampi(int(amounts.get(key, 0)), 0, available)
 		var row := HBoxContainer.new()
 		contents.add_child(row)
 		var label := _label(String(pair[1]), MODAL_BODY_SIZE)
 		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		row.add_child(label)
-		var counter := _label("0/%d" % available, MODAL_BODY_SIZE)
+		var counter := _label("%d/%d" % [amounts[key], available], MODAL_BODY_SIZE)
 		counter.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		counter.custom_minimum_size.x = 40
-		var minus := _hq_button(row, "−", Callable(), false, true)
+		var minus := _hq_button(row, "−", Callable(), false, int(amounts[key]) == 0)
 		row.add_child(counter)
-		var plus := _hq_button(row, "+", Callable(), false, available <= 0)
+		var plus := _hq_button(row, "+", Callable(), false, int(amounts[key]) == available)
 		for button in [minus, plus]:
 			button.custom_minimum_size.x = 44
 			button.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
@@ -3397,26 +3562,29 @@ func _show_hq_move(from_id: String, to_id: String) -> void:
 	_add_summary_line(contents, "Spostamento gratuito. Nessun congedo.", MODAL_SMALL_SIZE)
 	confirm.text = "Conferma spostamento"
 	_style_top_cta(confirm)
-	confirm.pressed.connect(func() -> void:
+	_wire_action(confirm, func() -> void:
 		if game.move_hq_resources(from_id, to_id, amounts):
-			_show_hq_site(to_id)
+			_finish_hq_change(to_id)
 	)
 	contents.add_child(confirm)
-	_hq_button(contents, "Annulla", _show_hq_site.bind(from_id))
+	_hq_button(contents, "Annulla", _close_surface)
 	refresh.call()
-	_open_hq_modal()
+	_refresh_touch_heights()
 
 
 func _show_delivery_team(site_id: String) -> void:
 	var offer: Dictionary = game.hq_offer(site_id)
 	if not bool(offer.get("owned", false)):
 		return
+	if not _begin_route("modal", "hq:team:" + site_id, _show_delivery_team.bind(site_id),
+			true, _show_hq_site.bind(site_id)):
+		return
 	var res: Dictionary = offer["resources"]
 	var cap: Dictionary = offer["capacity"]
 	var tomorrow := int(game.day) + 1
 	var report: Dictionary = game.delivery_capacity(tomorrow)
 	var site_plan: Dictionary = report["sites"].get(site_id, {})
-	var contents := _new_modal_contents()
+	var contents := _new_modal_contents(false)
 	contents.add_child(_label("Squadra · %s" % offer["name"], MODAL_TITLE_SIZE))
 	# Sintesi compatta fuori da scroll (issue #7/#23): righe unite e
 	# separazione ridotta (2) per lasciare posto ai pulsanti tecnici (issue
@@ -3496,7 +3664,7 @@ func _show_delivery_team(site_id: String) -> void:
 		button.text = choice[1]
 		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		button.disabled = not game.manage_hq(site_id, choice[0], true)
-		button.pressed.connect(_manage_delivery_team.bind(String(choice[0]), site_id))
+		_wire_action(button, _manage_delivery_team.bind(String(choice[0]), site_id))
 		_style_secondary(button)
 		actions.add_child(button)
 	var actual: Dictionary = game.last_delivery_report
@@ -3521,30 +3689,27 @@ func _show_delivery_team(site_id: String) -> void:
 		# Registro tipico (1 cliente) senza scroll; scroll solo se molto lungo.
 		_add_rows_block(contents, report_rows, report_rows.get_child_count() > 4 and not _modal_portrait, 85.0)
 	var back := Button.new()
-	back.text = "Torna alla sede"
-	back.pressed.connect(_show_hq_site.bind(site_id))
+	back.text = _close_caption("Torna alla sede")
+	_wire_action(back, _close_surface)
 	_style_secondary(back)
 	contents.add_child(back)
-	# Il modal si mostra sempre (come gli altri builder): nel flusso reale è
-	# già visibile (sub-modal della sede), ma show() lo rende robusto anche
-	# se viene aperto da solo e garantisce il layout corretto.
-	modal_panel.show()
-	modal_backdrop.show()
 	_refresh_touch_heights()
-	back.grab_focus()
 
 
 func _manage_delivery_team(action: String, site_id: String) -> void:
 	if game.manage_hq(site_id, action):
-		_show_delivery_team(site_id)
+		_refresh_route()
 
 
 func _show_machine_warehouse(site_id: String) -> void:
 	var offer: Dictionary = game.hq_offer(site_id)
 	if not bool(offer.get("owned", false)):
 		return
+	if not _begin_route("modal", "hq:warehouse:" + site_id, _show_machine_warehouse.bind(site_id),
+			true, _show_hq_site.bind(site_id)):
+		return
 	var stock := int(offer["resources"]["machines"])
-	var contents := _new_modal_contents()
+	var contents := _new_modal_contents(false)
 	contents.add_child(_label("Magazzino distributori", MODAL_TITLE_SIZE))
 	var status := _label("%s · %d/%d distributori pronti · installa da qui o da uno slot libero sulla mappa." % [
 		offer["name"], stock, stock + int(game.warehouse_space(site_id))], MODAL_BODY_SIZE)
@@ -3553,12 +3718,12 @@ func _show_machine_warehouse(site_id: String) -> void:
 	var buy := Button.new()
 	buy.text = "Compra distributore · €%.2f" % GameData.MACHINE_COST
 	buy.disabled = not game.manage_warehouse(site_id, "buy", true)
-	buy.pressed.connect(_manage_machine_warehouse.bind("buy", site_id))
+	_wire_action(buy, _manage_machine_warehouse.bind("buy", site_id))
 	contents.add_child(buy)
 	var sell := Button.new()
 	sell.text = "Vendi dal magazzino · +€%.2f" % GameData.MACHINE_WAREHOUSE_RESALE
 	sell.disabled = not game.manage_warehouse(site_id, "sell", true)
-	sell.pressed.connect(_manage_machine_warehouse.bind("sell", site_id))
+	_wire_action(sell, _manage_machine_warehouse.bind("sell", site_id))
 	contents.add_child(sell)
 	# Elenco slot liberi diretto nel modal nei casi tipici (0-2 locazioni);
 	# scroll di sicurezza solo se l'elenco è davvero lungo (issue #7).
@@ -3576,7 +3741,7 @@ func _show_machine_warehouse(site_id: String) -> void:
 		var place := Button.new()
 		place.text = "Installa: %s" % loc["name"]
 		place.disabled = stock == 0
-		place.pressed.connect(_install_warehouse_machine.bind(String(loc["id"]), site_id))
+		_wire_action(place, _install_warehouse_machine.bind(String(loc["id"]), site_id))
 		rows.add_child(place)
 	if rows.get_child_count() == 0:
 		var empty := _label("Nessuna concessione attiva con uno slot libero.", 13)
@@ -3584,43 +3749,37 @@ func _show_machine_warehouse(site_id: String) -> void:
 		rows.add_child(empty)
 	_add_rows_block(contents, rows, rows.get_child_count() > 4 and not _modal_portrait, 110.0)
 	var back := Button.new()
-	back.text = "Torna alla sede"
-	back.pressed.connect(_show_hq_site.bind(site_id))
+	back.text = _close_caption("Torna alla sede")
+	_wire_action(back, _close_surface)
 	contents.add_child(back)
-	# Il modal si mostra sempre (come gli altri builder): sub-modal della sede,
-	# show() è un no-op nel flusso reale ma garantisce il layout anche se
-	# aperto da solo (issue #23: niente overflow da label non misurate).
-	modal_panel.show()
-	modal_backdrop.show()
 	_refresh_touch_heights()
 
 
 func _manage_machine_warehouse(action: String, site_id: String) -> void:
 	if game.manage_warehouse(site_id, action):
-		_show_machine_warehouse(site_id)
+		_refresh_route()
 
 
 func _install_warehouse_machine(loc_id: String, site_id: String) -> void:
 	if bool(game.hq_offer(site_id).get("owned", false)) and game.buy_machine(loc_id, site_id):
-		_show_machine_warehouse(site_id)
+		_refresh_route()
 
 
 func _show_network() -> void:
-	if game.is_bankrupt():
+	if not _begin_route("modal", "network", _show_network):
 		return
-	# Ogni apertura riparte dalla Panoramica (issue #43).
-	_network_tab = 0
-	_machines_by_client = false
+	# Un ingresso nuovo parte dalla Panoramica; ritorni e refresh ripristinano.
+	_network_tab = int(_route.get("tab", 0))
+	_machines_by_client = bool(_route.get("by_client", false))
 	_render_network()
 
 
 # Ricostruisce la vista Rete sul tab attivo (usata all'apertura e al cambio
 # scheda). Riusa _new_modal_contents(), che svuota e ricrea il contenuto del
-# modal lasciandolo visibile; mostra backdrop/panel e riapplica i target
+# modal lasciandolo visibile e riapplica i target
 # touch come gli altri builder.
 func _render_network() -> void:
 	var contents := _new_modal_contents()
-	_network_open = true
 	var title := "La tua rete · ultimi 7 giorni"
 	if _network_tab == 3:
 		title = "La tua rete · Distributori"
@@ -3645,13 +3804,10 @@ func _render_network() -> void:
 			_build_network_overview(contents)
 	if not _modal_portrait:
 		var close := Button.new()
-		close.text = "Chiudi"
-		close.pressed.connect(_hide_modal)
+		close.text = _close_caption()
+		_wire_action(close, _close_surface)
 		_style_secondary(close)
 		contents.add_child(close)
-	modal_loc_id = ""
-	modal_backdrop.show()
-	modal_panel.show()
 	_refresh_touch_heights()
 
 
@@ -3680,7 +3836,7 @@ func _build_network_tabs(contents: VBoxContainer) -> void:
 				var box := btn.get_theme_stylebox(state)
 				box.set_content_margin(SIDE_LEFT, 8)
 				box.set_content_margin(SIDE_RIGHT, 8)
-		btn.pressed.connect(_on_network_tab_pressed.bind(i))
+		_wire_action(btn, _on_network_tab_pressed.bind(i))
 		row.add_child(btn)
 
 
@@ -3690,8 +3846,10 @@ func _style_network_tab_active(btn: Button) -> void:
 
 
 func _on_network_tab_pressed(tab: int) -> void:
-	_network_tab = clampi(tab, 0, NETWORK_TABS.size() - 1)
-	_render_network()
+	if not _network_open or _network_tab == tab:
+		return
+	_route["tab"] = clampi(tab, 0, NETWORK_TABS.size() - 1)
+	_refresh_route()
 
 
 # Urgenza: guasti, scadute (prima i rinnovi più prossimi), scadenze
@@ -3706,9 +3864,10 @@ func _build_network_machines(contents: VBoxContainer) -> void:
 	order.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	_style_secondary(order)
 	order.add_theme_font_size_override("font_size", MODAL_BODY_SIZE)
-	order.pressed.connect(func() -> void:
-		_machines_by_client = not _machines_by_client
-		_render_network()
+	order.set_meta("nav_key", "network_order")
+	_wire_action(order, func() -> void:
+		_route["by_client"] = not _machines_by_client
+		_refresh_route()
 	)
 	contents.add_child(order)
 
@@ -3825,7 +3984,8 @@ func _add_network_machine_row(parent: VBoxContainer, entry: Dictionary) -> void:
 	btn.custom_minimum_size.y = 42.0
 	btn.set_meta("machine_loc", entry["lid"])
 	btn.set_meta("machine_slot", entry["slot"])
-	btn.pressed.connect(_open_network_machine.bind(String(entry["lid"]), int(entry["slot"]), String(entry.get("site_id", ""))))
+	btn.set_meta("machine_site", entry.get("site_id", ""))
+	_wire_action(btn, _open_network_machine.bind(String(entry["lid"]), int(entry["slot"]), String(entry.get("site_id", ""))), true)
 	parent.add_child(btn)
 
 	var lines := VBoxContainer.new()
@@ -3870,9 +4030,8 @@ func _add_network_machine_row(parent: VBoxContainer, entry: Dictionary) -> void:
 func _open_network_machine(lid: String, slot: int, site_id := "") -> void:
 	if game.is_bankrupt():
 		return
-	_hide_modal()
 	if lid.is_empty():
-		_on_hq_site_clicked(site_id)
+		_show_hq_site(site_id)
 		return
 	var loc: Dictionary = game._location(lid)
 	if loc.is_empty() or not bool(loc["unlocked"]):
@@ -4068,7 +4227,6 @@ func _draw_demand_bar(bar: Control, potential: int, covered: int) -> void:
 
 
 func _open_demand_location(lid: String, unlocked: bool) -> void:
-	_hide_modal()
 	if unlocked:
 		_open_network_machine(lid, 0)
 	else:
@@ -4207,7 +4365,8 @@ func _build_network_renewals(contents: VBoxContainer, with_hint := true) -> void
 		renew_btn.text = "Rinnova…"
 		renew_btn.size_flags_horizontal = Control.SIZE_SHRINK_END
 		var lid: String = String(loc["id"])
-		renew_btn.pressed.connect(_on_district_clicked.bind(lid))
+		renew_btn.set_meta("nav_key", "renew:" + lid)
+		_wire_action(renew_btn, _on_district_clicked.bind(lid), true)
 		# Stile d'accento (giallo, testo scuro): sul modal scuro lo stile
 		# secondario sembrava nero e poco visibile (issue #47). Qui il colore
 		# pieno rende il rinnovo riconoscibile anche tra molte righe.
@@ -4312,7 +4471,7 @@ func _build_network_hq(contents: VBoxContainer) -> void:
 		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		row.add_child(label)
-		var manage := _hq_button(row, "Gestisci", _show_hq_site.bind(id))
+		var manage := _hq_button(row, "Gestisci", _show_hq_site.bind(id), false, false, true)
 		manage.size_flags_horizontal = Control.SIZE_SHRINK_END
 		manage.accessibility_name = "Gestisci " + String(hq["name"])
 	_add_rows_block(contents, rows, ids.size() > 4 and not _modal_portrait, 160.0)
@@ -4356,29 +4515,444 @@ func _network_alerts(loc: Dictionary) -> String:
 
 
 func _hide_modal() -> void:
+	if modal_panel.visible and not _bankruptcy_open:
+		_clear_navigation()
+
+
+func _clear_modal() -> void:
+	modal_backdrop.hide()
+	modal_panel.hide()
+	_discard_contents(modal_panel)
+
+
+func _discard_contents(surface: Control) -> void:
+	for child in surface.get_children():
+		# Il controllo può essere ancora dentro il proprio segnale pressed.
+		surface.remove_child(child)
+		child.queue_free()
+
+
+func _active_route_root() -> Control:
+	if _route.get("kind") == "panel":
+		return panel
+	return modal_panel if not _route.is_empty() else null
+
+
+func _capture_map_focus() -> void:
+	if not _route.is_empty() or menu_root.visible:
+		return
+	var control := get_viewport().gui_get_focus_owner()
+	_map_focus = weakref(control) if control != null and _hud_root.is_ancestor_of(control) else null
+	_map_focus_key = _focus_key(control) if _map_focus != null else ""
+
+
+func _restore_map_focus() -> void:
+	var control := _map_focus.get_ref() as Control if _map_focus != null else null
+	if not _can_focus(control) and not _map_focus_key.is_empty():
+		control = _find_action(_hud_root, _map_focus_key)
+	_map_focus = null
+	_map_focus_key = ""
+	_focus_if_possible(control)
+
+
+func _sync_navigation_input() -> void:
+	var blocked := splash_root != null or menu_root.visible or not _route.is_empty()
+	_hud_root.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_DISABLED if blocked else Control.FOCUS_BEHAVIOR_INHERITED
+	city_map.set_navigation_blocked(blocked)
+	if blocked:
+		minimap_view._reset_pointer()
+
+
+func _clear_navigation(restore_focus := true) -> void:
+	_route_history.clear()
+	_route = {}
+	_route_revision += 1
+	_backdrop_press = Vector2.INF
+	_native_focus = null
+	_clear_panel()
+	_clear_modal()
+	_sync_navigation_input()
+	if restore_focus:
+		_restore_map_focus()
+
+
+func _reset_session_navigation() -> void:
+	_bankruptcy_open = false
+	_bankruptcy_notice = null
+	_clear_navigation(false)
+	_map_focus = null
+	_map_focus_key = ""
+	_dismiss_native(restart_confirm)
+	_set_menu_settings(false)
+	_select_data_overlay(0)
+
+
+func _follow(action: Callable) -> void:
+	var previous := _route_follow
+	_route_follow = true
+	action.call()
+	_route_follow = previous
+
+
+func _wire_action(button: BaseButton, action: Callable, follow := false) -> void:
+	# Non riattivare un controllo staccato da un rebuild sincrono, nascosto
+	# dalla navigazione o già disabilitato dal presenter.
+	button.pressed.connect(func() -> void:
+		if not button.is_visible_in_tree() or button.disabled or _native_dialog() != null:
+			return
+		if _hud_root.is_ancestor_of(button) and _hud_root.focus_behavior_recursive == Control.FOCUS_BEHAVIOR_DISABLED:
+			return
+		if follow:
+			_follow(action)
+		else:
+			action.call())
+
+
+func _begin_route(kind: String, key: String, render: Callable, backdrop := true,
+		fallback := Callable()) -> bool:
+	if key != "bankruptcy" and (game.is_bankrupt() or _bankruptcy_open or menu_root.visible or splash_root != null):
+		return false
+	if _route_rendering:
+		_route_drawn = true
+	else:
+		if _route.get("key") == key:
+			return false
+		if _map_focus == null and _map_focus_key.is_empty():
+			_capture_map_focus()
+		if _route_follow and not _route.is_empty():
+			_route["view"] = _capture_view(_active_route_root())
+			_route_history.push_back(_route)
+		elif not _route_follow:
+			_route_history.clear()
+		_route = {"key": key, "kind": kind, "render": render, "backdrop": backdrop, "fallback": fallback}
+		_clear_panel()
+		_clear_modal()
+	_route["portrait"] = is_portrait_vp(get_viewport_rect().size)
+	_route_revision += 1
+	_backdrop_press = Vector2.INF
+	panel.visible = kind == "panel"
+	panel_backdrop.visible = panel.visible
+	modal_panel.visible = kind == "modal"
+	modal_backdrop.visible = modal_panel.visible
+	_sync_navigation_input()
+	if not _route_rendering and kind == "modal":
+		_focus_new_modal.call_deferred(_route_revision)
+	return true
+
+
+func _focus_new_modal(revision: int) -> void:
+	if revision == _route_revision and modal_panel.visible:
+		_restore_view(modal_panel, {})
+
+
+func _refresh_route() -> void:
+	if _route.is_empty() or _native_dialog() != null or _active_option_popup() != null:
+		return
+	_route["view"] = _capture_view(_active_route_root())
+	if not _draw_route():
+		_close_surface()
+
+
+func _draw_route() -> bool:
+	_route_rendering = true
+	_route_drawn = false
+	_route["render"].call()
+	_route_rendering = false
+	if _route_drawn:
+		_restore_view(_active_route_root(), _route.get("view", {}))
+	return _route_drawn
+
+
+func _close_caption(fallback := "Chiudi") -> String:
+	if not _route_history.is_empty():
+		var key := String(_route_history.back()["key"])
+		if key == "network":
+			return "Torna a Rete"
+		if key == "gazette":
+			return "Torna alla Gazzetta"
+		if key.begins_with("machine:"):
+			return "Torna al distributore"
+		if key.begins_with("picker:"):
+			return "Torna alla scelta"
+	return fallback
+
+
+func _close_surface() -> void:
+	if _route.is_empty() or _bankruptcy_open:
+		return
+	var fallback: Callable = _route["fallback"]
+	var has_parent := not _route_history.is_empty()
+	_clear_panel()
+	_clear_modal()
+	while not _route_history.is_empty():
+		_route = _route_history.pop_back()
+		if _draw_route():
+			return
+	_clear_navigation(not fallback.is_valid() or has_parent)
+	if not has_parent and fallback.is_valid():
+		fallback.call()
+
+
+func _finish_hq_change(site_id: String) -> void:
 	if _bankruptcy_open:
 		return
-	_network_open = false
-	_gazette_open = false
-	modal_loc_id = ""
-	modal_backdrop.visible = false
-	modal_panel.visible = false
+	# Completata la transazione, elimina i picker e le conferme. Conserva
+	# solamente l'eventuale lista (Rete/Gazzetta) da cui si era aperta la sede.
+	while not _route_history.is_empty() and (
+			String(_route_history.back()["key"]).begins_with("hq:") or
+			String(_route_history.back()["key"]).begins_with("picker:")):
+		_route_history.pop_back()
+	var origin := _map_focus
+	var origin_key := _map_focus_key
+	_route = {}
+	_follow(_show_hq_site.bind(site_id))
+	_map_focus = origin
+	_map_focus_key = origin_key
+
+
+func _handle_backdrop(backdrop: Control, event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		backdrop.accept_event()
+		if event.pressed:
+			_backdrop_press = event.position if not event.double_click else Vector2.INF
+			return
+		var was_tap := not event.is_canceled() and _backdrop_press.distance_to(event.position) <= SCROLL_DEADZONE
+		_backdrop_press = Vector2.INF
+		if was_tap and bool(_route.get("backdrop", false)) and _native_dialog() == null:
+			_close_surface()
+	elif event is InputEventMouseMotion and _backdrop_press.distance_to(event.position) > SCROLL_DEADZONE:
+		_backdrop_press = Vector2.INF
+	elif event is InputEventScreenTouch:
+		# Il mouse emulato è già passato da qui. Il suo tocco nativo
+		# gemello non può chiudere la scheda appena ripristinata.
+		backdrop.accept_event()
+
+
+func _can_focus(control: Control) -> bool:
+	return is_instance_valid(control) and control.is_visible_in_tree() \
+		and control.focus_mode != Control.FOCUS_NONE and not (control is BaseButton and control.disabled)
+
+
+func _focus_if_possible(control: Control) -> void:
+	if _can_focus(control):
+		control.grab_focus()
+
+
+func _focus_controls(surface: Control) -> Array[Control]:
+	var result: Array[Control] = []
+	if surface == null:
+		return result
+	for node in surface.find_children("*", "Control", true, false):
+		var control := node as Control
+		if _can_focus(control) and control.focus_mode == Control.FOCUS_ALL:
+			result.append(control)
+	return result
+
+
+func _focus_key(control: Control) -> String:
+	if control.has_meta("nav_key"):
+		return String(control.get_meta("nav_key"))
+	if control.has_meta("machine_loc"):
+		return "machine:%s:%s:%s" % [control.get_meta("machine_loc"), control.get_meta("machine_slot"), control.get_meta("machine_site", "")]
+	if control.has_meta("pending_kind"):
+		return "pending:%s:%s" % [control.get_meta("pending_kind"), control.get_meta("pending_loc")]
+	if control is Button:
+		return control.accessibility_name if not control.accessibility_name.is_empty() else control.text
+	return String(control.name)
+
+
+func _find_action(surface: Control, key: String) -> Control:
+	for control in _focus_controls(surface):
+		if _focus_key(control) == key:
+			return control
+	return null
+
+
+func _capture_view(surface: Control) -> Dictionary:
+	var owner := get_viewport().gui_get_focus_owner()
+	var focus := _focus_key(owner) if owner != null and surface.is_ancestor_of(owner) else ""
+	var scrolls := {}
+	for scroll in surface.find_children("*", "ScrollContainer", true, false):
+		scrolls[String(scroll.get_meta("nav_key", "list"))] = scroll.scroll_vertical
+	return {"focus": focus, "scrolls": scrolls}
+
+
+func _restore_view(surface: Control, view: Dictionary) -> void:
+	var previous := _find_action(surface, String(view.get("focus", "")))
+	if previous == null and not bool(_route.get("backdrop", true)):
+		previous = _find_action(surface, "Annulla")
+	if previous == null:
+		var available := _focus_controls(surface)
+		if not available.is_empty():
+			previous = available[0]
+	if previous != null:
+		previous.grab_focus()
+	_restore_scroll.call_deferred(_route_revision, surface, view.get("scrolls", {}))
+
+
+func _restore_scroll(revision: int, surface: Control, positions: Dictionary) -> void:
+	if revision != _route_revision or not surface.visible:
+		return
+	for scroll in surface.find_children("*", "ScrollContainer", true, false):
+		var key := String(scroll.get_meta("nav_key", "list"))
+		if positions.has(key):
+			scroll.scroll_vertical = int(positions[key])
+
+
+func _register_native(dialog: ConfirmationDialog) -> void:
+	dialog.transient = true
+	dialog.exclusive = true
+	dialog.dialog_close_on_escape = false
+	dialog.canceled.connect(_clear_native_pending.bind(dialog))
+	dialog.window_input.connect(func(event: InputEvent) -> void:
+		if event.is_action_pressed("ui_cancel") and not event.is_echo():
+			dialog.set_input_as_handled()
+			_navigate_back())
+	dialog.visibility_changed.connect(func() -> void:
+		if not dialog.visible:
+			_native_closed.call_deferred(dialog))
+
+
+func _native_dialog() -> ConfirmationDialog:
+	for dialog in [restart_confirm, product_confirm, machine_remove_confirm]:
+		if is_instance_valid(dialog) and dialog.visible:
+			return dialog
+	return null
+
+
+func _active_option_popup() -> PopupMenu:
+	if panel.visible:
+		for option in panel.find_children("*", "OptionButton", true, false):
+			if option.get_popup().visible:
+				return option.get_popup()
+	return null
+
+
+func _register_choice_popup(option: OptionButton) -> void:
+	option.get_popup().popup_hide.connect(func() -> void:
+		if _active_option_popup() == null and _native_dialog() == null and _native_dirty and panel.visible:
+			_native_dirty = false
+			_refresh_panel_after_popup.call_deferred(_route_revision))
+
+
+func _refresh_panel_after_popup(revision: int) -> void:
+	if revision == _route_revision and panel.visible:
+		_refresh_route()
+
+
+func _show_native(dialog: ConfirmationDialog, opener: Control) -> void:
+	_native_focus = weakref(opener) if opener != null else null
+	_native_dirty = false
+	dialog.popup_centered()
+	dialog.get_cancel_button().grab_focus()
+
+
+func _clear_native_pending(dialog: ConfirmationDialog) -> void:
+	if dialog == product_confirm:
+		_pending_product_id = ""
+		_confirm_loc_id = ""
+		_confirm_slot = 0
+	elif dialog == machine_remove_confirm:
+		_remove_loc_id = ""
+		_remove_slot = -1
+	if dialog != restart_confirm:
+		_native_machine = {}
+		_native_stock = 0
+		_native_product = ""
+
+
+func _remember_native_machine(machine: Dictionary) -> void:
+	_native_machine = machine
+	_native_stock = int(machine["stock"])
+	_native_product = String(machine["product_id"])
+
+
+func _same_native_machine(lid: String, slot: int) -> bool:
+	var current: Dictionary = game.machine_at(lid, slot)
+	return not current.is_empty() and is_same(current, _native_machine) \
+		and int(current["stock"]) == _native_stock and String(current["product_id"]) == _native_product \
+		and not bool(game._location(lid)["concessione"]["scaduta"])
+
+
+func _dismiss_native(dialog: ConfirmationDialog) -> void:
+	_clear_native_pending(dialog)
+	if dialog.visible:
+		dialog.hide()
+
+
+func _native_closed(dialog: ConfirmationDialog) -> void:
+	if dialog.visible or _native_dialog() != null:
+		return
+	_clear_native_pending(dialog)
+	var opener := _native_focus.get_ref() as Control if _native_focus != null else null
+	_native_focus = null
+	if _can_focus(opener):
+		opener.grab_focus()
+	if _native_dirty and panel.visible and not _route.is_empty():
+		_native_dirty = false
+		_refresh_route()
+
+
+func _input(event: InputEvent) -> void:
+	# Un doppio clic non è una seconda azione, anche se il primo ha appena
+	# sostituito la superficie o ha scoperto l'HUD sotto il cursore.
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		if event.pressed:
+			_swallow_double_release = event.double_click
+		if _swallow_double_release:
+			get_viewport().set_input_as_handled()
+			if not event.pressed:
+				_swallow_double_release = false
+			return
+	elif event is InputEventScreenTouch:
+		if event.pressed and event.double_tap:
+			_swallow_double_touch = event.index
+		if event.index == _swallow_double_touch:
+			get_viewport().set_input_as_handled()
+			if not event.pressed:
+				_swallow_double_touch = -1
+			return
+	if not event is InputEventKey or not event.pressed or event.keycode != KEY_TAB:
+		return
+	if _native_dialog() != null or _active_option_popup() != null:
+		return
+	var surface := splash_root if splash_root != null else (menu_root if menu_root.visible else _active_route_root())
+	if surface == null:
+		return
+	get_viewport().set_input_as_handled()
+	var controls := _focus_controls(surface)
+	if controls.is_empty():
+		return
+	var index := controls.find(get_viewport().gui_get_focus_owner())
+	var next := (controls.size() - 1 if event.shift_pressed else 0) if index < 0 \
+		else posmod(index + (-1 if event.shift_pressed else 1), controls.size())
+	var selected := controls[next]
+	selected.grab_focus()
+	var ancestor := selected.get_parent()
+	while ancestor != null and ancestor != surface:
+		if ancestor is ScrollContainer:
+			ancestor.ensure_control_visible(selected)
+		ancestor = ancestor.get_parent()
 
 
 func _check_bankruptcy() -> void:
-	if not playing or menu_root.visible or not game.is_bankrupt() or _bankruptcy_open:
+	if not playing or not game.is_bankrupt() or _bankruptcy_open:
 		return
 	_auto_elapsed = 0.0
 	_set_auto_day(false)
 	price_save_timer.stop()
-	restart_confirm.hide()
-	_hide_panel()
-	_hide_modal()
+	_dismiss_native(restart_confirm)
+	menu_root.hide()
+	_set_menu_settings(false)
+	_clear_navigation(false)
+	_select_data_overlay(0)
 	_bankruptcy_open = true
 	_render_bankruptcy()
 
 
 func _render_bankruptcy() -> void:
+	if not _begin_route("modal", "bankruptcy", _render_bankruptcy, false):
+		return
 	var contents := _new_modal_contents(false)
 	var title := _add_summary_line(contents, "Bancarotta — fine dell'impresa", MODAL_TITLE_SIZE)
 	title.modulate = COL_WARN
@@ -4407,7 +4981,7 @@ func _render_bankruptcy() -> void:
 	var new_game := Button.new()
 	new_game.text = "Nuova partita"
 	_style_cta(new_game, true)
-	new_game.pressed.connect(func() -> void:
+	_wire_action(new_game, func() -> void:
 		seed_input.clear()
 		_start_new_game()
 	)
@@ -4415,7 +4989,7 @@ func _render_bankruptcy() -> void:
 	var menu := Button.new()
 	menu.text = "Torna al menu"
 	_style_secondary(menu)
-	menu.pressed.connect(func() -> void:
+	_wire_action(menu, func() -> void:
 		_bankruptcy_open = false
 		_bankruptcy_notice = null
 		playing = false
@@ -4423,79 +4997,54 @@ func _render_bankruptcy() -> void:
 		_show_menu()
 	)
 	contents.add_child(menu)
-	modal_backdrop.show()
-	modal_panel.show()
 	_refresh_touch_heights()
 	new_game.grab_focus()
 
 
-# Tasto Indietro Android (issue #42, NOTIFICATION_WM_GO_BACK_REQUEST): prima
-# annulla i popup di conferma, poi risale la gerarchia dell'interfaccia
-# (impostazioni → menu, pannello → modale → menu di gioco). Esce dall'app
-# SOLO dal menu principale senza sovrapposizioni (convenzione Android); con
-# `application/config/quit_on_go_back=false` in project.godot l'uscita
-# automatica del motore è disattivata e la decide questa funzione.
 func _on_back_requested() -> void:
-	if splash_root != null and is_instance_valid(splash_root):
+	_navigate_back()
+
+
+# Una sola gerarchia per ESC, la finestra di dialogo e Indietro Android.
+func _navigate_back() -> void:
+	if splash_root != null:
 		_dismiss_splash()
 		return
 	if _bankruptcy_open:
 		return
-	# 1) Popup di conferma (finestre native): Indietro = Annulla.
-	if product_confirm.visible:
-		product_confirm.hide()
+	var dialog := _native_dialog()
+	if dialog != null:
+		_dismiss_native(dialog)
 		return
-	if machine_remove_confirm.visible:
-		machine_remove_confirm.hide()
+	var popup := _active_option_popup()
+	if popup != null:
+		popup.hide()
 		return
-	if restart_confirm.visible:
-		restart_confirm.hide()
-		return
-	# 2) Menu principale e sue sovrapposizioni.
 	if menu_root.visible:
 		if checkpoint_prompt.visible:
 			_close_checkpoint_prompt()
-			return
-		if menu_settings_contents.visible:
+		elif menu_settings_contents.visible:
 			_set_menu_settings(false)
-			return
-		# Menu principale senza sovrapposizioni: si esce dall'app.
-		get_tree().quit()
-		return
-	# 3) Pannello del distributore aperto: si torna alla mappa chiudendolo.
-	if panel.visible:
-		_hide_panel()
-		return
-	# 4) Modale (bando, accordo, rinnovo, rete, sede, magazzino, ...): si chiude.
-	if modal_backdrop.visible:
-		_hide_modal()
-		return
-	# 5) In partita senza sovrapposizioni: si apre il menu di gioco (pausa).
-	if playing:
+		elif playing:
+			_resume_game()
+		else:
+			get_tree().quit()
+	elif not _route.is_empty():
+		_close_surface()
+	elif not _coverage_return.is_empty():
+		_return_from_coverage()
+	elif not city_map.get_coverage_focus().is_empty():
+		_isolate_coverage_site("")
+	elif not city_map.data_overlay.is_empty():
+		_select_data_overlay(0)
+	elif playing:
 		_show_menu()
 
 
-# Chiusura rapida con ESC (v0.6.0): prima il pannello di dettaglio, poi il
-# modal della locazione. CityMap gestisce gli eventi mouse in
-# _unhandled_input, quindi nessun conflitto. L'evento viene marcato come
-# gestito per non propagarsi oltre.
 func _unhandled_input(event: InputEvent) -> void:
-	if not event.is_action_pressed("ui_cancel"):
-		return
-	if _bankruptcy_open:
+	if event.is_action_pressed("ui_cancel") and not event.is_echo():
 		get_viewport().set_input_as_handled()
-	elif menu_root.visible and checkpoint_prompt.visible:
-		_close_checkpoint_prompt()
-		get_viewport().set_input_as_handled()
-	elif menu_root.visible and menu_settings_contents.visible:
-		_set_menu_settings(false)
-		get_viewport().set_input_as_handled()
-	elif panel.visible:
-		_hide_panel()
-		get_viewport().set_input_as_handled()
-	elif modal_backdrop.visible:
-		_hide_modal()
-		get_viewport().set_input_as_handled()
+		_navigate_back()
 
 
 func _hq_resource_count(key: String) -> int:
@@ -4587,7 +5136,10 @@ func _build_bando_ui(vbox: VBoxContainer, loc: Dictionary) -> void:
 	slider.min_value = 0.5
 	slider.max_value = snappedf(range_max * 1.5, 0.5)
 	slider.step = 0.5
-	slider.value = snappedf((range_min + range_max) / 2.0, 0.5)
+	slider.set_meta("nav_key", "bid")
+	slider.accessibility_name = "Offerta giornaliera"
+	slider.value = float(_route.get("bid", snappedf((range_min + range_max) / 2.0, 0.5)))
+	slider.value_changed.connect(func(value: float) -> void: _route["bid"] = value)
 	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	vbox.add_child(slider)
 
@@ -4604,9 +5156,9 @@ func _build_bando_ui(vbox: VBoxContainer, loc: Dictionary) -> void:
 	vbox.add_child(rule_line)
 
 	var btn := Button.new()
-	btn.pressed.connect(func() -> void:
+	_wire_action(btn, func() -> void:
 		game.submit_bid(lid, slider.value)
-		_hide_modal()
+		_close_surface()
 	)
 	vbox.add_child(btn)
 
@@ -4634,8 +5186,8 @@ func _build_bando_ui(vbox: VBoxContainer, loc: Dictionary) -> void:
 	_add_demand_forecast(vbox, loc)
 
 	var close := Button.new()
-	close.text = "Chiudi"
-	close.pressed.connect(_hide_modal)
+	close.text = _close_caption()
+	_wire_action(close, _close_surface)
 	vbox.add_child(close)
 
 
@@ -4672,17 +5224,17 @@ func _build_accordo_ui(vbox: VBoxContainer, loc: Dictionary) -> void:
 		btn.text = "Fondi insufficienti (serve €%.2f)" % patto
 	else:
 		btn.text = "Firma accordo (€%.2f)" % patto
-	btn.pressed.connect(func() -> void:
+	_wire_action(btn, func() -> void:
 		game.sign_agreement(lid)
-		_hide_modal()
+		_close_surface()
 	)
 	vbox.add_child(btn)
 
 	_add_demand_forecast(vbox, loc)
 
 	var close := Button.new()
-	close.text = "Chiudi"
-	close.pressed.connect(_hide_modal)
+	close.text = _close_caption()
+	_wire_action(close, _close_surface)
 	vbox.add_child(close)
 
 
@@ -4723,9 +5275,9 @@ func _build_rinnovo_ui(vbox: VBoxContainer, loc: Dictionary) -> void:
 	renew.add_theme_font_size_override("font_size", MODAL_CTA_SIZE)
 	renew.text = "Rinnova (€%.2f)" % fee
 	renew.disabled = game.cash < fee
-	renew.pressed.connect(func() -> void:
+	_wire_action(renew, func() -> void:
 		game.renew_concession(lid)
-		_hide_modal()
+		_close_surface()
 	)
 	renew_row.add_child(renew)
 	vbox.add_child(renew_row)
@@ -4733,22 +5285,37 @@ func _build_rinnovo_ui(vbox: VBoxContainer, loc: Dictionary) -> void:
 	var actions_row := HBoxContainer.new()
 	actions_row.add_theme_constant_override("separation", 8)
 	var give_up := Button.new()
-	give_up.text = "Rinuncia"
+	give_up.text = "Rinuncia…"
 	give_up.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_style_secondary(give_up)
-	give_up.pressed.connect(func() -> void:
-		game.abandon_concession(lid)
-		_hide_modal()
-	)
+	_wire_action(give_up, _show_abandon_confirm.bind(lid), true)
 	actions_row.add_child(give_up)
 
 	var close := Button.new()
-	close.text = "Chiudi"
+	close.text = _close_caption()
 	close.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_style_secondary(close)
-	close.pressed.connect(_hide_modal)
+	_wire_action(close, _close_surface)
 	actions_row.add_child(close)
 	vbox.add_child(actions_row)
+
+
+func _show_abandon_confirm(lid: String) -> void:
+	var loc: Dictionary = game._location(lid)
+	if loc.is_empty() or not bool(loc["concessione"]["scaduta"]):
+		return
+	if not _begin_route("modal", "abandon:" + lid, _show_abandon_confirm.bind(lid), false):
+		return
+	var contents := _new_modal_contents(false)
+	_add_summary_line(contents, "Rinunciare alla concessione?", MODAL_TITLE_SIZE)
+	_add_summary_line(contents, "%s torna disponibile. I distributori installati e le loro scorte andranno persi." % loc["name"])
+	_hq_button(contents, "Conferma rinuncia", func() -> void:
+		game.abandon_concession(lid)
+		if not _route_history.is_empty() and _route_history.back()["key"] == "district:" + lid:
+			_route_history.pop_back()
+		_close_surface(), true)
+	_hq_button(contents, "Annulla", _close_surface)
+	_refresh_touch_heights()
 
 
 func _preferred_names(loc: Dictionary) -> String:
@@ -4815,11 +5382,11 @@ func _show_market_intel(parent: VBoxContainer, loc: Dictionary) -> bool:
 	survey.disabled = game.cash < cost
 	survey.tooltip_text = "Fondi insufficienti" if survey.disabled else "Rivela le stime per %d giorni." % GameData.MARKET_INTEL_DAYS
 	_style_secondary(survey)
-	survey.pressed.connect(func() -> void:
+	_wire_action(survey, func() -> void:
 		if not game.buy_market_intel(lid):
 			return
 		if modal_panel.visible and modal_loc_id == lid:
-			_on_district_clicked(lid)
+			_refresh_route()
 	)
 	parent.add_child(survey)
 	return false
@@ -4828,11 +5395,36 @@ func _show_market_intel(parent: VBoxContainer, loc: Dictionary) -> bool:
 # --- Refresh ----------------------------------------------------------------
 
 func _on_changed() -> void:
+	var identity := Vector2i(int(game.world_version), int(game.seed))
+	if identity != _world_identity:
+		_world_identity = identity
+		_reset_session_navigation()
 	_refresh()
 	_sync_city_clock(true)
 	_check_bankruptcy()
-	if panel.visible and selected_loc_id != "":
-		_rebuild_panel()
+	if _bankruptcy_open or _route.is_empty():
+		return
+	if panel.visible:
+		var dialog := _native_dialog()
+		if dialog != null:
+			_native_dirty = true
+			if (dialog == product_confirm and not _same_native_machine(_confirm_loc_id, _confirm_slot)) \
+					or (dialog == machine_remove_confirm and not _same_native_machine(_remove_loc_id, _remove_slot)):
+				_dismiss_native(dialog)
+		elif _active_option_popup() != null:
+			_native_dirty = true
+		else:
+			_native_dirty = false
+			_refresh_route()
+	else:
+		# La mutazione può anche chiudere/cambiare scheda nello stesso segnale
+		# pressed. Una sola ricostruzione della rotta ancora attiva.
+		_refresh_modal_changed.call_deferred(_route_revision)
+
+
+func _refresh_modal_changed(revision: int) -> void:
+	if revision == _route_revision and modal_panel.visible and not _bankruptcy_open:
+		_refresh_route()
 
 
 # Statistica della barra in alto: icona vettoriale + etichetta, così il
@@ -4878,7 +5470,6 @@ func _refresh() -> void:
 		_pulse_cash_label(cash_now > _last_cash_pulse)
 	_last_cash_pulse = cash_now
 	_cash_pulse_ready = true
-	_refresh_city_events()
 	_refresh_pending_badges()
 	_refresh_forecast()
 	day_label.text = "Giorno %d · %s" % [game.day, GameData.weekday(game.day)]
@@ -4889,6 +5480,7 @@ func _refresh() -> void:
 	map_home.visible = not ids.is_empty()
 	map_home.text = "Sedi (%d)" % ids.size() if ids.size() > 1 else "Sede"
 	map_home.tooltip_text = "Scegli una sede da inquadrare" if ids.size() > 1 else "Centra la vista sulla tua sede"
+	map_home.accessibility_name = map_home.tooltip_text
 	if minimap_view != null:
 		minimap_view.set_owned_hqs(ids)
 	_refresh_clock_buttons()
@@ -5146,7 +5738,6 @@ func _on_next_day() -> void:
 	auto_progress.visible = _auto_running
 	var guasti_prima := _flag_guasti()
 	game.advance_day()
-	_sync_city_clock(true)
 	# «Città viva» (issue #18): pop-up «+€» sulle vendite del giorno appena
 	# registrato e furgone decorativo alla fermata del consuntivo consegne.
 	if city_map != null:
@@ -5204,8 +5795,7 @@ func _notification(what: int) -> void:
 func _tick_auto_day(delta: float) -> void:
 	if not _auto_running or not playing or game.is_bankrupt():
 		return
-	if menu_root.visible or modal_backdrop.visible or panel_backdrop.visible \
-			or restart_confirm.visible or product_confirm.visible:
+	if splash_root != null or menu_root.visible or not _route.is_empty() or _native_dialog() != null:
 		return
 	_auto_elapsed += delta
 	if _auto_elapsed >= AUTO_DAY_SECONDS:
