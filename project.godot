@@ -5,10 +5,14 @@ config_version=5
 [application]
 
 config/name="Vending Tycoon"
-config/version="0.26"
-config/build_timestamp="27/12/2026 05:47 UTC"
+config/version="0.27"
+config/build_timestamp="27/12/2026 05:55 UTC"
 run/main_scene="res://src/Main.tscn"
 config/icon="res://assets/grafica_premium/icona_app_512.png"
+boot_splash/bg_color=Color(0.039, 0.055, 0.086, 1)
+boot_splash/show_image=true
+boot_splash/image="res://assets/grafica_premium/splash_vending_1280.png"
+boot_splash/minimum_display_time=600
 ; Tasto Indietro Android (issue #42): gestito da Main (annulla conferme, chiude
 ; pannello/modale, torna dal menu impostazioni, apre il menu in partita); esce
 ; dall'app solo dal menu principale senza sovrapposizioni.
