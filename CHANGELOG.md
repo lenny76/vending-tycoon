@@ -2,6 +2,10 @@
 
 Le novità e le correzioni rilevanti per chi gioca vengono raccolte sotto **In sviluppo** fino al prossimo rilascio. Al rilascio, le voci passano in una sezione con numero di versione e data.
 
+## 0.34 - 2026-12-27
+
+- **Mappa v5, una città a isolati:** le nuove partite generano dal seme prima il terreno, poi la rete stradale, gli isolati e le parcelle. Le 72 locazioni e i 12 lotti sede si inseriscono nel tessuto urbano, tra centro commerciale, quartieri residenziali, zone industriali e parchi. La vista resta dall’alto. Consegne e copertura seguono la rete della partita; i salvataggi dei mondi v1–v4 conservano le proprie mappe.
+
 ## 0.33 - 2026-12-27
 
 - **Mappa v4: distribuzione casuale delle locazioni (issue #73):** le nuove partite usano il **mondo 4**, con geometria generata dal seme della partita. Le **72 locazioni** e i **12 lotti sede** non sono più disposti in righe orizzontali: lotti su fronti stradali sia orizzontali sia verticali, strade locali e vicoli, blocchi decorativi, fiume con posizione e spessore variabili e **2–3 ponti**; ogni seme produce una mappa diversa, deterministica e validata (nessuna sovrapposizione, pad e capacità garantiti per ogni locazione). Stessi id, nomi, colori ed economia del mondo v3. I salvataggi v1/v2/v3 restano sulle rispettive mappe (v3 a geometria fissa). Distanze stradali, copertura delle sedi e preventivi delle consegne sono calcolati sul layout del seme e dall'accesso reale delle sedi. Migliorata anche la resa: fiume/ponti/ringhiere dal layout, pad e clic corretti sui fronti verticali, minimappa e anteprime con il seme della partita. Aggiunti i test `test_mappa_v4*.gd` (geometria su 64 semi, core, UI); suite ora 27 test.
