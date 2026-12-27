@@ -618,9 +618,12 @@ func _ready() -> void:
 	if _debug_hooks and not OS.get_environment("VT_DEMO").is_empty():
 		# Nessuna sessione di salvataggio: il demo non sovrascrive i progressi.
 		game._reset_state()
-		game.seed = 12345
-		# Issue #62 (world v3): il demo gira sulla mappa più grande, come una
-		# partita nuova. _reset_state riporta al world dei salvataggi
+		# VT_DEMO_SEED permette di confrontare layout procedurali ripetibili,
+		# incluso lo 0 (nel menu reale 0 richiede invece un seme casuale).
+		var demo_seed := OS.get_environment("VT_DEMO_SEED")
+		game.seed = int(demo_seed) if demo_seed.is_valid_int() else 12345
+		# Il demo gira sullo stesso mondo di una nuova partita.
+		# _reset_state riporta al world dei salvataggi
 		# (CURRENT_WORLD), quindi si forza LATEST_WORLD e si reiniziano le
 		# locazioni PRIMA di bando/sede/macchina. Solo con VT_DEMO: il flusso
 		# normale e i test headless restano invariati.
@@ -689,6 +692,16 @@ func _ready() -> void:
 		get_window().size = Vector2i(430, 930)
 		var smoke_timer := get_tree().create_timer(5.0)
 		smoke_timer.timeout.connect(get_tree().quit)
+	if _debug_hooks and not OS.get_environment("VT_DEMO").is_empty():
+		# Inquadratura ravvicinata opzionale per gli screenshot del demo.
+		var detail: Dictionary = city_map._district_by_id(OS.get_environment("VT_DEMO_DETAIL"))
+		if not detail.is_empty():
+			_focus_demo_lot.call_deferred(detail["rect"])
+
+
+func _focus_demo_lot(lot: Rect2) -> void:
+	city_map.camera.zoom = Vector2.ONE * maxf(1.2, city_map.camera.zoom.x)
+	city_map.center_camera_on(lot.get_center() * MapData.TILE)
 
 
 func _exit_tree() -> void:
@@ -842,6 +855,7 @@ func _pulse_cash_label(up: bool) -> void:
 func _build_world() -> void:
 	city_map = CityMapScript.new()
 	city_map.machine_clicked.connect(_on_machine_clicked)
+	city_map.machine_slot_clicked.connect(_on_machine_clicked)
 	city_map.district_clicked.connect(_on_district_clicked)
 	city_map.hq_site_clicked.connect(_on_hq_site_clicked)
 	add_child(city_map)
@@ -2346,7 +2360,7 @@ func _on_seed_dice_pressed() -> void:
 func _start_new_game() -> void:
 	# Seme opzionale (v0.6.0): campo vuoto o non numerico => 0, il core ne
 	# genera uno casuale; numerico => clamp difensivo in [0, 2147483647]
-	# (lo 0 resta riservato al layout predefinito/legacy).
+	# (anche uno 0 esplicito richiede un seme casuale al core).
 	var seed_value := 0
 	var seed_text := seed_input.text.strip_edges() if seed_input != null else ""
 	if not seed_text.is_empty() and seed_text.is_valid_int():
@@ -5853,6 +5867,8 @@ func _refresh() -> void:
 	map_home.accessibility_name = map_home.tooltip_text
 	if minimap_view != null:
 		minimap_view.set_owned_hqs(ids)
+		if game.world_version >= 4:
+			minimap_view.queue_redraw()
 	_refresh_clock_buttons()
 
 	var txt := ""

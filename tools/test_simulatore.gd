@@ -35,8 +35,10 @@ func _run() -> void:
 	_check(app.city_map._district_by_id("stadium").is_empty(), "la città storica non mostra le strutture nuove")
 	app.seed_input.text = "12345"
 	app._start_new_game()
-	_check(app.playing and game.world_version == 3 and game.locations.size() == 72, "nuova partita: 72 strutture (world v3)")
+	_check(app.playing and game.world_version == 4 and game.locations.size() == 72, "nuova partita: 72 strutture (world v4)")
 	var map = app.city_map
+	var v4_layout: Dictionary = MapData.generate_layout(12345, 4)
+	_check(map._layout == v4_layout, "la mappa in gioco usa il seme della partita v4")
 	_check(map._layout["grid_w"] == MapData.GRID_W3 and map._layout["grid_h"] == MapData.GRID_H3 \
 			and map.camera.position == Vector2(MapData.WORLD_W3 / 2.0, MapData.WORLD_H3 / 2.0),
 			"la camera si centra sulla nuova griglia (192×232, issue #62)")
@@ -70,17 +72,23 @@ func _run() -> void:
 	_check(total == game.traffic_for_day("stadium", 6), "le fasce orarie ripartiscono il passaggio senza alterare la domanda giornaliera")
 	_check(game.city_activity(6, 0)["station"] > game.city_activity(6, 3)["station"] \
 			and game.city_activity(6, 3)["gym"] > game.city_activity(6, 0)["gym"], "Stazione al mattino e Palestra la sera")
-	_check(SaveSystem.load_snapshot()["snapshot"].get("world_version") == 3, "versione città persistita")
+	_check(SaveSystem.load_snapshot()["snapshot"].get("world_version") == 4, "versione città persistita")
 	# Un salvataggio della mappa espansa precedente contiene solo le prime
 	# dodici locazioni. Aprendolo, i lotti nuovi devono partire liberi.
 	var old_expanded: Dictionary = game._build_snapshot()
+	var v4_snapshot: Dictionary = old_expanded.duplicate(true)
+	old_expanded["world_version"] = 2
 	var saved_locations: Array = old_expanded["locations"]
 	old_expanded["locations"] = saved_locations.slice(0, 12)
 	_check(SaveSystem.write_snapshot(old_expanded) == OK and game.load_saved_game() == OK,
 			"caricamento di un salvataggio v2 con dodici lotti")
 	var new_location: Dictionary = game._location("market")
-	_check(game.locations.size() == 72 and not new_location.is_empty() and not bool(new_location["unlocked"]),
-			"il vecchio salvataggio riceve i nuovi lotti senza contratti attivi")
+	_check(game.world_version == 2 and game.locations.size() == 48 \
+			and not new_location.is_empty() and not bool(new_location["unlocked"]),
+			"il vecchio salvataggio riceve i lotti mancanti del catalogo v2, non quelli v3/v4")
+	_check(SaveSystem.write_snapshot(v4_snapshot) == OK and game.load_saved_game() == OK \
+			and game.world_version == 4 and game.seed == 12345 and map._layout == v4_layout,
+			"passaggio v4 → v2 → v4: il seme salvato ripristina la stessa mappa")
 	legacy["world_version"] = 999
 	_check(SaveSystem.validate_snapshot(legacy) == ERR_FILE_CORRUPT, "versione ignota rifiutata")
 

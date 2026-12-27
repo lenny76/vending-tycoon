@@ -104,6 +104,9 @@ func _draw() -> void:
 		_fill(WATER, _plot_tiles(city._layout["river"], map, world))
 	for road in city._layout.get("roads", []):
 		_fill(STREET, _plot_tiles(road, map, world))
+	if int(city._layout.get("world_version", 1)) >= 4:
+		for span: Rect2 in city._bridge_spans:
+			_fill(Color8(170, 179, 171), _plot(span, map, world))
 	# I 72 quartieri: quelli sbloccati più vividi, i bloccati scuriti —
 	# a colpo d'occhio si legge la parte explorata della città (issue #62).
 	for district in city._layout.get("districts", []):

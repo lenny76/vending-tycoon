@@ -204,7 +204,7 @@ func start_new_game(seed: int = 0) -> Error:
 	var previous_intel: Dictionary = market_intel.duplicate()
 	var previous_report: Dictionary = last_delivery_report.duplicate(true)
 	_reset_state()
-	# Nuova partita (issue #62): mondo più recente disponibile. Il salvataggio
+	# Nuova partita: mondo più recente disponibile (v4). Il salvataggio
 	# subito sotto viene riscritto con questo mondo; se la scrittura fallisce,
 	# il rollback ripristina anche mondo e locazioni precedenti.
 	world_version = GameData.LATEST_WORLD
@@ -240,7 +240,7 @@ func start_new_game(seed: int = 0) -> Error:
 # in [1, 2000000000] estratto da un RandomNumberGenerator dedicato (niente
 # randi() globale, per non toccare il flusso deterministico della
 # simulazione). Argomento fornito => usato con clamp difensivo in
-# [0, 2147483647]; lo 0 resta riservato al layout predefinito/legacy.
+# [0, 2147483647]; un seme 0 salvato è procedurale in v4, legacy in v1.
 func _resolve_seed(requested: int) -> int:
 	if requested == 0:
 		var rng := RandomNumberGenerator.new()
@@ -566,7 +566,7 @@ func _apply_priorities(pri: Variant) -> void:
 
 func _init_locations() -> void:
 	locations.clear()
-	# Catalogo del mondo (issue #62): v1 => 6, v2 => 48, v3 => 72 locazioni.
+	# Catalogo del mondo: v1 => 6, v2 => 48, v3/v4 => 72 locazioni.
 	var definitions := GameData.locations_for_world(world_version)
 	for loc in definitions:
 		locations.append({
@@ -993,7 +993,7 @@ static func _new_hq(level: int) -> Dictionary:
 
 func owned_hq_ids() -> Array:
 	var ids := []
-	# Catalogo del mondo in ordine (issue #62): v2 => 8 lotti, v3 => 8 + 4
+	# Catalogo del mondo in ordine: v2 => 8 lotti, v3/v4 => 8 + 4
 	# nuovi; v1 catalogo vuoto => nessuna sede (come prima).
 	var catalog := GameData.hq_sites_for_world(world_version)
 	for id in catalog:
@@ -1592,7 +1592,7 @@ func delivery_capacity(on_day: int, candidate_id := "") -> Dictionary:
 
 
 func hq_road_distance(site_id: String, location_id: String) -> int:
-	return RoadDistance.distance(world_version, site_id, location_id)
+	return RoadDistance.distance(world_version, site_id, location_id, seed)
 
 
 # Anteprima locale anche per lotti liberi (livello 1); -1 indica assenza
@@ -1628,7 +1628,7 @@ func hq_coverage(site_id: String, level_override := 0) -> Dictionary:
 	var reachable := 0
 	for loc in locations:
 		var lid := String(loc["id"])
-		var dist: int = RoadDistance.distance(world_version, site_id, lid)
+		var dist := hq_road_distance(site_id, lid)
 		var eff: float = RoadDistance.efficiency(dist, radius) if dist >= 0 else 0.0
 		by_location[lid] = eff
 		if eff > 0.0:
@@ -2345,14 +2345,10 @@ func _surprise_for_day(date: int) -> Dictionary:
 	row["description"] = GameData.surprise_description(id, fx)
 	if fx.has("traffic_mult"):
 		# La meta non cambia comprando/vendendo una macchina o dopo un load.
-		# La città legacy sceglie fra le sole locazioni disponibili; la
-		# città espansa v2 dal suo catalogo storico; il mondo v3 (issue #62)
-		# da tutto il catalogo del mondo.
-		var defs: Array = GameData.LOCATIONS
-		if world_version == GameData.CURRENT_WORLD:
-			defs = GameData.EXPANDED_LOCATIONS
-		elif world_version == GameData.LATEST_WORLD:
-			defs = GameData.locations_for_world(world_version)
+		# v2 conserva la scelta storica dalle sole locazioni aggiunte;
+		# v1 e v3/v4 scelgono da tutto il rispettivo catalogo.
+		var defs := GameData.EXPANDED_LOCATIONS if world_version == GameData.CURRENT_WORLD \
+			else GameData.locations_for_world(world_version)
 		var loc: Dictionary = defs[GameData.surprise_target_index(seed, date, defs.size())]
 		row["loc_ids"] = [loc["id"]]
 		row["description"] += " Zona: %s." % loc["name"]

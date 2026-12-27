@@ -1,21 +1,22 @@
 extends RefCounted
 
-# Cache della sola geometria, INDIPENDENTE PER MONDO (issue #62): tutti i
-# seed dello stesso mondo usano lo stesso layout. Le distanze contano gli
-# archi stradali tra le due celle d'accesso, senza i segmenti fuori strada
-# (dal centro del lotto/pad alla cella). Cache separate: passare da v2 a v3
-# e tornare a v2 non corrompe le distanze di nessuno dei due mondi.
-static var _distances_by_world: Dictionary = {}
+# Cache della sola geometria: un layout per mondo fisso, uno per seme
+# nel mondo v4. Due livelli conservano il seme intero senza troncamenti.
+# Le distanze contano gli archi stradali tra le celle d'accesso, senza
+# i segmenti fuori strada (dal punto d'accesso alla cella).
+static var _distances_by_world: Dictionary[int, Dictionary] = {}
 
 
-static func distance(world_version: int, site_id: String, location_id: String) -> int:
+static func distance(world_version: int, site_id: String, location_id: String, seed_value := 0) -> int:
 	# Solo i mondi espansi hanno sede su strada: v1 => -1 (come prima).
 	if not GameData.is_expanded_world(world_version):
 		return -1
-	if not _distances_by_world.has(world_version):
+	var layout_seed := seed_value if world_version == GameData.PROCEDURAL_CITY_WORLD else 0
+	var by_seed: Dictionary = _distances_by_world.get_or_add(world_version, {})
+	if not by_seed.has(layout_seed):
 		var map_script: Script = load("res://src/map/MapData.gd")
-		_distances_by_world[world_version] = build_distances(map_script.generate_layout(0, world_version))
-	var row: Dictionary = _distances_by_world[world_version].get(site_id, {})
+		by_seed[layout_seed] = build_distances(map_script.generate_layout(layout_seed, world_version))
+	var row: Dictionary = by_seed[layout_seed].get(site_id, {})
 	return int(row.get(location_id, -1))
 
 
@@ -28,8 +29,8 @@ static func build_distances(layout: Dictionary) -> Dictionary:
 		accesses[district["id"]] = RoutePlanner.nearest_road_cell(pad.get_center(), cells)
 	var out := {}
 	for site in layout.get("hq_sites", []):
-		var rect: Rect2 = site["rect"]
-		var start := RoutePlanner.nearest_road_cell(rect.get_center(), cells)
+		var access: Vector2 = map_script.hq_access_point_in(layout, site)
+		var start := RoutePlanner.nearest_road_cell(access, cells)
 		var steps := _bfs(cells, start)
 		var row := {}
 		for id in accesses:

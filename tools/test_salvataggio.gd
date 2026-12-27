@@ -648,8 +648,8 @@ func _test_manuale_legacy() -> void:
 		parsed["hq_vehicles"] = 2
 		parsed["hq_staff"] = 1
 		# Schema 1 con sede è una forma valida solo nel mondo 2 (gli snapshot
-		# v3 sono sempre schema 2, vedi SaveSystem). start_new_game ora produce
-		# v3, quindi la fixture fissa esplicitamente il mondo espanso corrente.
+		# v3/v4 usano lo schema 2 per le sedi, vedi SaveSystem). La fixture
+		# fissa esplicitamente il mondo v2 per conservare la migrazione storica.
 		parsed["world_version"] = GameData.CURRENT_WORLD
 		# Anche il recupero del manuale dal backup valida e normalizza
 		# prima di copiare sullo slot automatico.

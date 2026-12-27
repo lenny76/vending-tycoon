@@ -121,10 +121,12 @@ const V3_LOCATIONS := [
 ]
 
 const LEGACY_WORLD := 1
+# Mondo delle fixture (_reset_state), non quello delle nuove partite.
 const CURRENT_WORLD := 2
-# Mondo più recente con dati completi (issue #62): le NUOVE partite usano
-# LATEST_WORLD; i mondi 1/2 restano validi per salvataggi e fixture.
-const LATEST_WORLD := 3
+const FIXED_CITY_WORLD := 3
+const PROCEDURAL_CITY_WORLD := 4
+# Le nuove partite usano v4 (issue #73); i salvataggi mantengono il loro mondo.
+const LATEST_WORLD := PROCEDURAL_CITY_WORLD
 const CITY_EVENTS := {
 	"heatwave": {"name": "Ondata di calore", "description": "Più richiesta di bevande fresche, meno di caffè, panini e snack.",
 		"effects": {"product_mult": {"water": 1.25, "soda": 1.25, "energy": 1.25,
@@ -378,32 +380,36 @@ static var _hq_catalog_cache: Dictionary = {}
 
 # I mondi "espansi" hanno lotti sede, magazzino e consegne su strada (v2+).
 static func is_expanded_world(world: int) -> bool:
-	return world == CURRENT_WORLD or world == LATEST_WORLD
+	return world == CURRENT_WORLD or uses_v3_catalog(world)
+
+
+static func uses_v3_catalog(world: int) -> bool:
+	return world == FIXED_CITY_WORLD or world == PROCEDURAL_CITY_WORLD
 
 
 # Catalogo locazioni del mondo: 1 => LOCATIONS (6), 2 => +EXPANDED (48),
-# 3 => +V3 (72). Mondo ignoto => LOCATIONS (fallback conservativo v1).
+# 3/4 => +V3 (72). Mondo ignoto => LOCATIONS (fallback conservativo v1).
 static func locations_for_world(world: int) -> Array:
 	if _locations_by_world.has(world):
 		return _locations_by_world[world]
 	var defs: Array = LOCATIONS
 	if world == CURRENT_WORLD:
 		defs = LOCATIONS + EXPANDED_LOCATIONS
-	elif world == LATEST_WORLD:
+	elif uses_v3_catalog(world):
 		defs = LOCATIONS + EXPANDED_LOCATIONS + V3_LOCATIONS
 	_locations_by_world[world] = defs
 	return defs
 
 
 # Catalogo lotti sede del mondo, in ordine di catalogo: v1 => vuoto (nessun
-# lotto sede), v2 => HQ_SITES (8), v3 => HQ_SITES + HQ_SITES_V3_NEW (12).
+# lotto sede), v2 => HQ_SITES (8), v3/v4 => HQ_SITES + HQ_SITES_V3_NEW (12).
 static func hq_sites_for_world(world: int) -> Dictionary:
 	if _hq_catalog_cache.has(world):
 		return _hq_catalog_cache[world]
 	var catalog: Dictionary = {}
 	if world == CURRENT_WORLD:
 		catalog = HQ_SITES
-	elif world == LATEST_WORLD:
+	elif uses_v3_catalog(world):
 		catalog = HQ_SITES.merged(HQ_SITES_V3_NEW)
 	_hq_catalog_cache[world] = catalog
 	return catalog

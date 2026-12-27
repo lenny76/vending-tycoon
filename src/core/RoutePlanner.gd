@@ -1,13 +1,14 @@
 class_name RoutePlanner
 extends RefCounted
 
-# Costruisce un config per DeliveryTrial a partire dalla mappa reale (layout v1/v2)
+# Costruisce un config per DeliveryTrial a partire dal layout attivo della mappa
 # e dallo stato partita. Modulo puro/deterministico: nessun nodo, nessun autoload.
 #
 # Contratto API:
 #   static func build_config(layout: Dictionary, game: Node, options: Dictionary = {}) -> Dictionary
 #     -> config passabile a DeliveryTrial.new(config)
 #     -> oppure {"error": "messaggio in italiano"} se manca sede / nessun cliente servibile
+#   layout: quello della partita, generato con game.seed e game.world_version.
 #   options: start, end, load (capacita' totale veicoli; se omesso usa vehicle_capacity),
 #            priority, site_id (obbligatorio se si possiedono più sedi).
 #
@@ -25,8 +26,8 @@ extends RefCounted
 #
 # Grafo stradale: celle tile 4-connesse ricavate da layout["roads"] (Rect2 in tile).
 # Nodo cella = "x,y", peso arco = 1 tile. Depot/cliente agganciati al nodo strada
-# piu' vicino al loro punto di accesso (centro pad distretto per i clienti, centro
-# rect lotto sede per il depot). La distanza tile viene convertita in minuti/km con
+# piu' vicino al loro punto di accesso (centro pad per i clienti, fronte del
+# lotto per le sedi v4, centro del lotto prima di v4). Le distanze in tile usano
 # costanti esplicite (mappa 128x80 = citta' compatta, ~1 tile = 45 m).
 const MIN_PER_TILE := 0.45
 const KM_PER_TILE := 0.045
@@ -67,7 +68,8 @@ static func build_config(layout: Dictionary, game: Node, options: Dictionary = {
 	if typeof(layout) != TYPE_DICTIONARY:
 		return {"error": "Mappa non disponibile."}
 	var hq_sites: Array = layout.get("hq_sites", [])
-	var hq_rect := _hq_rect(hq_site_id, hq_sites)
+	var hq_site := _hq_site(hq_site_id, hq_sites)
+	var hq_rect: Rect2 = hq_site.get("rect", Rect2())
 	if hq_rect.size == Vector2.ZERO:
 		return {"error": "Sede '%s' non presente nella mappa corrente." % hq_site_id}
 
@@ -75,7 +77,7 @@ static func build_config(layout: Dictionary, game: Node, options: Dictionary = {
 	if road_graph["nodes"].is_empty():
 		return {"error": "La mappa non contiene strade utilizzabili."}
 
-	var depot_point := _rect_center(hq_rect)
+	var depot_point := MapData.hq_access_point_in(layout, hq_site)
 	var depot_node := _attach_point(hq_site_id, depot_point, road_graph)
 	if depot_node.is_empty():
 		return {"error": "La sede non e' collegata alla rete stradale."}
@@ -133,14 +135,14 @@ static func build_config(layout: Dictionary, game: Node, options: Dictionary = {
 	return config
 
 
-static func _hq_rect(site_id: String, hq_sites: Array) -> Rect2:
+static func _hq_site(site_id: String, hq_sites: Array) -> Dictionary:
 	for item in hq_sites:
 		if typeof(item) != TYPE_DICTIONARY:
 			continue
 		var site: Dictionary = item
 		if String(site.get("id", "")) == site_id and typeof(site.get("rect", null)) == TYPE_RECT2:
-			return site["rect"]
-	return Rect2()
+			return site
+	return {}
 
 
 static func _client_from_location(loc: Dictionary, layout: Dictionary, road_graph: Dictionary, used_nodes: Dictionary, mods: Dictionary = {}) -> Dictionary:
@@ -314,7 +316,7 @@ static func _attach_point(id: String, point: Vector2, road_graph: Dictionary, us
 	if used_nodes.has(node_id):
 		# non dovrebbe accadere: id unici per costruzione
 		node_id = "%s@%s" % [id, best_key]
-	# Arco di accesso: distanza euclidea in tile dal centro pad al centro cella strada.
+	# Arco di accesso: distanza euclidea in tile dal punto al centro della cella strada.
 	var best_xy := _parse_cell(best_key)
 	var road_center := Vector2(float(best_xy.x) + 0.5, float(best_xy.y) + 0.5)
 	var dist_tiles := point.distance_to(road_center)

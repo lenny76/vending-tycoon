@@ -123,7 +123,7 @@ static func _warnings(game: STATE, sedi: Array, rete: Dictionary, consegne: Dict
 	var avvisi := []
 	if game.bankrupt:
 		avvisi.append(_warning("bancarotta", "errore", "La partita è in bancarotta."))
-	if game.world_version not in [DATA.LEGACY_WORLD, DATA.CURRENT_WORLD, DATA.LATEST_WORLD] \
+	if (game.world_version != DATA.LEGACY_WORLD and not DATA.is_expanded_world(game.world_version)) \
 			or sedi.size() != game.hq_sites.size():
 		avvisi.append(_warning("mondo_incoerente", "errore", "Il mondo o le sedi non corrispondono al catalogo."))
 	if sedi.is_empty():

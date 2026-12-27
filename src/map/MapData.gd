@@ -455,12 +455,15 @@ static func district_by_id(id: String) -> Dictionary:
 #  - 2 => città espansa 128×152 a geometria fissa (vedi expanded_layout): il
 #         seme non ne varia la geometria, solo i cosmetici gestiti da CityMap;
 #  - 3 => world v3 192×232 a geometria fissa (vedi expanded_v3_layout, issue
-#         #62): come v2 il seme non ne varia la geometria.
+#         #62): come v2 il seme non ne varia la geometria;
+#  - 4 => stessa griglia e cataloghi di v3, geometria procedurale (issue #73).
 static func layout_for_seed(s: int, world_version: int = 1) -> Dictionary:
 	if int(world_version) == 2:
 		return expanded_layout()
 	if int(world_version) == 3:
 		return expanded_v3_layout()
+	if int(world_version) == 4:
+		return expanded_v4_layout(s)
 	if s == 0:
 		return legacy_layout()
 	var rng := RandomNumberGenerator.new()
@@ -660,6 +663,127 @@ static func expanded_v3_layout() -> Dictionary:
 	}
 
 
+# --- World v4: isolati con fronti indipendenti (issue #73) -----------------------
+
+const V4_BAND_MIN := 25
+const V4_SIDE_DEPTH := 10
+const V4_FRONT_DEPTH := 9
+enum V4Front { TOP, BOTTOM, LEFT, RIGHT }
+
+
+static func expanded_v4_layout(seed: int) -> Dictionary:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed
+	var river := Rect2(0, rng.randi_range(81, 89), GRID_W3, rng.randi_range(5, 10))
+	var roads: Array = []
+	var bridges: Array = []
+	var fronts: Array[Vector4i] = []
+	var blocks: Array = []
+	var bridge_count := rng.randi_range(2, 3)
+	var left := 0
+	for i in range(bridge_count):
+		var x := floori(float((i + 1) * GRID_W3) / (bridge_count + 1)) - 1 + rng.randi_range(-2, 2)
+		bridges.append(Rect2(x, 0, 2, GRID_H3))
+	roads.append_array(bridges)
+	for i in range(bridge_count + 1):
+		var right := GRID_W3
+		if i < bridge_count:
+			right = int(bridges[i].position.x)
+		# Tagli indipendenti per colonna e sponda: niente arterie orizzontali
+		# obbligatorie a tutta larghezza e niente fasce comuni alle colonne.
+		_v4_bank(left, right, 0, int(river.position.y), rng.randi_range(2, 3), rng, roads, fronts, blocks)
+		var south_bands := 5 if bridge_count == 2 else rng.randi_range(4, 5)
+		_v4_bank(left, right, int(river.end.y), GRID_H3, south_bands, rng, roads, fronts, blocks)
+		left = right + 2
+
+	# Due fronti per orientamento per isolato, almeno 84 fronti, ognuno
+	# indipendente e capace di ospitare qualunque contratto v3 o una sede.
+	_shuffle(fronts, rng)
+	var districts: Array = []
+	for d: Dictionary in DISTRICTS_V2 + DISTRICTS_V3_NEW:
+		var id := String(d["id"])
+		var ref := _district_v3_ref(id)
+		var front: Vector4i = fronts.pop_back()
+		var horizontal := front.w <= V4Front.BOTTOM
+		var capacity := int(GameData.location_def(id)["max_machines"])
+		var min_length := maxi(5, (3 if horizontal else 2) * capacity)
+		var length := rng.randi_range(min_length, mini(front.z - front.y, min_length + 4))
+		var depth := rng.randi_range(5, V4_FRONT_DEPTH if horizontal else V4_SIDE_DEPTH)
+		var rect := _v4_front_rect(front, length, depth, rng)
+		districts.append({"id": id, "name": ref["name"], "color": ref["color"], "rect": rect})
+	var hq_sites: Array = []
+	for site: Dictionary in HQ_SITES_V2 + HQ_SITES_V3_NEW:
+		var front: Vector4i = fronts.pop_back()
+		# Cambia la misura lungo/contro strada, non il lotto sede 10×6.
+		var rect := _v4_front_rect(front, 10, 6, rng) if front.w <= V4Front.BOTTOM \
+				else _v4_front_rect(front, 6, 10, rng)
+		hq_sites.append({"id": site["id"], "name": site["name"], "rect": rect})
+	return {
+		"roads": roads, "districts": districts, "river": river, "bridges": bridges,
+		"blocks": blocks, "hq_sites": hq_sites,
+		"grid_w": GRID_W3, "grid_h": GRID_H3, "world_w": WORLD_W3, "world_h": WORLD_H3,
+		"world_version": 4,
+	}
+
+
+static func _v4_bank(left: int, right: int, top: int, bottom: int, bands: int,
+		rng: RandomNumberGenerator, roads: Array, fronts: Array[Vector4i], blocks: Array) -> void:
+	# Distribuisce lo spazio sopravanzo in modo irregolare tra gli isolati,
+	# mantenendo sempre 25 tile libere per isolato più 2 per ogni strada.
+	var slack := bottom - top - bands * V4_BAND_MIN - (bands - 1) * 2
+	var cuts: Array[int] = [0, slack]
+	for i in range(bands - 1):
+		cuts.append(rng.randi_range(0, slack))
+	cuts.sort()
+	var y := top
+	for i in range(bands):
+		var end := y + V4_BAND_MIN + cuts[i + 1] - cuts[i]
+		if i < bands - 1:
+			# Penetra di 1 tile negli assi verticali per formare gli incroci.
+			var start_x := maxi(0, left - 1)
+			var end_x := mini(GRID_W3, right + 1)
+			roads.append(Rect2(start_x, end, end_x - start_x, 2))
+		var left_side := right == GRID_W3 or (left > 0 and rng.randi_range(0, 1) == 0)
+		var middle := (y + end) >> 1
+		var side := left if left_side else right
+		var direction := V4Front.LEFT if left_side else V4Front.RIGHT
+		# Fronti: (coordinata fissa, inizio, fine esclusa, lato).
+		fronts.append(Vector4i(side, y + 1, middle - 2, direction))
+		fronts.append(Vector4i(side, middle + 2, end - 1, direction))
+		if i == 0 or rng.randi_range(0, 2) != 0:
+			var length := rng.randi_range(4, V4_SIDE_DEPTH)
+			var alley_x := side - 1 if left_side else side - length
+			roads.append(Rect2(alley_x, middle - 1, length + 1, 2))
+		# I due fronti orizzontali hanno ciascuno il proprio intervallo x,
+		# distante dal settore verticale e dall'altro asse della colonna.
+		var x0 := left + (V4_SIDE_DEPTH + 1 if left_side else 1)
+		var x1 := right - (1 if left_side else V4_SIDE_DEPTH + 1)
+		var mid_x := (x0 + x1) >> 1
+		for span: Vector2i in [Vector2i(x0, mid_x), Vector2i(mid_x + 1, x1)]:
+			var from_top := i > 0 and (i == bands - 1 or rng.randi_range(0, 1) == 0)
+			var edge := V4Front.TOP if from_top else V4Front.BOTTOM
+			fronts.append(Vector4i(y if from_top else end, span.x, span.y, edge))
+			# Tessuto decorativo dietro ogni possibile lotto: non può
+			# occupare né vicoli né altri fronti.
+			if span.x == x0 or rng.randi_range(0, 3) != 0:
+				var bw := rng.randi_range(4, mini(11, span.y - span.x))
+				var bh := rng.randi_range(4, 9)
+				var bx := rng.randi_range(span.x, span.y - bw)
+				var by := rng.randi_range(y + (V4_FRONT_DEPTH + 1 if from_top else 1),
+						end - bh - (1 if from_top else V4_FRONT_DEPTH + 1))
+				blocks.append(Rect2(bx, by, bw, bh))
+		y = end + 2
+
+
+static func _v4_front_rect(front: Vector4i, length: int, depth: int, rng: RandomNumberGenerator) -> Rect2:
+	var start := rng.randi_range(front.y, front.z - length)
+	match front.w:
+		V4Front.TOP: return Rect2(start, front.x, length, depth)
+		V4Front.BOTTOM: return Rect2(start, front.x - depth, length, depth)
+		V4Front.LEFT: return Rect2(front.x, start, depth, length)
+		_: return Rect2(front.x - depth, start, depth, length)
+
+
 # Rettangolo di una voce v2 traslato nella regione v3 (offset OVEST V3_OX).
 static func _shift_v3_rect(r: Rect2) -> Rect2:
 	var out: Rect2 = r
@@ -765,6 +889,25 @@ static func pad_for_in(layout: Dictionary, district: Dictionary) -> Rect2:
 		return Rect2()
 	var roads: Array = layout.get("roads", [])
 	return _pad_for_rect(district["rect"], roads)
+
+
+# Nei mondi storici il deposito si aggancia dal centro del lotto. In v4
+# usa invece il centro del bordo rivolto al pad, come l'ingresso di CityMap.
+static func hq_access_point_in(layout: Dictionary, site: Dictionary) -> Vector2:
+	var lot: Rect2 = site["rect"]
+	var center := lot.get_center()
+	if int(layout.get("world_version", 1)) < 4:
+		return center
+	var pad := pad_for_in(layout, site)
+	if not pad.has_area():
+		return center
+	var delta := pad.get_center() - center
+	var face: Vector2
+	if absf(delta.x) > absf(delta.y):
+		face = Vector2.RIGHT if delta.x > 0.0 else Vector2.LEFT
+	else:
+		face = Vector2.DOWN if delta.y > 0.0 else Vector2.UP
+	return center + lot.size * face * 0.5
 
 
 # Posto della macchina sul layout predefinito (ROADS). Equivale a
@@ -921,6 +1064,8 @@ static func layout_errors(layout: Dictionary) -> Array:
 		return _layout_errors_v2(layout)
 	if typeof(layout) == TYPE_DICTIONARY and int(layout.get("world_version", 1)) == 3:
 		return _layout_errors_v3(layout)
+	if typeof(layout) == TYPE_DICTIONARY and int(layout.get("world_version", 1)) == 4:
+		return _layout_errors_v4(layout)
 	var errors: Array = []
 	if typeof(layout) != TYPE_DICTIONARY:
 		errors.append("layout: non è un Dictionary")
@@ -1746,3 +1891,189 @@ static func _layout_errors_v3(layout: Dictionary) -> Array:
 # il JSON può restituire entrambi, come in SaveSystem._is_int).
 static func _is_tile_int(v: Vector2) -> bool:
 	return is_equal_approx(v.x, floorf(v.x)) and is_equal_approx(v.y, floorf(v.y))
+
+
+static func _layout_errors_v4(layout: Dictionary) -> Array:
+	var errors: Array = []
+	var dimensions := {"grid_w": GRID_W3, "grid_h": GRID_H3,
+			"world_w": WORLD_W3, "world_h": WORLD_H3, "world_version": 4}
+	for key in dimensions:
+		if layout.get(key) != dimensions[key]:
+			errors.append("layout: '%s' deve valere %d" % [key, dimensions[key]])
+	for key in ["roads", "bridges", "districts", "hq_sites", "blocks"]:
+		if typeof(layout.get(key)) != TYPE_ARRAY:
+			errors.append("layout: manca '%s' (Array)" % key)
+	if not errors.is_empty():
+		return errors
+
+	var rv: Variant = layout.get("river")
+	if not _v4_grid_rect(rv):
+		return ["fiume: rettangolo intero atteso dentro la griglia"]
+	var river: Rect2 = rv
+	if river.position.x != 0 or river.size.x != GRID_W3 \
+			or river.position.y <= 0 or river.end.y >= GRID_H3:
+		errors.append("fiume: atteso a tutta larghezza con due sponde")
+	var roads: Array = layout["roads"]
+	if roads.is_empty():
+		return errors + ["strade: rete vuota"]
+	var has_alley := false
+	for r in roads:
+		if not _v4_grid_rect(r) or minf(r.size.x, r.size.y) != 2 or maxf(r.size.x, r.size.y) < 4:
+			return errors + ["strade: rettangoli assiali interi, larghi 2 e lunghi almeno 4 tile"]
+		has_alley = has_alley or (maxf(r.size.x, r.size.y) <= V4_SIDE_DEPTH + 1)
+	if not has_alley:
+		errors.append("strade: manca un vicolo")
+	var bridges: Array = layout["bridges"]
+	var bridge_seen := {}
+	if bridges.size() < 2:
+		errors.append("ponti: attesi almeno due assi verticali")
+	for b in bridges:
+		if typeof(b) != TYPE_RECT2 or not roads.has(b) or b.size.x != 2 \
+				or b.position.y >= river.position.y or b.end.y <= river.end.y or bridge_seen.has(b):
+			errors.append("ponti: asse verticale duplicato o non attraversa entrambe le sponde")
+		else:
+			bridge_seen[b] = true
+	for i in range(roads.size()):
+		var r: Rect2 = roads[i]
+		if r.intersects(river) and not bridge_seen.has(r):
+			errors.append("strada %d: nel fiume senza ponte" % i)
+		for j in range(i):
+			var other: Rect2 = roads[j]
+			if (r.size.x == 2) == (other.size.x == 2) and r.intersects(other):
+				errors.append("strade %d e %d: assi paralleli sovrapposti" % [i, j])
+	if not _v4_roads_connected(roads):
+		errors.append("strade: rete non connessa")
+
+	var occupied := roads.duplicate()
+	occupied.append(river)
+	var orientations := {}
+	for key in ["districts", "hq_sites"]:
+		var districts: bool = key == "districts"
+		var entries: Array = layout[key]
+		var expected := DISTRICTS_V2.size() + DISTRICTS_V3_NEW.size() if districts \
+				else HQ_SITES_V2.size() + HQ_SITES_V3_NEW.size()
+		if entries.size() != expected:
+			errors.append("%s: attesi %d lotti" % [key, expected])
+		var seen := {}
+		for entry in entries:
+			if typeof(entry) != TYPE_DICTIONARY or typeof(entry.get("id")) != TYPE_STRING:
+				errors.append("%s: voce senza id" % key)
+				continue
+			var id: String = entry["id"]
+			var ref := _district_v3_ref(id) if districts else _hq_site_v3_ref(id)
+			if ref.is_empty() or seen.has(id):
+				errors.append("%s: id sconosciuto o duplicato '%s'" % [key, id])
+			else:
+				if entry.get("name") != ref["name"] or (districts and entry.get("color") != ref["color"]):
+					errors.append("%s '%s': nome o colore diverso dal catalogo" % [key, id])
+				seen[id] = true
+			var raw: Variant = entry.get("rect")
+			if not _v4_grid_rect(raw):
+				errors.append("%s '%s': rettangolo non intero o fuori griglia" % [key, id])
+				continue
+			var r: Rect2 = raw
+			var label := "%s '%s'" % [key, id]
+			_v4_register_rect(r, occupied, label, errors)
+			if (districts and minf(r.size.x, r.size.y) < 4) or (not districts and r.size != Vector2(10, 6)):
+				errors.append("%s: dimensioni lotto non valide" % label)
+				continue
+			var front := _v4_access_road(r, roads)
+			if not front.has_area():
+				errors.append("%s: fronte stradale assente o ambiguo" % label)
+				continue
+			if districts:
+				orientations[front.size.x == 2] = true
+				var capacity := int(GameData.location_def(id).get("max_machines", 0))
+				var slots := max_slots_for_in(layout, entry)
+				if capacity < 1 or slots < capacity:
+					errors.append("%s: slot fisici insufficienti per il contratto" % label)
+				if not _v4_valid_pads(layout, entry, r, front, slots):
+					errors.append("%s: pad non validi" % label)
+	if orientations.size() != 2:
+		errors.append("quartieri: servono fronti sia orizzontali sia verticali")
+
+	var blocks: Array = layout["blocks"]
+	if blocks.is_empty():
+		errors.append("blocchi: lista vuota")
+	for i in range(blocks.size()):
+		if not _v4_grid_rect(blocks[i]):
+			errors.append("blocco %d: rettangolo non intero o fuori griglia" % i)
+		else:
+			_v4_register_rect(blocks[i], occupied, "blocco %d" % i, errors)
+	return errors
+
+
+static func _v4_grid_rect(value: Variant) -> bool:
+	if typeof(value) != TYPE_RECT2:
+		return false
+	var r: Rect2 = value
+	return r.has_area() and Rect2(0, 0, GRID_W3, GRID_H3).encloses(r) \
+			and r.position == r.position.floor() and r.size == r.size.floor()
+
+
+static func _v4_register_rect(r: Rect2, occupied: Array, label: String, errors: Array) -> void:
+	for other: Rect2 in occupied:
+		if r.intersects(other):
+			errors.append("%s: sovrapposto a un altro elemento della mappa" % label)
+			break
+	occupied.append(r)
+
+
+static func _v4_access_road(r: Rect2, roads: Array) -> Rect2:
+	var found := Rect2()
+	var best := INF
+	var tied := false
+	for road: Rect2 in roads:
+		var distance := _rect_distance(r, road)
+		if distance < best:
+			found = road
+			best = distance
+			tied = false
+		elif distance == best:
+			tied = true
+	if best > ADJACENT_MAX or tied:
+		return Rect2()
+	# Non basta sfiorare la strada con un angolo: serve un fronte reale.
+	if found.size.x == 2 and minf(found.end.y, r.end.y) <= maxf(found.position.y, r.position.y):
+		return Rect2()
+	if found.size.y == 2 and minf(found.end.x, r.end.x) <= maxf(found.position.x, r.position.x):
+		return Rect2()
+	return found
+
+
+static func _v4_valid_pads(layout: Dictionary, entry: Dictionary, r: Rect2, front: Rect2, slots: int) -> bool:
+	var pad := pad_for_in(layout, entry)
+	if pad.size != Vector2(3, 2) or not r.encloses(pad) or _rect_distance(pad, front) > ADJACENT_MAX:
+		return false
+	var pads := pads_for_in(layout, entry, slots)
+	if pads.size() != slots:
+		return false
+	for i in range(pads.size()):
+		var slot: Rect2 = pads[i]
+		if slot.size != Vector2(3, 2) or not r.encloses(slot) or _rect_distance(slot, front) > ADJACENT_MAX:
+			return false
+		for j in range(i):
+			if slot.intersects(pads[j]):
+				return false
+	return true
+
+
+# Equivalente al BFS sulle tile: ogni rettangolo intero è connesso; un arco
+# esiste solo con almeno una cella in comune o un contatto lungo un lato.
+static func _v4_roads_connected(roads: Array) -> bool:
+	var queue: Array[int] = [0]
+	var visited := {0: true}
+	var head := 0
+	while head < queue.size():
+		var r: Rect2 = roads[queue[head]]
+		head += 1
+		for i in range(roads.size()):
+			if visited.has(i):
+				continue
+			var other: Rect2 = roads[i]
+			var x := minf(r.end.x, other.end.x) - maxf(r.position.x, other.position.x)
+			var y := minf(r.end.y, other.end.y) - maxf(r.position.y, other.position.y)
+			if (x > 0 and y >= 0) or (y > 0 and x >= 0):
+				visited[i] = true
+				queue.append(i)
+	return visited.size() == roads.size()

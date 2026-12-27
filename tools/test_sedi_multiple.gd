@@ -365,9 +365,10 @@ func _test_world_v3() -> void:
 	_check(g.hq_offer("hq_nord").is_empty(), "v2: hq_nord fuori dal catalogo")
 	_check(g.hq_road_distance(CENTER, "station") == 53 and g.hq_road_distance(SOUTH, "convention") == 2,
 		"ancore v2 invariate: centro→stazione 53, sud A→convention 2")
-	# Nuova partita: mondo v3 con 72 locazioni.
-	_check(g.start_new_game(55) == OK, "v3: nuova partita avviata")
-	_check(g.world_version == GameData.LATEST_WORLD and g.locations.size() == 72, "v3: mondo 3 con 72 locazioni")
+	# Fixture storica esplicita: le nuove partite ora sono v4.
+	g.world_version = GameData.FIXED_CITY_WORLD
+	g._init_locations()
+	_check(g.world_version == 3 and g.locations.size() == 72, "v3: mondo 3 con 72 locazioni")
 	var offer: Dictionary = g.hq_offer("hq_nord")
 	_check(not offer.is_empty() and String(offer["name"]) == "Lotto nord" \
 		and int(offer["level"]) == 0 and not bool(offer["owned"]),
@@ -393,13 +394,16 @@ func _test_world_v3() -> void:
 	# Intel su id v3 e round-trip completo.
 	_check(g.buy_market_intel("airport"), "v3: indagine di mercato su aeroporto (id v3)")
 	var snap: Dictionary = g._build_snapshot()
-	_check(SaveSystem.write_snapshot(snap) == OK, "v3: scrittura snapshot")
+	_check(SaveSystem.validate_snapshot(snap) == OK and SaveSystem.write_snapshot(snap) == OK,
+		"v3: snapshot valido e scritto su file")
 	var loaded := _game()
 	_check(loaded.load_saved_game() == OK and loaded.world_version == 3 and loaded.locations.size() == 72,
 		"v3: round-trip mondo e 72 locazioni")
 	_check(loaded.owned_hq_ids() == ["hq_lungofiume", "hq_sud_e"] \
 		and int(loaded.hq_offer("hq_lungofiume")["level"]) == 2, "v3: round-trip sedi e livello")
 	_check(loaded.has_market_intel("airport"), "v3: round-trip market intel su id v3")
+	_check(loaded.seed == 55 and MapData.generate_layout(loaded.seed, loaded.world_version) == MapData.expanded_v3_layout(),
+		"v3: il seme salvato non cambia la geometria fissa")
 	loaded.free()
 	# Normalizzazione: un array sedi riordinato nel file resta valido e viene
 	# riordinato in catalogo al load (stesso snapshot dopo il round-trip).
@@ -418,14 +422,14 @@ func _test_world_v3() -> void:
 	var legacy_v3: Dictionary = snap.duplicate(true)
 	legacy_v3["schema_version"] = 1
 	legacy_v3.erase("hq_sites")
-	legacy_v3["hq_site_id"] = "hq_lungofiume"
+	legacy_v3["hq_site_id"] = CENTER
 	_check(SaveSystem.validate_snapshot(legacy_v3) == ERR_FILE_CORRUPT, "schema 1 con sede su v3 rifiutato")
 	legacy_v3["hq_site_id"] = ""
 	_check(SaveSystem.validate_snapshot(legacy_v3) == OK, "schema 1 senza sede su v3 accettato")
 	# Rifiuti: mondo ignoto, lotto v3 in snapshot v2, intel v3 in snapshot v2.
 	var bad: Dictionary = snap.duplicate(true)
-	bad["world_version"] = 4
-	_check(SaveSystem.validate_snapshot(bad) == ERR_FILE_CORRUPT, "v3: world_version 4 rifiutato")
+	bad["world_version"] = 5
+	_check(SaveSystem.validate_snapshot(bad) == ERR_FILE_CORRUPT, "world_version 5 rifiutato")
 	bad["world_version"] = 0
 	_check(SaveSystem.validate_snapshot(bad) == ERR_FILE_CORRUPT, "v3: world_version 0 rifiutato")
 	var v2g := _game()
@@ -490,7 +494,8 @@ func _test_coverage() -> void:
 	g.free()
 	# World v3: nuovo lotto libero e livello trasferito.
 	var g3 := _game()
-	_check(g3.start_new_game(55) == OK, "copertura v3: nuova partita")
+	g3.world_version = GameData.FIXED_CITY_WORLD
+	g3._init_locations()
 	var prev: Dictionary = g3.hq_coverage("hq_nord", 1)
 	_check(not prev.is_empty() and not bool(prev["owned"]) and int(prev["level"]) == 1
 			and int(prev["radius"]) == 25 and int(prev["teams"]) == 0 and not bool(prev["no_teams"])

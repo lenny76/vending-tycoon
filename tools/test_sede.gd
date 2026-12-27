@@ -18,7 +18,7 @@ func _run() -> void:
 	_check(game.hq_offer("hq_centro").is_empty(), "nessuna sede acquistabile nella mappa storica")
 	app.seed_input.text = "12345"
 	app._start_new_game()
-	_check(game.world_version == 3, "nuova partita sulla città espansa v3")
+	_check(game.world_version == 4, "nuova partita sulla città procedurale v4")
 	var map = app.city_map
 	var camera = map.camera
 	var sites: Array = map._layout.get("hq_sites", [])

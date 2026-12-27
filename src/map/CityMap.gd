@@ -33,6 +33,7 @@ extends Node2D
 # ---------------------------------------------------------------------------
 
 signal machine_clicked(location_id: String)
+signal machine_slot_clicked(location_id: String, slot: int)
 signal district_clicked(location_id: String)
 signal hq_site_clicked(site_id: String)
 
@@ -631,11 +632,12 @@ var _hover: Dictionary = {}
 var _fit_done := false
 
 # Layout ATTIVO (v0.5.0/v0.8.0): MapData.layout_for_seed(game.seed, wv).
-# _layout_seed è la sentinella del cambio di layout (-1 = ancora non costruito);
-# _layout_wv la sentinella della versione del mondo.
+# Il layout vuoto distingue l'avvio da qualunque coppia seme/versione.
 var _layout: Dictionary = {}
 var _layout_seed := -1
 var _layout_wv := 1
+var _bridge_spans: Array[Rect2] = []
+var _district_visuals: Dictionary = {}
 var _street_crossings: Array[Rect2] = []
 var _street_zebras: Array[Vector3] = []
 var _street_props: Array[Vector4] = []
@@ -795,11 +797,17 @@ func _rebuild_layout() -> void:
 	var wv := 1
 	if game.get("world_version") != null:
 		wv = int(game.get("world_version"))
-	if s == _layout_seed and wv == _layout_wv:
+	if not _layout.is_empty() and s == _layout_seed and wv == _layout_wv:
 		return
 	_layout_seed = s
 	_layout_wv = wv
 	_layout = MapData.layout_for_seed(s, wv)
+	_bridge_spans.clear()
+	for road: Rect2 in _layout.get("bridges", []):
+		var span := bridge_span(_layout, road)
+		if span.has_area():
+			_bridge_spans.append(_tile_rect(span))
+	_clear_delivery_state()
 	fit_world_w = int(_layout.get("world_w", MapData.WORLD_W))
 	fit_world_h = int(_layout.get("world_h", MapData.WORLD_H))
 	_hover = {}
@@ -872,6 +880,7 @@ static func street_detail_plan(layout: Dictionary, seed_value: int) -> Dictionar
 	var traffic: Array[Vector4] = []
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_value ^ 0x46A119
+	var procedural := int(layout.get("world_version", 1)) >= 4
 	var river: Rect2 = layout.get("river", Rect2())
 	var river_px := Rect2(river.position * MapData.TILE, river.size * MapData.TILE)
 	for r: Rect2 in layout.get("roads", []):
@@ -905,8 +914,28 @@ static func street_detail_plan(layout: Dictionary, seed_value: int) -> Dictionar
 					zebras.append(Vector3(y.x, y.y, 1))
 			# Due teste ortogonali, sfalsate tra incroci e mai entrambe verdi.
 			var offset := rng.randf_range(0.0, 10.0)
-			signals.append(Vector3(mid.x - 26, mid.y + 13, offset))
-			signals.append(Vector3(mid.x - 13, mid.y + 26, offset + 5.0))
+			if procedural:
+				# Nei T il centro dell'intersezione non è quello dell'asse.
+				var x := v.position.x - 12.0 if h.position.x < v.position.x else v.end.x + 12.0
+				var hs := Vector2(x, h.end.y - 5.0)
+				var vs := Vector2(v.position.x + 5.0, h.end.y + 12.0)
+				if h.grow(-4.0).has_point(hs) and v.grow(-4.0).has_point(vs):
+					signals.append(Vector3(hs.x, hs.y, offset))
+					signals.append(Vector3(vs.x, vs.y, offset + 5.0))
+			else:
+				signals.append(Vector3(mid.x - 26, mid.y + 13, offset))
+				signals.append(Vector3(mid.x - 13, mid.y + 26, offset + 5.0))
+	var traffic_roads: Array[int] = []
+	if procedural:
+		for i in range(roads.size()):
+			if maxf(roads[i].size.x, roads[i].size.y) >= 16.0 * MapData.TILE:
+				traffic_roads.append(i)
+		for i in range(traffic_roads.size() - 1, 0, -1):
+			var other := rng.randi_range(0, i)
+			var swap := traffic_roads[other]
+			traffic_roads[other] = traffic_roads[i]
+			traffic_roads[i] = swap
+		traffic_roads.resize(mini(14, traffic_roads.size()))
 	for i in range(roads.size()):
 		var road := roads[i]
 		var along := Vector2.RIGHT if road.size.x > road.size.y else Vector2.DOWN
@@ -917,12 +946,7 @@ static func street_detail_plan(layout: Dictionary, seed_value: int) -> Dictionar
 		var index := 0
 		while dist < length - 26.0:
 			var center := start + along * dist
-			var free := not river_px.has_area() or not river_px.grow(18.0).has_point(center)
-			for cross in crossings:
-				if cross.grow(42.0).has_point(center):
-					free = false
-					break
-			if free:
+			if _street_clear(center, crossings, river_px):
 				var side := 1.0 if (index + i) % 2 == 0 else -1.0
 				var p := center + across * side * 13.0
 				var kind := StreetProp.LAMP
@@ -930,6 +954,9 @@ static func street_detail_plan(layout: Dictionary, seed_value: int) -> Dictionar
 					kind = StreetProp.SHELTER if along == Vector2.RIGHT else StreetProp.SIGN
 				elif index % 4 == 3:
 					kind = StreetProp.PLANTER
+				if procedural and kind == StreetProp.SHELTER and (
+						dist + 32.0 >= length or not _street_clear(center + along * 26.0, crossings, river_px)):
+					kind = StreetProp.LAMP
 				props.append(Vector4(p.x, p.y, along.angle(), kind))
 				if kind == StreetProp.SHELTER:
 					var lamp := p + along * 26.0
@@ -940,16 +967,25 @@ static func street_detail_plan(layout: Dictionary, seed_value: int) -> Dictionar
 				index += 1
 			dist += rng.randf_range(106.0, 145.0)
 		for dir in [-1.0, 1.0]:
-			if traffic.size() < 28:
+			if (i in traffic_roads if procedural else traffic.size() < 28):
 				traffic.append(Vector4(i, dir, rng.randf(), rng.randi_range(0, CAR_COLS.size() - 1)))
 		# Gruppo piccolo sulle arterie: stessa velocità nella medesima corsia,
 		# fase distinta per non sorpassare/sovrapporsi.
-		if along == Vector2.RIGHT and traffic.size() + 2 * (roads.size() - i) <= 28:
+		if not procedural and along == Vector2.RIGHT and traffic.size() + 2 * (roads.size() - i) <= 28:
 			var first := traffic[traffic.size() - 1]
 			traffic.append(Vector4(i, 1, fposmod(first.z + 0.47, 1.0), rng.randi_range(0, CAR_COLS.size() - 1)))
 			traffic.append(Vector4(i, -1, rng.randf(), -1)) # bici sul margine opposto
 	return {"crossings": crossings, "zebras": zebras, "signals": signals, "props": props,
 			"arrows": arrows, "traffic": traffic, "wet": wet}
+
+
+static func _street_clear(point: Vector2, crossings: Array[Rect2], river: Rect2) -> bool:
+	if river.has_area() and river.grow(18.0).has_point(point):
+		return false
+	for cross in crossings:
+		if cross.grow(42.0).has_point(point):
+			return false
+	return true
 
 
 static func signal_green(seconds: float, phase_offset: float) -> bool:
@@ -1006,6 +1042,7 @@ func _rebuild_city_details(seed_value: int) -> void:
 	_name_plates.clear()
 	_front_pads.clear()
 	_slot_pads.clear()
+	_district_visuals.clear()
 	_night_signs.clear()
 	_night_sign_colors.clear()
 	_sign_delays.clear()
@@ -1023,22 +1060,30 @@ func _rebuild_city_details(seed_value: int) -> void:
 				1, 3, SOFT_SHADOW)
 		var lot := _tile_rect(d["rect"])
 		var body := compact_footprint(lot, id) if _layout_wv >= 2 else lot.grow(-10.0)
+		if _layout_wv >= 4:
+			var visual := district_visual_v4(lot, _front_pads[id], pads, id)
+			_district_visuals[id] = visual
+			body = visual["body"]
 		var key := id.hash()
 		if id == "stadium":
-			_stadium_lot = lot
+			_stadium_lot = body if _layout_wv >= 4 else lot
 		if posmod(key, 3) == 0:
 			var p := Vector2(body.get_center().x, body.end.y - 4.0)
 			_heat_sources.append(Vector3(p.x, p.y, posmod(key, 101) / 101.0))
 		if id not in [&"park", &"stadium", &"swimming_pool", &"sports_center", &"water_park"]:
 			var p := body.get_center() + Vector2(-body.size.x * 0.13, body.size.y * 0.21)
+			if _layout_wv >= 4:
+				p.x = body.get_center().x - 9.5
 			_window_rows.append(Vector3(p.x, p.y, light_delay(key)))
 		if id == &"park":
-			var park := _park_center(lot)
+			var park := body.get_center() if _layout_wv >= 4 else _park_center(lot)
 			for i in range(6):
 				var p := park + Vector2(rng.randf_range(-18, 18), rng.randf_range(-12, 12))
+				if _layout_wv >= 4:
+					p = park + (p - park) * minf(1.0, body.size.x / 96.0)
 				_park_flights.append(Vector4(p.x, p.y, rng.randf_range(0, TAU), float(i)))
 		if id in NIGHT_SIGN_IDS:
-			_night_signs.append(body.get_center() + Vector2(body.size.x * 0.24, body.size.y * 0.24))
+			_night_signs.append(body.get_center() + body.size * (0.12 if _layout_wv >= 4 else 0.24))
 			_night_sign_colors.append(d["color"])
 			_sign_delays.append(light_delay(key))
 
@@ -1780,6 +1825,12 @@ func _handle_click(s: Vector2) -> void:
 	if loc.is_empty() or not bool(loc["unlocked"]) or bool(loc["concessione"]["scaduta"]):
 		district_clicked.emit(d["id"])
 	else:
+		if _layout_wv >= 4:
+			var pads: Array = _slot_pads[d["id"]]
+			for i in range(mini(pads.size(), _machines_of(loc).size())):
+				if pads[i].has_point(w):
+					machine_slot_clicked.emit(d["id"], i)
+					return
 		machine_clicked.emit(d["id"])
 
 
@@ -1910,6 +1961,8 @@ func _draw_urban_blocks(c: CanvasItem) -> void:
 		# World v3 (issue #62): zone con le proprie soglie (i blocchi v2
 		# traslati restano coerenti con block_zone_v2 in coordinate locali).
 		var zone := MapData.block_zone_v3(block) if _layout_wv >= 3 else MapData.block_zone_v2(block)
+		if _layout_wv >= 4:
+			zone = ["residential", "commercial", "industrial", "plaza"][rng.randi_range(0, 3)]
 		match zone:
 			"residential":
 				_block_residential(c, lot, rng)
@@ -1936,7 +1989,10 @@ func _block_residential(c: CanvasItem, lot: Rect2, rng: RandomNumberGenerator) -
 			c.draw_rect(yard, Color8(133, 167, 110), false, 1.0)
 			var house := yard.position + Vector2(yard.size.x * 0.46, minf(yard.size.y * 47.0 / 100.0, 42.0))
 			c.draw_line(house, Vector2(house.x, y), Color8(186, 181, 167), 4.0)
-			_draw_urban_tile(c, house, minf(59.0, yard.size.x * 0.92), rng.randi_range(0, 2))
+			var side := minf(59.0, yard.size.x * 0.92)
+			if _layout_wv >= 4:
+				side = minf(side, (house.y - yard.position.y) * 2.0)
+			_draw_urban_tile(c, house, side, rng.randi_range(0, 2))
 			_draw_tree(c, yard.position + Vector2(yard.size.x - 16.0, 8.0), 1.05)
 
 
@@ -2095,12 +2151,27 @@ func _draw_district(c: CanvasItem, d: Dictionary) -> void:
 	var lot := _tile_rect(d["rect"])
 	var col: Color = d["color"]
 	var id := String(d["id"])
+	var visual: Dictionary = _district_visuals.get(id, {})
+	if _layout_wv >= 4:
+		var rear: Rect2 = visual["rear"]
+		c.draw_rect(lot, MapData.COL["ground"].darkened(0.13))
+		c.draw_rect(rear, col.darkened(0.59))
+		c.draw_rect(lot.grow(-1), col.darkened(0.12), false, 2)
 	if id == "park":
-		_draw_park(c, lot)
+		if _layout_wv >= 4:
+			var park: Rect2 = visual["body"]
+			var scale := park.size.x / 104.0
+			c.draw_set_transform(park.get_center(), 0.0, Vector2.ONE * scale)
+			_draw_park(c, Rect2(-52, -64.48, 104, 104))
+			c.draw_set_transform(Vector2.ZERO)
+		else:
+			_draw_park(c, lot)
 		return
 	var bld := lot.grow(-10.0)
 	if _layout_wv >= 2:
 		bld = compact_footprint(lot, id)
+		if _layout_wv >= 4:
+			bld = visual["body"]
 		var neighborhood := NEIGHBORHOOD_FRAMES.has(id) or SOUTH_NEIGHBORHOOD_FRAMES.has(id) \
 				or V3_NEIGHBORHOOD_FRAMES.has(id)
 		var frame := int(NEIGHBORHOOD_FRAMES.get(id, SOUTH_NEIGHBORHOOD_FRAMES.get(id,
@@ -2119,7 +2190,8 @@ func _draw_district(c: CanvasItem, d: Dictionary) -> void:
 			var tint := v3_building_tint(id) if V3_NEIGHBORHOOD_FRAMES.has(id) \
 					or V3_BUILDING_FRAMES.has(id) else Color.WHITE
 			_draw_building_frame(c, _fit_building(bld), frame, tint, atlas)
-			if id != "stadium" and id != "swimming_pool" and id != "sports_center":
+			if id != "stadium" and id != "swimming_pool" and id != "sports_center" \
+					and (_layout_wv < 4 or bld.size.x >= 40.0):
 				_draw_roof_details(c, bld, id)
 			return
 	c.draw_rect(lot, col.darkened(0.62))
@@ -2148,7 +2220,8 @@ func _draw_district(c: CanvasItem, d: Dictionary) -> void:
 			c.draw_rect(Rect2(x, y, 4.0, 4.0), wc)
 			x += step
 		y += step
-	_draw_roof_details(c, bld, id)
+	if _layout_wv < 4 or bld.size.x >= 40.0:
+		_draw_roof_details(c, bld, id)
 
 
 # Coordinate in pixel mondo: area quasi quadrata, su pochi tile. I lotti
@@ -2164,6 +2237,46 @@ static func compact_footprint(lot: Rect2, id: String) -> Rect2:
 	var size := Vector2(side, side)
 	var center := lot.get_center() + Vector2(0, lot.size.y * 0.12)
 	return Rect2((center - size / 2.0).floor(), size)
+
+
+# Riserva l'intera fascia dei pad sul fronte, non solo il pad centrale.
+# Tutti gli elementi del retro condividono la stessa geometria in pixel.
+static func district_visual_v4(lot: Rect2, pad: Rect2, pads: Array, id: String) -> Dictionary:
+	var face := _road_face(lot, pad)
+	var rear := _lot_rear(lot, face, pad.size.dot(face.abs()))
+	var label_band := rear
+	if face.x != 0.0 and not pads.is_empty():
+		# Sui fronti verticali sfrutta la fascia libera sopra/sotto gli slot:
+		# può essere molto più larga del retro, soprattutto sui lotti da 5 tile.
+		var first: Rect2 = pads.front()
+		var last: Rect2 = pads.back()
+		if first.position.y - lot.position.y >= 28.0:
+			label_band = Rect2(lot.position, Vector2(lot.size.x, first.position.y - lot.position.y))
+		elif lot.end.y - last.end.y >= 28.0:
+			label_band = Rect2(lot.position.x, last.end.y, lot.size.x, lot.end.y - last.end.y)
+	var label := Rect2(label_band.position + Vector2(3, 3),
+			Vector2(label_band.size.x - 6, minf(40.0, label_band.size.y - 6.0)))
+	var buildable := rear.grow(-7)
+	# Il corpo può salire sotto l'insegna nei lotti bassi, ma non sotto i pad.
+	var max_side := 94.0 if id in ["park", "stadium", "station", "mall", "factory"] else 84.0
+	var side := floorf(minf(max_side, minf(buildable.size.x, buildable.size.y)))
+	var center := buildable.get_center()
+	center.y = minf(center.y + 10.0, buildable.end.y - side / 2.0)
+	var body := Rect2((center - Vector2.ONE * side / 2.0).floor(), Vector2.ONE * side)
+	return {"face": face, "rear": rear, "body": body, "label": label}
+
+
+static func _lot_rear(lot: Rect2, face: Vector2, depth: float) -> Rect2:
+	var rear := lot
+	if face.x != 0.0:
+		rear.size.x -= depth
+		if face == Vector2.LEFT:
+			rear.position.x += depth
+	else:
+		rear.size.y -= depth
+		if face == Vector2.UP:
+			rear.position.y += depth
+	return rear
 
 
 static func _fit_building(bounds: Rect2, max_width: float = 160.0) -> Rect2:
@@ -2200,7 +2313,7 @@ func _draw_site_yard(c: CanvasItem, body: Rect2, access: Vector2) -> void:
 # Direzioni verso la strada che serve il lotto (dove cade il pad): i
 # dettagli "rivolti alla strada" (pensiline, ingressi) si orientano così
 # su qualsiasi layout.
-func _road_face(lot: Rect2, pad: Rect2) -> Vector2:
+static func _road_face(lot: Rect2, pad: Rect2) -> Vector2:
 	var delta := pad.get_center() - lot.get_center()
 	if absf(delta.x) > absf(delta.y):
 		return Vector2.RIGHT if delta.x > 0.0 else Vector2.LEFT
@@ -2218,7 +2331,7 @@ func _draw_road(c: CanvasItem, r: Rect2) -> void:
 		c.draw_texture_rect(asp, rect, true)
 	else:
 		c.draw_rect(rect, MapData.COL["road"])
-	if _is_bridge(r):
+	if _layout_wv < 4 and _is_bridge(r):
 		_draw_bridge_rails(c, rect)
 	else:
 		if horizontal:
@@ -2236,6 +2349,10 @@ func _draw_road(c: CanvasItem, r: Rect2) -> void:
 			c.draw_rect(Rect2(rect.end.x - 1.0, rect.position.y, 1.0, rect.size.y),
 					MapData.COL["curb"])
 		_draw_sidewalk_seams(c, rect, horizontal)
+		if _layout_wv >= 4 and _is_bridge(r):
+			var span := bridge_span(_layout, r)
+			if span.has_area():
+				_draw_bridge_rails(c, _tile_rect(span))
 	if horizontal:
 		var y := rect.position.y + rect.size.y / 2.0
 		var x := rect.position.x + 6.0
@@ -2278,15 +2395,24 @@ func _is_bridge(road: Rect2) -> bool:
 	return false
 
 
+# Nel v4 "bridges" contiene gli assi, non il loro impalcato.
+static func bridge_span(layout: Dictionary, axis: Rect2) -> Rect2:
+	if not layout.get("bridges", []).has(axis):
+		return Rect2()
+	return axis.intersection(layout.get("river", Rect2())) \
+			if int(layout.get("world_version", 1)) >= 4 else axis
+
+
 # Guard-rail dei ponti (flat moderno): ringhiere chiare ai bordi della sede
 # stradale con montanti tonali, ombra morbida a sud-est per la profondità.
 func _draw_bridge_rails(c: CanvasItem, rect: Rect2) -> void:
 	var rail: Color = MapData.COL["sidewalk_light"]
 	var post: Color = MapData.COL["curb"]
 	var sh: Color = MapData.COL["shadow"]
-	c.draw_rect(Rect2(rect.end.x + 1.5, rect.position.y + 1.5, 2.0, rect.size.y),
+	var trim_shadow := 1.0 if _layout_wv >= 4 else 0.0
+	c.draw_rect(Rect2(rect.end.x + 1.5, rect.position.y + 1.5, 2.0, rect.size.y - 1.5 * trim_shadow),
 			Color(sh.r, sh.g, sh.b, 0.20))
-	c.draw_rect(Rect2(rect.end.x + 3.5, rect.position.y + 2, 5, rect.size.y),
+	c.draw_rect(Rect2(rect.end.x + 3.5, rect.position.y + 2, 5, rect.size.y - 2.0 * trim_shadow),
 		Color(sh, 0.13))
 	c.draw_rect(Rect2(rect.position.x, rect.position.y, 3.0, rect.size.y), rail)
 	c.draw_rect(Rect2(rect.end.x - 3.0, rect.position.y, 3.0, rect.size.y), rail)
@@ -2349,15 +2475,19 @@ func _draw_fx_content(c: CanvasItem) -> void:
 			_draw_district_status(c, d)
 	# Nomi dei quartieri + overlay blocco (insegne illuminate di notte), con
 	# LOD e anti-collisione (issue #62).
-	_draw_district_names(c, view)
+	if _layout_wv < 4:
+		_draw_district_names(c, view)
 	# Avvisi sopra gli overlay dei quartieri, vicino al distributore.
 	for d in _layout["districts"]:
 		if view.intersects(_tile_rect(d["rect"])):
 			_draw_machine_alert(c, d)
 	_draw_hq_fx(c)
+	if _layout_wv >= 4:
+		_draw_names_v4(c, camera_world_view())
 	# Hover
 	if not _hover.is_empty():
-		c.draw_rect(_tile_rect(_hover["rect"]), MapData.COL["highlight"], false, 3.0)
+		var lot := _tile_rect(_hover["rect"])
+		c.draw_rect(lot.grow(-2.0) if _layout_wv >= 4 else lot, MapData.COL["highlight"], false, 3.0)
 	# Furgone e percorso delle consegne (sempre visibile, anche a zoom città)
 	_draw_delivery(c)
 	# Furgone decorativo alla fermata delle consegne (solo cosmetico).
@@ -2568,6 +2698,9 @@ func _draw_park_flights(c: CanvasItem, view: Rect2) -> void:
 	for flight in _park_flights:
 		var t := _anim_time * (0.55 if flight.w < 3 else 1.2) + flight.z
 		var p := Vector2(flight.x, flight.y) + Vector2(cos(t) * 23, sin(t) * 12)
+		if _layout_wv >= 4:
+			var garden: Rect2 = _district_visuals["park"]["rear"]
+			p = p.clamp(garden.position + Vector2.ONE * 6.0, garden.end - Vector2.ONE * 6.0)
 		if not view.has_point(p):
 			continue
 		if flight.w < 3:
@@ -2595,7 +2728,8 @@ func _draw_water_shimmer(c: CanvasItem, view: Rect2) -> void:
 		var speed := 20.0 + phase * 24.0
 		var xx := fmod(sample.z * river.size.x + _walk_clock * speed, river.size.x - 16.0)
 		var p := Vector2(river.position.x + xx, yy)
-		if view.has_point(p):
+		var bounds := Rect2(p - Vector2.ONE, Vector2(12.0 + phase * 8.0, 3.0))
+		if view.has_point(p) and _water_effect_visible(bounds):
 			var shimmer := 0.23 + 0.16 * sin(_anim_time * 1.6 + i)
 			c.draw_line(p, p + Vector2(10.0 + phase * 8.0, 0), Color(col, shimmer), 2, true)
 	# Tessere animate del foglio acqua (issue #18): posizioni deterministiche
@@ -2607,10 +2741,19 @@ func _draw_water_shimmer(c: CanvasItem, view: Rect2) -> void:
 		var yy := lerpf(river.position.y, maxf(river.position.y, river.end.y - 16.0), sample.y)
 		var spd := 14.0 + ph * 18.0
 		var xx := fmod(sample.z * maxf(1.0, river.size.x - 16.0) + _anim_time * spd, maxf(1.0, river.size.x - 16.0))
-		if not view.has_point(Vector2(river.position.x + xx, yy)):
+		var bounds := Rect2(Vector2(river.position.x + xx, yy), WATER_FRAME_SIZE)
+		if not view.has_point(bounds.position) or not _water_effect_visible(bounds):
 			continue
 		var src := Rect2(Vector2(((frame + i) % 4) * WATER_FRAME_SIZE.x, 0), WATER_FRAME_SIZE)
-		c.draw_texture_rect_region(WATER_SHEET, Rect2(Vector2(river.position.x + xx, yy), WATER_FRAME_SIZE), src, Color(1, 1, 1, 0.85))
+		c.draw_texture_rect_region(WATER_SHEET, bounds, src, Color(1, 1, 1, 0.85))
+
+
+func _water_effect_visible(bounds: Rect2) -> bool:
+	if _layout_wv >= 4:
+		for span in _bridge_spans:
+			if span.grow(1.0).intersects(bounds):
+				return false
+	return true
 
 
 # Tinta serale del ciclo giorno/notte (issue #18): rettangolo scuro-su-blu
@@ -2664,6 +2807,8 @@ func _draw_concert(c: CanvasItem, night: float) -> void:
 	for i in range(CONCERT_COLORS.size()):
 		var phase := _anim_time * (0.62 + i * 0.09) + i * 1.8
 		var p := center + Vector2((i - 1) * _stadium_lot.size.x * 0.21, 6)
+		if _layout_wv >= 4:
+			p = p.clamp(_stadium_lot.position + Vector2.ONE * 9.0, _stadium_lot.end - Vector2.ONE * 9.0)
 		var heading := Vector2.UP.rotated((i - 1) * 0.64 + sin(phase) * 0.31)
 		var end := p + heading * (_stadium_lot.size.y * 0.43 + 54.0)
 		var edge := heading.orthogonal() * (12.0 + 5.0 * sin(phase * 0.67))
@@ -2672,6 +2817,11 @@ func _draw_concert(c: CanvasItem, night: float) -> void:
 		_beam_points[0] = p
 		_beam_points[1] = end + edge
 		_beam_points[2] = end - edge
+		if _layout_wv >= 4:
+			for j in [1, 2]:
+				_beam_points[j] = _beam_points[j].clamp(_stadium_lot.position, _stadium_lot.end)
+			if _beam_points[1].is_equal_approx(_beam_points[2]):
+				continue
 		_beam_colors[0] = Color(hue, pulse * 0.88)
 		_beam_colors[1] = Color(hue, pulse * 0.07)
 		_beam_colors[2] = _beam_colors[1]
@@ -2788,6 +2938,11 @@ func _draw_stop_van(c: CanvasItem) -> void:
 			continue
 		var pads: Array = MapData.pads_for_in(_layout, d, _max_machines_of(loc, machines))
 		var pad: Rect2 = _tile_rect(pads[0] if not pads.is_empty() else MapData.pad_for_in(_layout, d))
+		if _layout_wv >= 4:
+			var face: Vector2 = _district_visuals[sid]["face"]
+			var pos := pad.get_center() + face * (pad.size.dot(face.abs()) * 0.5 + MapData.TILE)
+			_draw_van(c, pos, _stop_van_accents[sid], 1.0, 1, PI / 2.0 if face.x != 0.0 else 0.0)
+			continue
 		var pos := pad.position + Vector2(-14.0, pad.size.y * 0.5)
 		var sh_v: Color = MapData.COL["shadow"]
 		c.draw_rect(Rect2(pos + Vector2(2.0, 3.0), Vector2(16.0, 8.0)), Color(sh_v.r, sh_v.g, sh_v.b, 0.38))
@@ -2810,7 +2965,10 @@ func _draw_pad_and_machine(c: CanvasItem, d: Dictionary) -> void:
 		if i < machines.size():
 			_draw_machine(c, pad, machines[i])
 			if glints != null and i < glints.size():
-				_draw_restock_glint(c, pad.get_center() + Vector2(19, 9), glints[i] - _anim_time)
+				var offset := Vector2(19, 9)
+				if _layout_wv >= 4:
+					offset = Vector2(18, 5)
+				_draw_restock_glint(c, pad.get_center() + offset, glints[i] - _anim_time, _layout_wv >= 4)
 		else:
 			_draw_free_slot(c, pad)
 
@@ -2835,6 +2993,12 @@ func _draw_machine(c: CanvasItem, pad: Rect2, m: Dictionary) -> void:
 	var frame := machine_led_frame(m)
 	var row := machine_type_row(String(m.get("product_id", "")))
 	var top_left := pad.get_center() - MACHINE_FRAME_SIZE / 2.0
+	if _layout_wv >= 4:
+		# La sagoma completa (scaffale, scorte e ombra) rientra anche in
+		# due pad consecutivi impilati verticalmente, senza ruotare lo sprite.
+		c.draw_set_transform(pad.get_center(), 0.0, Vector2.ONE * 0.76)
+		top_left = -MACHINE_FRAME_SIZE / 2.0
+		c.draw_rect(Rect2(top_left + Vector2(-4, 24), Vector2(48, 12)), Color(SOFT_SHADOW, 0.24))
 	var source := Rect2(Vector2(frame * MACHINE_CELL_SIZE.x, row * MACHINE_CELL_SIZE.y), MACHINE_CELL_SIZE)
 	var sh_m: Color = MapData.COL["shadow"]
 	c.draw_rect(Rect2(top_left + Vector2(1, 25), Vector2(30, 12)), Color(sh_m.r, sh_m.g, sh_m.b, 0.45))
@@ -2878,12 +3042,14 @@ func _draw_machine(c: CanvasItem, pad: Rect2, m: Dictionary) -> void:
 	if frac > 0.0:
 		bar.size.x = maxf(1.0, floorf(bar.size.x * frac))
 		c.draw_rect(bar, pcol.lightened(0.28))
+	if _layout_wv >= 4:
+		c.draw_set_transform(Vector2.ZERO)
 
 
-func _draw_restock_glint(c: CanvasItem, center: Vector2, remaining: float) -> void:
+func _draw_restock_glint(c: CanvasItem, center: Vector2, remaining: float, compact := false) -> void:
 	if remaining <= 0.0:
 		return
-	var p := center + Vector2(0, -(2.2 - remaining) * 7.0)
+	var p := center + Vector2(0, -(2.2 - remaining) * (6.0 if compact else 7.0))
 	var ink := Color(Color8(170, 239, 177), minf(1.0, remaining))
 	c.draw_line(p + Vector2(-3, 0), p + Vector2(0, -3), ink, 2.0, true)
 	c.draw_line(p + Vector2(0, -3), p + Vector2(3, 0), ink, 2.0, true)
@@ -2977,6 +3143,14 @@ func _draw_machine_alert(c: CanvasItem, d: Dictionary) -> void:
 	# solo slot: geometria identica al comportamento storico).
 	var pads: Array = _slot_pads[id]
 	var pad: Rect2 = pads[0] if not pads.is_empty() else _front_pads[id]
+	if _layout_wv >= 4:
+		# Il testo completo è nel pannello; sul pad un glifo non può
+		# sporgere in strada né coprire lo slot adiacente.
+		var marker := pad.position + Vector2(2, 2)
+		c.draw_rect(Rect2(marker, Vector2(10, 14)), MapData.COL["bg"])
+		c.draw_rect(Rect2(marker + Vector2(4, 2), Vector2(2, 6)), accent)
+		c.draw_rect(Rect2(marker + Vector2(4, 10), Vector2(2, 2)), accent)
+		return
 	var text_size := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 12)
 	var badge := machine_alert_rect(pad, lot, text_size)
 	c.draw_rect(Rect2(badge.position + Vector2(1, 2), badge.size), Color(0.039, 0.055, 0.086, 0.45))
@@ -3033,6 +3207,14 @@ func _draw_district_status(c: CanvasItem, d: Dictionary) -> void:
 	var loc: Dictionary = _location_of(String(d["id"]))
 	var locked := loc.is_empty() or not bool(loc["unlocked"])
 	var expired := not locked and bool(loc["concessione"]["scaduta"])
+	if _layout_wv >= 4:
+		var visual: Dictionary = _district_visuals[d["id"]]
+		if locked or expired:
+			var area: Rect2 = visual["body"]
+			c.draw_rect(_fit_building(area), Color8(150, 40, 30, 120) if expired else Color8(26, 30, 40, 56))
+			var label: Rect2 = visual["label"]
+			_draw_district_marker(c, label.position + Vector2(1, 3), locked)
+		return
 	if locked and d["id"] != "park":
 		# Overlay scuro
 		if _layout_wv >= 2:
@@ -3052,6 +3234,89 @@ func _draw_district_status(c: CanvasItem, d: Dictionary) -> void:
 # saltati, priorità agli sbloccati e a chi è più vicino alla camera
 # (deterministico: a parità, ordine del layout).
 const LABEL_LOD_ZOOM := 0.24
+
+
+# Cartelli v4: un'unica risoluzione di collisione per attività e sedi.
+# In panoramica entrano solo le attività aperte, le sedi proprie e il
+# lotto puntato. A zoom medio si aggiungono i nomi che stanno sul retro.
+func _draw_names_v4(c: CanvasItem, view: Rect2) -> void:
+	var candidates: Array[Dictionary] = []
+	var zoom := camera.zoom.x
+	for d: Dictionary in _layout["districts"]:
+		var id := String(d["id"])
+		var loc := _location_of(id)
+		var active := not loc.is_empty() and bool(loc["unlocked"])
+		var anchor: Rect2 = _district_visuals[id]["label"]
+		if view.intersects(_tile_rect(d["rect"])):
+			candidates.append({"id": id, "name": d["name"], "color": d["color"],
+				"anchor": anchor, "active": active, "marker": not active or bool(loc["concessione"]["scaduta"])})
+	for site: Dictionary in _layout["hq_sites"]:
+		var lot := _tile_rect(site["rect"])
+		if view.intersects(lot):
+			var id := String(site["id"])
+			var owned := _decor_hq_sites.has(id)
+			var rear: Rect2 = _decor_hq_sites[id]["rear"] if owned else lot
+			candidates.append({"id": id, "name": site["name"], "color": hq_col(id),
+				"anchor": Rect2(rear.position + Vector2(3, 3), Vector2(rear.size.x - 6, 40)),
+				"active": owned, "marker": false})
+	var hovered := String(_hover.get("id", ""))
+	var font := ThemeDB.fallback_font
+	var zoom_font := clampi(ceili(11.0 / zoom), 12, 72)
+	var placed: Array[Rect2] = []
+	# Tre passaggi mantengono l'ordine stabile e danno priorità all'hover.
+	for priority in range(3):
+		for item in candidates:
+			var pointed: bool = item["id"] == hovered
+			var active: bool = item["active"]
+			if (0 if pointed else (1 if active else 2)) != priority or (priority == 2 and zoom < 0.36):
+				continue
+			var anchor: Rect2 = item["anchor"]
+			var expanded := pointed or (active and anchor.size.x * zoom < 46.0)
+			var size := zoom_font
+			if not expanded:
+				while size > 12 and font.get_height(size) + 6.0 > anchor.size.y:
+					size -= 1
+				if size * zoom < 8.0 or font.get_height(size) + 6.0 > anchor.size.y:
+					continue
+			var h := font.get_height(size) + 6.0
+			var available := minf(160.0 / zoom, view.size.x - 8.0) if expanded else anchor.size.x
+			if item["marker"] and not expanded:
+				# Il glifo di stato è già sul lotto; il cartello gli lascia spazio.
+				anchor.position.x += 14.0
+				available -= 14.0
+			if not expanded:
+				anchor.size.x = available
+			var label := String(item["name"])
+			var text_w := font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
+			if text_w > available - 10.0:
+				if not expanded and available * zoom < 30.0:
+					continue
+				label = _shorten_label(font, label, size, available - 10.0)
+				if label.length() < 3 and not expanded:
+					continue
+				text_w = font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
+			var w := text_w + 10.0
+			var bounds := Rect2(Vector2(anchor.get_center().x - w / 2.0, anchor.position.y), Vector2(w, h))
+			if expanded:
+				var visible := view.intersection(Rect2(0, 0, _layout_world_w(), _layout_world_h())).grow(-3.0)
+				if w > visible.size.x or h > visible.size.y:
+					continue
+				bounds.position = bounds.position.clamp(visible.position, visible.end - bounds.size)
+			if placed.any(func(other: Rect2) -> bool: return other.intersects(bounds.grow(3))):
+				continue
+			placed.append(bounds)
+			var ink: Color = item["color"]
+			c.draw_rect(bounds, Color("#152131ed"))
+			c.draw_rect(bounds, ink.lightened(0.24), false, 1.0)
+			c.draw_string(font, bounds.position + Vector2(5.0, 3.0 + font.get_ascent(size)),
+					label, HORIZONTAL_ALIGNMENT_LEFT, -1, size, MapData.COL["text"])
+
+
+static func _shorten_label(font: Font, text: String, size: int, max_width: float) -> String:
+	var label := text
+	while not label.is_empty() and font.get_string_size(label + "…", HORIZONTAL_ALIGNMENT_LEFT, -1, size).x > max_width:
+		label = label.left(-1)
+	return label + "…"
 
 
 func _draw_district_names(c: CanvasItem, view: Rect2) -> void:
@@ -3292,9 +3557,18 @@ func _update_hq_details() -> bool:
 			@warning_ignore("integer_division")
 			parking.append(Vector2(lot.get_center().x - side * (60.0 - 20.0 * (i / 3)),
 				lot.position.y + 45.0 + 14.0 * (i % 3)))
+		var rear := lot
+		if _layout_wv >= 4:
+			rear = _lot_rear(lot, face, 32.0)
+			var edge := lot.get_center() + lot.size * face * 0.5
+			var along := face.orthogonal()
+			for i in range(parking.size()):
+				@warning_ignore("integer_division")
+				var offset := 25.0 + 17.0 * (i / 2)
+				parking[i] = edge - face * 16.0 + along * offset * (-1 if i % 2 == 0 else 1)
 		_decor_hq_sites[id] = {"lot": lot, "face": face, "accent": hq_col(id),
 			"access": lot.get_center() + lot.size * face * 0.5,
-			"parking": parking, "level": level, "vans": vans}
+			"parking": parking, "level": level, "vans": vans, "rear": rear}
 	return geometry_changed
 
 
@@ -3308,7 +3582,8 @@ func _draw_hq_ground(c: CanvasItem) -> void:
 			var face: Vector2 = decor["face"]
 			_draw_hq_building(c, decor)
 			for p: Vector2 in decor["parking"]:
-				var stall := Rect2(p - Vector2(9, 6), Vector2(18, 12))
+				var stall_size := Vector2(16, 11) if _layout_wv >= 4 else Vector2(18, 12)
+				var stall := Rect2(p - stall_size / 2.0, stall_size)
 				c.draw_style_box(_rounded_box(MapData.COL["road_light"], 3, STREET_PAINT.darkened(0.26), 1), stall)
 			_draw_hq_fence(c, lot.grow(-5.0), face, accent)
 			var sign := _hq_company_sign(lot, face)
@@ -3342,6 +3617,9 @@ func _draw_hq_fence(c: CanvasItem, r: Rect2, face: Vector2, accent: Color) -> vo
 
 
 func _hq_company_sign(lot: Rect2, face: Vector2) -> Vector2:
+	if _layout_wv >= 4:
+		var rear := _lot_rear(lot, face, 32.0)
+		return Vector2(rear.get_center().x, rear.end.y - 14.0)
 	return Vector2(lot.get_center().x, lot.end.y - 14.0) if face != Vector2.DOWN \
 			else Vector2(lot.end.x - 27.0, lot.end.y - 14.0)
 
@@ -3355,12 +3633,14 @@ func _draw_hq_fx(c: CanvasItem) -> void:
 		var count := hq_van_count(int(decor["vans"]), parking.size())
 		for i in range(count):
 			# Issue #61: livery 1 = «furgone città» tintato con l'accento HQ.
-			_draw_van(c, parking[i], accent, 0.85, 1)
+			_draw_van(c, parking[i], accent, 0.75 if _layout_wv >= 4 else 0.85, 1)
 		if _sign_lights_enabled and night >= 0.08:
 			var sign := _hq_company_sign(decor["lot"], decor["face"])
 			_draw_warm_light(c, sign - Vector2(20, 0), night)
 			_draw_warm_light(c, sign + Vector2(20, 0), night)
 			c.draw_line(sign - Vector2(8, 0), sign + Vector2(8, 0), Color(accent.lightened(0.50), night), 4, true)
+	if _layout_wv >= 4:
+		return
 	for site: Dictionary in _layout.get("hq_sites", []):
 		var id := String(site["id"])
 		var level := int(_decor_hq_sites[id]["level"]) if _decor_hq_sites.has(id) else 0
@@ -3374,8 +3654,9 @@ func _draw_hq_available(c: CanvasItem, lot: Rect2, accent: Color) -> void:
 	# Piastra di calcestruzzo «pronta a costruire» (guida §1: #A7ADB6) con
 	# ombra morbida blu-notte e bordo arrotondato dell'accento del lotto.
 	var sh: Color = MapData.COL["shadow"]
+	var plate := lot.grow(-4.0) if _layout_wv >= 4 else lot
 	c.draw_style_box(_rounded_box(Color8(167, 173, 182).darkened(0.10), 4.0, accent.darkened(0.45), 1,
-			4, Color(sh.r, sh.g, sh.b, 0.22)), lot)
+			4, Color(sh.r, sh.g, sh.b, 0.22)), plate)
 	_draw_dashed_border(c, lot.grow(-2.0), MapData.COL["highlight"], 8.0, 6.0, 2.0)
 	# Punteruoli 5×5 agli angoli: marcano il lotto come edificabile.
 	var stake := MapData.COL["highlight"]
@@ -3401,6 +3682,9 @@ func _draw_hq_building(c: CanvasItem, decor: Dictionary) -> void:
 	c.draw_style_box(_rounded_box(Color8(167, 173, 182).darkened(0.22), 3.0, accent.darkened(0.40), 1), lot.grow(-2.0))
 	var center := lot.get_center() + Vector2(-13.0 if decor["face"] == Vector2.LEFT else 13.0, 6.0)
 	var body := Rect2(center - Vector2(36, 36), Vector2(72, 72))
+	if _layout_wv >= 4:
+		var rear: Rect2 = decor["rear"]
+		body = _fit_building(rear.grow(-7), 72)
 	_draw_site_yard(c, body, decor["access"])
 	c.draw_texture_rect_region(HQ_ATLAS, _fit_building(body), hq_level_frame(int(decor["level"])))
 
@@ -3466,21 +3750,21 @@ func _draw_dashed_border(c: CanvasItem, r: Rect2, col: Color, dash_px: float, ga
 # «furgone città» tinta con l'accento del lotto sede (parcheggi HQ e
 # cartello 24×24). `scale` ingrandisce il veicolo a zoom basso senza alterare
 # i cartelli 24×24 dei lotti sede (che usano il default 1.0).
-func _draw_van(c: CanvasItem, p: Vector2, accent: Color, scale: float = 1.0, livery: int = 0) -> void:
+func _draw_van(c: CanvasItem, p: Vector2, accent: Color, scale: float = 1.0, livery: int = 0, angle := 0.0) -> void:
 	var s := maxf(scale, 0.1)
 	var cell := 4 if livery == 1 else 5
 	var source := Rect2(Vector2(cell * VEHICLE_CELL_SIZE.x, 0), VEHICLE_CELL_SIZE)
 	var size := VAN_DRAW_SIZE * s
 	var mod: Color = accent if livery == 1 else Color(1.0, 1.0, 1.0)
-	c.draw_set_transform(p, PI / 2.0)
+	c.draw_set_transform(p, PI / 2.0 + angle)
 	c.draw_texture_rect_region(VEHICLE_SHEET, Rect2(-size / 2.0, size), source, mod)
 	c.draw_set_transform(Vector2.ZERO)
 	var night := window_light(_day_minute, true)
 	if night > 0.1 and close_detail(camera.zoom.x):
 		# Fari e luci stop in spazio mondo (il furgone guarda a destra).
-		c.draw_line(p + Vector2(7, 0) * s, p + Vector2(17, 0) * s,
+		c.draw_line(p + Vector2(7, 0).rotated(angle) * s, p + Vector2(17, 0).rotated(angle) * s,
 			Color(WINDOW_WARM, 0.28 * night), 5.0 * s, true)
-		c.draw_line(p + Vector2(-8, -2) * s, p + Vector2(-8, 2) * s,
+		c.draw_line(p + Vector2(-8, -2).rotated(angle) * s, p + Vector2(-8, 2).rotated(angle) * s,
 			Color(SIGNAL_RED, night), 1.5 * s, true)
 
 

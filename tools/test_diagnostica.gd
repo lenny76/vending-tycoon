@@ -23,7 +23,7 @@ func _run() -> void:
 		"Mondo v2 senza sedi e clienti: solo informazioni, esito positivo")
 	var clean_snapshot := game._build_snapshot()
 
-	game.world_version = GameData.LATEST_WORLD
+	game.world_version = GameData.FIXED_CITY_WORLD
 	game._init_locations()
 	game.day = 9
 	while game.active_events().is_empty() or int(game.event_modifiers(game.day + 1)["delivery_team_delta"]) < 0:
@@ -92,6 +92,7 @@ func _run() -> void:
 	var valid_snapshot := game._build_snapshot()
 	var roundtrip := Diagnostics.report_from_snapshot(valid_snapshot)
 	_check(roundtrip == blocked and SaveSystem.validate_snapshot(valid_snapshot) == OK
+		and not _has(roundtrip, "mondo_incoerente", "errore")
 		and not SaveSystem.save_exists(), "Snapshot v3 valido: report identico e nessun autosave")
 	game.cash = 1234.5
 	loc["machines"][0]["stock"] = 1

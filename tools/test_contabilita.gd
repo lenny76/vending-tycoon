@@ -30,22 +30,27 @@ func _new_game():
 	return game
 
 
-# Issue #62: helper dei mondi e contratto della nuova partita. Le fixture
+# Issue #73: helper dei mondi e contratto della nuova partita. Le fixture
 # restano v2 (_reset_state), le NUOVE partite usano LATEST_WORLD.
 func _test_mondi() -> void:
 	print("-- mondi: helper GameData e contratto nuova partita --")
 	_check(GameData.LEGACY_WORLD == 1 and GameData.CURRENT_WORLD == 2 \
-			and GameData.LATEST_WORLD == 3, "costanti mondo: legacy 1, corrente 2, ultima 3")
+			and GameData.LATEST_WORLD == 4, "costanti mondo: legacy 1, fixture 2, ultima 4")
 	_check(GameData.is_expanded_world(2) and GameData.is_expanded_world(3) \
+			and GameData.is_expanded_world(4) \
 			and not GameData.is_expanded_world(0) and not GameData.is_expanded_world(1) \
-			and not GameData.is_expanded_world(4), "is_expanded_world: vero solo per 2 e 3")
+			and not GameData.is_expanded_world(5), "is_expanded_world: vero solo per 2, 3 e 4")
 	_check(GameData.locations_for_world(1).size() == 6 \
 			and GameData.locations_for_world(2).size() == 48 \
 			and GameData.locations_for_world(3).size() == 72, "locations_for_world: 6 / 48 / 72")
+	_check(GameData.locations_for_world(4) == GameData.locations_for_world(3) \
+			and GameData.locations_for_world(5) == GameData.LOCATIONS, "catalogo locazioni v4 uguale a v3, fallback v1")
 	var hq1: Dictionary = GameData.hq_sites_for_world(1)
 	var hq2: Dictionary = GameData.hq_sites_for_world(2)
 	var hq3: Dictionary = GameData.hq_sites_for_world(3)
 	_check(hq1.is_empty() and hq2.size() == 8 and hq3.size() == 12, "hq_sites_for_world: 0 / 8 / 12")
+	_check(GameData.hq_sites_for_world(4) == hq3 and GameData.hq_sites_for_world(5).is_empty(),
+			"catalogo sedi v4 uguale a v3, fallback vuoto")
 	var v2_intatto := true
 	for id in hq2:
 		if not hq3.has(id) or hq3[id] != hq2[id]:
@@ -57,7 +62,7 @@ func _test_mondi() -> void:
 			and GameData.location_def("stadium").get("id", "") == "stadium" \
 			and GameData.location_def("airport").get("id", "") == "airport" \
 			and GameData.location_def("inesistente").is_empty(), \
-			"location_def copre i tre mondi e rifiuta id ignoti")
+			"location_def copre tutti i cataloghi e rifiuta id ignoti")
 	# Fixture: _reset_state resta il mondo v2 con 48 locazioni.
 	var g = _new_game()
 	_check(g.world_version == GameData.CURRENT_WORLD and g.locations.size() == 48, \
@@ -66,7 +71,7 @@ func _test_mondi() -> void:
 	# Contratto nuova partita: mondo più recente, 72 locazioni, catalogo v3.
 	_check(g.start_new_game(77) == OK, "start_new_game: OK")
 	_check(g.world_version == GameData.LATEST_WORLD and g.locations.size() == 72, \
-			"nuova partita: mondo v3 con 72 locazioni")
+			"nuova partita: mondo v4 con 72 locazioni")
 	_check(not g.hq_offer("hq_nord").is_empty() and g.owned_hq_ids().is_empty(), \
 			"nuova partita: hq_nord offeribile e nessuna sede posseduta")
 	# Ogni locazione v3 ha la definizione completa (contratto dati). Il campo
