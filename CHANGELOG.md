@@ -2,6 +2,10 @@
 
 Le novità e le correzioni rilevanti per chi gioca vengono raccolte sotto **In sviluppo** fino al prossimo rilascio. Al rilascio, le voci passano in una sezione con numero di versione e data.
 
+## 0.33 - 2026-12-27
+
+- **Mappa v4: distribuzione casuale delle locazioni (issue #73):** le nuove partite usano il **mondo 4**, con geometria generata dal seme della partita. Le **72 locazioni** e i **12 lotti sede** non sono più disposti in righe orizzontali: lotti su fronti stradali sia orizzontali sia verticali, strade locali e vicoli, blocchi decorativi, fiume con posizione e spessore variabili e **2–3 ponti**; ogni seme produce una mappa diversa, deterministica e validata (nessuna sovrapposizione, pad e capacità garantiti per ogni locazione). Stessi id, nomi, colori ed economia del mondo v3. I salvataggi v1/v2/v3 restano sulle rispettive mappe (v3 a geometria fissa). Distanze stradali, copertura delle sedi e preventivi delle consegne sono calcolati sul layout del seme e dall'accesso reale delle sedi. Migliorata anche la resa: fiume/ponti/ringhiere dal layout, pad e clic corretti sui fronti verticali, minimappa e anteprime con il seme della partita. Aggiunti i test `test_mappa_v4*.gd` (geometria su 64 semi, core, UI); suite ora 27 test.
+
 ## 0.32 - 2026-12-27
 
 - **Schermo intero (issue #74):** nuovo interruttore in **Impostazioni → Schermo**, accessibile anche in partita. Su desktop puoi usare **F11** e la scelta viene ricordata al riavvio. Sul web lo schermo intero si attiva dal pulsante e lo stato si aggiorna anche all’uscita con Esc.
