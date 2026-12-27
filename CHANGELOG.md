@@ -2,6 +2,10 @@
 
 Le novità e le correzioni rilevanti per chi gioca vengono raccolte sotto **In sviluppo** fino al prossimo rilascio. Al rilascio, le voci passano in una sezione con numero di versione e data.
 
+## 0.26 - 2026-12-27
+
+- **Grafica titolo AAA — fase 2 (issue #66):** il menu principale ha un nuovo sfondo illustrato premium (città all'imbrunire, 1920×1080) e un logo premium; i pop-up delle vendite usano un badge «+€» animato su 4 fotogrammi con importo e particelle di monete/scintille; la pioggia disegna schizzi d'acqua premium; i cittadini passano a **8 archetipi distinti** (studente, impiegato, casalinga, operaio, turista, sportivo, anziano, rider) con camminata su 4 fotogrammi; il traffico si arricchisce di **scooter, taxi, autobus urbano e camion** oltre ad auto, bici e furgoni, con fari e luci stop adattati alle nuove sagome.
+
 ## 0.25 - 2026-12-26
 
 - **Overlay «Rete»: raggio d'azione e copertura delle sedi (issue #64):** il chip Dati «Distanza» diventa «Rete» e mostra il raggio stradale reale delle sedi (cerchi indicativi a R, 1,5R e 2R tile), con i lotti colorati per fascia di efficienza dalla sede (verde 100%, verde chiaro 85%, arancio 70%, rosso 55%). Toccando una sede sulla mappa o nell'elenco la si isola; il pannello HUD mostra nome, livello, raggio, squadre (con avviso «senza squadre» se non consegna), conteggi per fascia e i pulsanti «Tutte le sedi» e «Inquadra». Nei modal Sede c'è «Mostra raggio sulla mappa»: in potenziamento disegna anche il raggio del livello successivo tratteggiato con quante locazioni migliorano o entrano al 100%; in acquisto e trasferimento mostra l'anteprima del raggio sul lotto scelto (Liv. 1 o livello trasferito).

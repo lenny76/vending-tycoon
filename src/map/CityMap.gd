@@ -332,9 +332,9 @@ const DISTRICT_SIGN_CELL_SIZE := Vector2(128, 128)
 const DISTRICT_SIGN_FRAMES := {
 	"station": 0, "office": 1, "hospital": 2, "park": 3, "school": 4, "gym": 5,
 }
-# Issue #61 (v0.22): foglio premium dei cittadini — 4 archetipi (righe) ×
+# Issue #66: foglio premium dei cittadini - 8 archetipi (righe) ×
 # 4 fotogrammi di camminata (colonne), celle 32×32 con ombra e bob già cotti.
-const CITIZEN_SHEET := preload("res://assets/grafica_premium/cittadini_premium.png")
+const CITIZEN_SHEET := preload("res://assets/grafica_premium/cittadini_premium_8.png")
 const CITIZEN_CELL_SIZE := Vector2(32, 32)
 const CITIZEN_DRAW_SIZE := Vector2(12, 12)   # dimensione a schermo del passante
 const CITIZEN_STRIDE := 22.0                 # px percorsi per un ciclo di 4 frame
@@ -343,16 +343,24 @@ const MapLayerScript := preload("res://src/map/MapLayer.gd")
 # --- Asset «città viva» (issue #18, aggiornati issue #61) ---------------------
 # Il LED di stato del distributore è ora cotto nel sheet premium
 # (distributore_premium_mappa.png): restano solo gli aloni animati disegnati
-# nel layer _fx sopra il nucleo del LED. Pop-up «+€» delle vendite e acqua
-# animata del fiume: fogli 16×16 disegnati a scala 1:1 (il filtro LINEAR del
-# layer _fx non li degrada).
+# nel layer _fx sopra il nucleo del LED. L'acqua del fiume resta a scala 1:1.
 # Colore dell'alone per ogni frame LED (colori esatti del sheet premium):
 # verde attivo, giallo scorte, rosso guasto.
 const LED_COLS := [
 	Color8(62, 207, 110), Color8(242, 201, 76), Color8(229, 72, 77),
 ]
-const POPUP_SHEET := preload("res://assets/ui/popup_plus_euro.png")
-const POPUP_FRAME_SIZE := Vector2(16, 16)  # 3 frame 16×16 del pop-up «+€»
+const POPUP_SHEET := preload("res://assets/grafica_premium/popup_euro_premium.png")
+const POPUP_FRAME_SIZE := Vector2(64, 40)
+const POPUP_DRAW_SIZE := POPUP_FRAME_SIZE * 0.75
+# La scritta «+€» si alza all'interno della cella durante l'animazione.
+const POPUP_AMOUNT_BASELINES := [7.0, 6.0, 3.0, 1.5]
+# Riga 0: moneta in rotazione; riga 1: scintilla. Quattro frame per riga.
+const SALE_PARTICLE_SHEET := preload("res://assets/grafica_premium/particelle_premium.png")
+const SALE_PARTICLE_CELL_SIZE := Vector2(16, 16)
+const SALE_PARTICLE_VECTORS := [Vector2(-32, -19), Vector2(-14, -33), Vector2(14, -32), Vector2(32, -17)]
+const RAIN_SPLASH_SHEET := preload("res://assets/grafica_premium/pioggia_schizzi_premium.png")
+const RAIN_SPLASH_CELL_SIZE := Vector2(24, 24)
+const RAIN_SPLASH_DRAW_SIZE := RAIN_SPLASH_CELL_SIZE * 0.65
 const WATER_SHEET := preload("res://assets/mappa/acqua_moderno.png")
 const WATER_FRAME_SIZE := Vector2(16, 16)  # 4 frame 16×16 dell'acqua animata
 # Testo del pop-up vendite (stesso verde «tutto a posto» di Main.COL_OK).
@@ -365,15 +373,17 @@ const POPUP_RISE := 26.0
 const STOP_VAN_TTL := 4.0
 
 # --- Grafica premium «città viva» (issue #61, v0.22) --------------------------
-# Veicoli stradali e furgoni: 6 celle 48×80 orientate a NORD (0 auto rossa,
+# Veicoli stradali e furgoni: 10 celle 48×80 orientate a NORD (0 auto rossa,
 # 1 auto blu, 2 auto bianca, 3 bici, 4 furgone città bianco tintabile con
-# l'accento del lotto, 5 furgone consegna VT). Ombre e dettagli cotti nel
+# l'accento del lotto, 5 furgone consegna VT, 6 scooter, 7 taxi, 8 bus,
+# 9 camion). Ombre e dettagli cotti nel
 # foglio: nessuna tinta sui colori nativi (modulare sprite rossi/blu produce
 # fango). La rotazione usa draw_set_transform con angolo + PI/2: il texture
 # guarda a nord, la cella si allinea alla direzione di marcia.
-const VEHICLE_SHEET := preload("res://assets/grafica_premium/veicoli_premium.png")
+const VEHICLE_SHEET := preload("res://assets/grafica_premium/veicoli_premium_esteso.png")
 const VEHICLE_CELL_SIZE := Vector2(48, 80)
 const VEHICLE_DRAW_SIZE := Vector2(10.0, 16.7)  # auto/bici in strada
+const STREET_VEHICLE_CELLS := [0, 1, 2, 6, 7, 0, 8, 1, 9, 2]
 const VAN_DRAW_SIZE := Vector2(12.0, 20.0)      # furgoni (corpo ~8.5×16 ruotato)
 # Alberi: 4 celle 32×32 (0 tondo, 1 a lobi, 2 conifera, 3 fiorito). Le
 # varianti procedurali storiche vengono rimappate: 0 tondo→0, 1 cipresso→2,
@@ -556,15 +566,15 @@ static func crowd_visible(crowd_seed: float, share: float) -> bool:
 	return crowd_seed < 0.25 + 0.75 * clampf(share, 0.0, 1.0)
 
 
-# Origine in pixel della cella del foglio premium cittadini (issue #61:
-# cittadini_premium.png, 4 archetipi × 4 fotogrammi di camminata, celle
-# 32×32). La variante del passante [0..7] mappa sulla RIGA (variante % 4):
+# Origine in pixel della cella del foglio premium cittadini (issue #66:
+# 8 archetipi × 4 fotogrammi di camminata, celle 32×32). La variante del
+# passante [0..7] mappa direttamente sulla riga:
 # ogni passante tiene l'archetipo fisso (issue #41: niente lampeggio tra
 # celle); il fotogramma è scelto a disegno da citizen_walk_frame. Varianti
 # fuori range vengono clampate a [0, 7].
 static func citizen_cell_origin(variant: int, frame := 0) -> Vector2:
 	var v := clampi(variant, 0, 7)
-	return Vector2(frame * CITIZEN_CELL_SIZE.x, (v % 4) * CITIZEN_CELL_SIZE.y)
+	return Vector2(frame * CITIZEN_CELL_SIZE.x, v * CITIZEN_CELL_SIZE.y)
 
 
 # Fotogramma di camminata [0..3] del passante: la fase deriva dalla distanza
@@ -891,6 +901,16 @@ static func street_vehicle_color(index: int) -> Color:
 	return CAR_COLS[posmod(index, CAR_COLS.size())]
 
 
+static func premium_vehicle_draw_size(cell: int) -> Vector2:
+	match cell:
+		6: return VEHICLE_DRAW_SIZE * 0.75
+		# La lunghezza distingue i mezzi pesanti; la larghezza della cella
+		# resta entro i 12,2 px tra i due centri di corsia.
+		8: return Vector2(12.0, VEHICLE_DRAW_SIZE.y * 1.45)
+		9: return Vector2(12.0, VEHICLE_DRAW_SIZE.y * 1.60)
+	return VEHICLE_DRAW_SIZE
+
+
 func _rebuild_city_details(seed_value: int) -> void:
 	var plan := street_detail_plan(_layout, seed_value)
 	_street_crossings = plan["crossings"]
@@ -1105,9 +1125,11 @@ func spawn_sale_popup(location_id: String, amount: float) -> bool:
 	var pads: Array = MapData.pads_for_in(_layout, d, _max_machines_of(loc, machines))
 	var pad: Rect2 = _tile_rect(pads[0] if not pads.is_empty() else MapData.pad_for_in(_layout, d))
 	var caption := "+€%.2f" % amount
-	var width := ThemeDB.fallback_font.get_string_size(caption, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x
+	# Il badge premium incorpora già il prefisso «+€».
+	var digits := caption.trim_prefix("+€")
+	var width := ThemeDB.fallback_font.get_string_size(digits, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x
 	_popups.append({"pos": pad.get_center() + Vector2(0.0, -10.0), "text": caption, "age": 0.0,
-		"width": width})
+		"digits": digits, "width": width})
 	_request_fx_redraw()
 	return true
 
@@ -1246,11 +1268,8 @@ func _seed_citizens() -> void:
 		# dei passanti segue il transito del quartiere (issue #18).
 		c["district"] = _nearest_district_id(c["pos"])
 		c["crowd_seed"] = rng.randf()
-		# Variante fissa dell'archetipo (issue #41): con il foglio premium
-		# 4×4 della issue #61 la variante mappa sulla riga (v%4), quindi i
-		# valori 0..7 coprono i 4 archetipi due volte. Prima il disegno
-		# alternava due celle come fotogrammi e il passante "lampeggiava" tra
-		# due abiti (issue #41).
+		# Variante fissa dell'archetipo (issue #41): ciascun valore 0..7
+		# seleziona una riga del foglio premium esteso (issue #66).
 		c["variant"] = rng.randi_range(0, 7)
 		_citizens.append(c)
 
@@ -1330,9 +1349,11 @@ func _process(delta: float) -> void:
 		_fit_camera()
 	_anim_time += delta
 	if not _popups.is_empty():
-		for p in _popups:
+		for i in range(_popups.size() - 1, -1, -1):
+			var p: Dictionary = _popups[i]
 			p["age"] = float(p["age"]) + delta
-		_popups = _popups.filter(func(p): return float(p["age"]) < POPUP_TTL)
+			if p["age"] >= POPUP_TTL:
+				_popups.remove_at(i)
 	if _stop_van_timer > 0.0:
 		_stop_van_timer = maxf(0.0, _stop_van_timer - delta)
 		if _stop_van_timer == 0.0:
@@ -2222,7 +2243,7 @@ func _draw_fx_content(c: CanvasItem) -> void:
 		if view.intersects(_tile_rect(d["rect"])):
 			_draw_pad_and_machine(c, d)
 	# Pop-up «+€» delle vendite
-	_draw_popups(c)
+	_draw_popups(c, view)
 	# Cittadini (densità legata al ritmo città)
 	_draw_citizens(c, view)
 	# Pioggia deterministica nei giorni piovosi
@@ -2385,13 +2406,19 @@ func _draw_street_motion(c: CanvasItem, view: Rect2) -> void:
 		# fango, come già notato per il traffico di CityActivity).
 		c.draw_set_transform(p, (along * vehicle.y).angle() + PI / 2.0)
 		var fade := Color(1.0, 1.0, 1.0, alpha)
-		var cell := 3 if bike else int(vehicle.w) % 3
-		c.draw_texture_rect_region(VEHICLE_SHEET, Rect2(-VEHICLE_DRAW_SIZE / 2.0, VEHICLE_DRAW_SIZE),
+		var cell := 3 if bike else int(STREET_VEHICLE_CELLS[(int(vehicle.w) + int(vehicle.x) * 3 \
+				+ (2 if vehicle.y > 0 else 0)) % STREET_VEHICLE_CELLS.size()])
+		var size := premium_vehicle_draw_size(cell)
+		c.draw_texture_rect_region(VEHICLE_SHEET, Rect2(-size / 2.0, size),
 				Rect2(Vector2(cell * VEHICLE_CELL_SIZE.x, 0), VEHICLE_CELL_SIZE), fade)
 		if not bike and night > 0.1 and close:
-			# Fascio dei fari e luci stop in spazio locale (avanti del texture = −y).
-			c.draw_line(Vector2(0, -7), Vector2(0, -17), Color(WINDOW_WARM, 0.23 * night * alpha), 5, true)
-			c.draw_line(Vector2(-2, 6.5), Vector2(2, 6.5), Color(SIGNAL_RED, night * alpha), 1.5, true)
+			# Fari/stop ancorati al corpo, non ai bordi trasparenti della cella.
+			var front := -size.y * (0.32 if cell == 6 else 0.42)
+			var rear := size.y * (0.33 if cell == 6 else 0.40)
+			var half_stop := size.x * (0.10 if cell == 6 else 0.20)
+			c.draw_line(Vector2(0, front), Vector2(0, front - size.x), Color(WINDOW_WARM, 0.23 * night * alpha),
+					size.x * (0.32 if cell == 6 else 0.50), true)
+			c.draw_line(Vector2(-half_stop, rear), Vector2(half_stop, rear), Color(SIGNAL_RED, night * alpha), 1.5, true)
 	c.draw_set_transform(Vector2.ZERO)
 	for s in _street_signals:
 		var p := Vector2(s.x, s.y)
@@ -2520,19 +2547,20 @@ func _draw_rain(c: CanvasItem, view: Rect2) -> void:
 		_rain_enabled = rain_on_day(_layout_seed, day)
 	if not _rain_enabled:
 		return
+	var close := close_detail(camera.zoom.x)
 	for wet in _street_wet:
 		var p := Vector2(wet.x, wet.y)
 		if not view.has_point(p):
 			continue
-		var ripple := fposmod(_anim_time * 1.3 + wet.z, 1.0)
 		c.draw_line(p - Vector2(5, 0), p + Vector2(5, 0), Color("#719fc5a6"), 3.5, true)
-		if not close_detail(camera.zoom.x):
+		if not close:
 			continue
-		c.draw_circle(p, 0.8 + ripple * 3.3, Color(0.71, 0.85, 0.96, 0.56 * (1.0 - ripple)), false, 1.0, true)
-		if ripple < 0.22:
-			c.draw_line(p, p + Vector2(1.0, -ripple * 18.0), Color(0.71, 0.85, 0.96, 0.46), 1.0, true)
+		var ripple := fposmod(_anim_time * 1.3 + wet.z, 1.0)
+		var src := Rect2(Vector2(int(ripple * 6.0) * RAIN_SPLASH_CELL_SIZE.x, 0), RAIN_SPLASH_CELL_SIZE)
+		c.draw_texture_rect_region(RAIN_SPLASH_SHEET, Rect2(p - RAIN_SPLASH_DRAW_SIZE / 2.0, RAIN_SPLASH_DRAW_SIZE),
+				src, Color(1, 1, 1, 0.85 - 0.40 * ripple))
 	var col := Color(0.68, 0.80, 0.95, 0.28)
-	for i in range(_rain_seeds.size() if close_detail(camera.zoom.x) else 35):
+	for i in range(_rain_seeds.size() if close else 35):
 		var drop := _rain_seeds[i]
 		var speed := 260.0 + 120.0 * drop.x
 		var x := view.position.x + fposmod(drop.x * view.size.x + _anim_time * 60.0, view.size.x)
@@ -2542,7 +2570,7 @@ func _draw_rain(c: CanvasItem, view: Rect2) -> void:
 
 # Pop-up «+€» delle vendite (issue #18): il frame del foglio cambia con la
 # vita del pop-up, il testo sale con ease-out e sfuma dopo il 60% della TTL.
-func _draw_popups(c: CanvasItem) -> void:
+func _draw_popups(c: CanvasItem, view: Rect2) -> void:
 	if _popups.is_empty():
 		return
 	var font := ThemeDB.fallback_font
@@ -2551,16 +2579,30 @@ func _draw_popups(c: CanvasItem) -> void:
 		var ease_t := 1.0 - pow(1.0 - tt, 2.0)
 		var alpha := 1.0 if tt < 0.6 else clampf(1.0 - (tt - 0.6) / 0.4, 0.0, 1.0)
 		var pos: Vector2 = p["pos"] - Vector2(0.0, POPUP_RISE * ease_t)
-		var frame := clampi(int(tt * 3.0), 0, 2)
+		var width := POPUP_DRAW_SIZE.x + float(p["width"])
+		if not Rect2(pos - Vector2(width * 0.5 + 6.0, 42.0), Vector2(width + 12.0, 60.0)).intersects(view):
+			continue
+		_draw_sale_particles(c, pos, tt, ease_t)
+		var frame := mini(int(tt * 4.0), 3)
 		var src := Rect2(Vector2(frame * POPUP_FRAME_SIZE.x, 0), POPUP_FRAME_SIZE)
-		var width := float(p["width"]) + 24.0
 		var left := pos - Vector2(width * 0.5, 0)
-		c.draw_line(left + Vector2(2, 1), left + Vector2(width + 2, 1),
-			Color(SOFT_SHADOW, 0.28 * alpha), 19, true)
-		c.draw_line(left, left + Vector2(width, 0), Color(Color("#142635"), 0.96 * alpha), 17, true)
-		c.draw_texture_rect_region(POPUP_SHEET, Rect2(left + Vector2(1, -8), POPUP_FRAME_SIZE), src, Color(1, 1, 1, alpha))
-		var txt := String(p["text"])
-		c.draw_string(font, left + Vector2(19, 4), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(POPUP_COL, alpha))
+		c.draw_texture_rect_region(POPUP_SHEET, Rect2(left - Vector2(0, POPUP_DRAW_SIZE.y * 0.5), POPUP_DRAW_SIZE),
+				src, Color(1, 1, 1, alpha))
+		var digits: String = p["digits"]
+		var baseline := left + Vector2(POPUP_DRAW_SIZE.x, POPUP_AMOUNT_BASELINES[frame])
+		c.draw_string_outline(font, baseline, digits, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, 3, Color(Color("#142635"), alpha))
+		c.draw_string(font, baseline, digits, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(POPUP_COL, alpha))
+
+
+func _draw_sale_particles(c: CanvasItem, pos: Vector2, tt: float, ease_t: float) -> void:
+	var alpha := 0.85 * minf(tt * 14.0, 1.0) * (1.0 - tt)
+	for i in range(SALE_PARTICLE_VECTORS.size()):
+		var velocity: Vector2 = SALE_PARTICLE_VECTORS[i]
+		var center := pos + velocity * (0.24 + 0.76 * ease_t)
+		var frame := (int(tt * 12.0) + i) % 4
+		var src := Rect2(Vector2(frame, i % 2) * SALE_PARTICLE_CELL_SIZE, SALE_PARTICLE_CELL_SIZE)
+		var size := SALE_PARTICLE_CELL_SIZE * (0.55 if i % 2 == 0 else 0.48)
+		c.draw_texture_rect_region(SALE_PARTICLE_SHEET, Rect2(center - size / 2.0, size), src, Color(1, 1, 1, alpha))
 
 
 # Furgoni decorativi alle fermate valide delle consegne (issue #18/#56):
@@ -2793,7 +2835,7 @@ func _draw_citizens(c: CanvasItem, view: Rect2) -> void:
 			var share := float(_traffic_by_id.get(String(ct.get("district", "")), 0)) / _traffic_peak
 			if not crowd_visible(float(ct.get("crowd_seed", 0.0)), share):
 				continue
-		# Issue #61: foglio premium 4 archetipi × 4 fotogrammi di camminata.
+		# Issue #66: foglio premium 8 archetipi × 4 fotogrammi di camminata.
 		# L'archetipo è fisso per passante (issue #41: niente lampeggio tra
 		# celle); il fotogramma deriva dalla distanza percorsa sulla corsia +
 		# offset individuale: pura vista, la simulazione non cambia. Ombra e
@@ -3238,7 +3280,7 @@ func _draw_dashed_border(c: CanvasItem, r: Rect2, col: Color, dash_px: float, ga
 
 
 # Furgone premium (issue #61, punto = centro): cella 48×80 del foglio
-# veicoli_premium.png ruotata di +90° (nel sheet il furgone guarda a NORD,
+# veicoli_premium_esteso.png ruotata di +90° (nel sheet il furgone guarda a NORD,
 # qui procede verso DESTRA come il furgone 8-bit storico: cabina a +x).
 # Ombra e dettagli cotti nel foglio. `livery`: 0 = cella 5 «furgone consegna
 # VT» senza tinta (default: fermata e percorso consegne), 1 = cella 4

@@ -19,8 +19,8 @@ const MACHINE_ILLUSTRATIONS := {
 const SPLASH_ART := preload("res://assets/grafica_premium/splash_vending_1280.png")
 const SPLASH_ART_PORTRAIT_PATH := "res://assets/grafica_premium/splash_vending_portrait.png"
 const HUD_GLYPHS := preload("res://assets/ui/hud_glyphs.svg")
-const MENU_LOGO := preload("res://assets/ui/logo_vending.svg")
-const MENU_CITY := preload("res://assets/ui/menu_city.svg")
+const MENU_LOGO := preload("res://assets/grafica_premium/logo_vending_premium.png")
+const MENU_CITY := preload("res://assets/grafica_premium/menu_sfondo_premium.png")
 # Pagina della repo per il link del menu (issue #16).
 const REPO_URL := "https://github.com/lenny76/vending-tycoon"
 # Foglio dei tipi/stati del distributore (stesso asset usato dalla mappa,
@@ -1370,12 +1370,15 @@ func _build_menu() -> void:
 	menu_root.theme = _design_theme
 	layer.add_child(menu_root)
 	menu_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	menu_root.color = Color(0.06, 0.08, 0.12, 0.88)
+	menu_root.color = Color(0.06, 0.08, 0.12, 0.68)
 	menu_root.hide()
 	var backdrop := TextureRect.new()
 	backdrop.texture = MENU_CITY
 	backdrop.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	backdrop.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	backdrop.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
+	# Il fondale RGB sta sotto la tinta del menu; la vignetta resta sopra.
+	backdrop.show_behind_parent = true
 	backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	menu_root.add_child(backdrop)
 	backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -1458,6 +1461,7 @@ func _build_menu() -> void:
 	mark.texture = MENU_LOGO
 	mark.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	mark.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	mark.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	mark.custom_minimum_size = Vector2(38, 38)
 	mark.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	brand.add_child(mark)

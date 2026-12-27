@@ -1738,6 +1738,10 @@ func _run() -> void:
 	if app.city_map._popups.size() != 1:
 		_finish("Il pop-up vendita deve essere registrato una sola volta (issue #18).")
 		return
+	var sale_popup: Dictionary = app.city_map._popups[0]
+	if sale_popup["text"] != "+€12.50" or sale_popup["digits"] != "12.50":
+		_finish("Il badge premium deve mostrare l'importo della vendita senza ripetere il prefisso +€ (issue #66).")
+		return
 	if app.city_map.spawn_sale_popup("locazione_inesistente", 1.0):
 		_finish("spawn_sale_popup su una locazione inesistente deve fallire (issue #18).")
 		return

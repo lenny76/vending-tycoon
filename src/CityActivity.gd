@@ -1,15 +1,16 @@
 extends Node2D
 
 const TILE := 16.0
-# Issue #61 (v0.22): traffico ambientale con gli sprite premium del foglio
-# veicoli (celle 0/1/2: auto rossa, blu, bianca, orientate a NORD). Ombra e
+# Issue #66: traffico ambientale con auto, taxi, scooter e autobus dal
+# foglio premium orientato a NORD. Ombra e
 # dettagli sono cotti nel foglio: niente più rettangoli e bande manuali.
 # I colori restano quelli nativi del sheet (modulare sprite rossi/blu con
 # tinte produce fango). Asset vettoriale: filtro LINEAR esplicito (in Godot 4
 # texture_filter non è ereditato dai figli e il default di progetto è NEAREST).
-const CAR_SHEET := preload("res://assets/grafica_premium/veicoli_premium.png")
+const CityMapScript := preload("res://src/map/CityMap.gd")
+const CAR_SHEET := preload("res://assets/grafica_premium/veicoli_premium_esteso.png")
 const CAR_CELL_SIZE := Vector2(48, 80)
-const CAR_DRAW_SIZE := Vector2(10, 16.7)
+const AMBIENT_CELLS := [0, 7, 1, 6, 2, 8]
 const MAX_CARS_PER_ROAD := 7
 
 var _roads: Array[Dictionary] = []
@@ -65,11 +66,14 @@ func _draw() -> void:
 			continue
 		var horizontal := r.size.x >= r.size.y
 		var length := r.size.x if horizontal else r.size.y
+		var half_width := (r.size.y if horizontal else r.size.x) * 0.5
+		var lane_offset := minf(6.0, half_width * 0.44)
+		var road_phase := int((r.position.x + r.position.y) / TILE)
 		var count := int(road["count"])
 		for i in range(count):
 			var direction := 1.0 if i % 2 == 0 else -1.0
 			var phase := fposmod(_clock * 36.0 * direction + length * i / float(count), length)
-			var offset := direction * minf(6.0, (r.size.y if horizontal else r.size.x) * 0.22)
+			var offset := direction * lane_offset
 			var center := Vector2(r.position.x + phase, r.get_center().y + offset) if horizontal \
 					else Vector2(r.get_center().x + offset, r.position.y + phase)
 			if not bounds.has_point(center):
@@ -78,7 +82,9 @@ func _draw() -> void:
 			# (stessa convenzione del traffico stradale di CityMap).
 			var dir_vec := Vector2(direction, 0.0) if horizontal else Vector2(0.0, direction)
 			draw_set_transform(center, dir_vec.angle() + PI / 2.0)
-			var cell := i % 3
-			draw_texture_rect_region(CAR_SHEET, Rect2(-CAR_DRAW_SIZE / 2.0, CAR_DRAW_SIZE),
+			var cell := int(AMBIENT_CELLS[posmod(i + road_phase, AMBIENT_CELLS.size())])
+			var size := CityMapScript.premium_vehicle_draw_size(cell)
+			size.x = minf(size.x, lane_offset * 2.0)
+			draw_texture_rect_region(CAR_SHEET, Rect2(-size / 2.0, size),
 					Rect2(Vector2(cell * CAR_CELL_SIZE.x, 0), CAR_CELL_SIZE))
 			draw_set_transform(Vector2.ZERO)

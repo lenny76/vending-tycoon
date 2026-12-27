@@ -1637,10 +1637,9 @@ func _test_citta_viva_helpers() -> void:
 			"Folla: seme 0.2 visibile anche a transito nullo (base 25%)")
 	_check(CityMapScript.crowd_visible(0.99, 1.0),
 			"Folla: al picco (share 1.0) ogni seme < 1 è visibile")
-	# Passanti (issue #41, aggiornati issue #61): il foglio premium
-	# cittadini_premium.png è 4 archetipi (righe) × 4 fotogrammi di camminata
-	# (colonne), celle 32×32. La variante [0..7] mappa sulla riga (variante
-	# % 4) e resta fissa per passante (niente lampeggio tra archetipi); il
+	# Passanti (issue #41, aggiornati issue #66): il foglio premium
+	# ha 8 righe archetipo × 4 colonne di camminata, celle 32×32.
+	# La variante [0..7] è direttamente la riga e resta fissa per passante; il
 	# fotogramma è una funzione pura di distanza percorsa + offset individuale
 	# (nessuna modifica alla simulazione).
 	var celle := {}
@@ -1648,15 +1647,15 @@ func _test_citta_viva_helpers() -> void:
 	for v in range(8):
 		var o: Vector2 = CityMapScript.citizen_cell_origin(v)
 		celle[o] = true
-		if o.x < 0.0 or o.y < 0.0 or o.x > 96.0 or o.y > 96.0:
+		if o != Vector2(0, v * 32):
 			celle_ok = false
-	_check(celle.size() == 4 and celle_ok,
-			"Passanti: 8 varianti su 4 archetipi (riga = v%4) del foglio premium 4×4 (issue #41/#61)")
+	_check(celle.size() == 8 and celle_ok,
+			"Passanti: 8 varianti su 8 righe distinte del foglio premium (issue #66)")
 	_check(CityMapScript.citizen_cell_origin(0) == Vector2(0, 0) \
-			and CityMapScript.citizen_cell_origin(5) == Vector2(0, 32) \
-			and CityMapScript.citizen_cell_origin(-3) == CityMapScript.citizen_cell_origin(0) \
-			and CityMapScript.citizen_cell_origin(99) == CityMapScript.citizen_cell_origin(3),
-			"Passanti: variante → riga (v%4) e clamp fuori range")
+			and CityMapScript.citizen_cell_origin(5) == Vector2(0, 160) \
+			and CityMapScript.citizen_cell_origin(-3) == Vector2(0, 0) \
+			and CityMapScript.citizen_cell_origin(99) == Vector2(0, 224),
+			"Passanti: variante → riga e clamp fuori range")
 	_check(CityMapScript.citizen_cell_origin(2, 3) == Vector2(96, 64) \
 			and CityMapScript.citizen_cell_origin(2, 0) == Vector2(0, 64),
 			"Passanti: fotogramma → colonna (frame*32)")
