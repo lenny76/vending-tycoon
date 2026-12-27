@@ -167,7 +167,7 @@ pacchetto di asset premium** in `assets/grafica_premium/`. Vale per tutti i nuov
 - Eroe: distributore premium in scala 0,86 a (200, 302), anelli decorativi, 4 prodotti
   fluttuanti (acqua, caffè, energy, snack), moneta oro r 56 con alone.
 - Wordmark a x = 778: eyebrow `#9AE2EE`, "VENDING" avorio, "TYCOON" oro, regola oro+ciano,
-  tagline "IL TUO IMPERO IN CITTÀ", chip "48 SEDI" e "6 FAMIGLIE URBANE". Vignetta + luce alto.
+  tagline "IL TUO IMPERO IN CITTÀ" (nessuna chip numerica: le vecchie «48 SEDI» / «6 FAMIGLIE URBANE» sono state rimosse perché dati del mondo v2). Vignetta + luce alto.
 
 ### Concept board (1280×960)
 - Header; pannello scena 816×656 con cornice arrotondata r 26 (bordo `#465A73`): scena mondo
@@ -550,8 +550,8 @@ inferiore 30%).
 - **Fascia sicura contenuti chiave: x 130–950** (76% centrale della larghezza). Tutti gli
   elementi con significato ricadono in **x 160–923**: eyebrow a (271–299), wordmark
   "VENDING" (161–923, baseline 492, size 182,3 px) e "TYCOON" oro (175–905, baseline 662),
-  regola oro/ciano (y ≈ 712), tagline "IL TUO IMPERO IN CITTÀ" (y ≈ 740–777), chip
-  "48 SEDI" / "6 FAMIGLIE URBANE" (y 812–860), eroe distributore (x 348–731, y 930–1658,
+  regola oro/ciano (y ≈ 712), tagline "IL TUO IMPERO IN CITTÀ" (y ≈ 740–777), fascia chips
+  lasciata libera (y 812–860, chip numeriche rimosse), eroe distributore (x 348–731, y 930–1658,
   scala 1,04), moneta oro (736–846, y 1570–1665, r 56), 4 prodotti fluttuanti
   (x 161–227 e 856–915). Restano fuori solo decorazioni (scintille/alone) e lo sfondo.
 - **Verifica cover (ritaglio centrale)**:
