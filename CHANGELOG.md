@@ -2,9 +2,10 @@
 
 Le novità e le correzioni rilevanti per chi gioca vengono raccolte sotto **In sviluppo** fino al prossimo rilascio. Al rilascio, le voci passano in una sezione con numero di versione e data.
 
-## In sviluppo
+## 0.32 - 2026-12-27
 
 - **Schermo intero (issue #74):** nuovo interruttore in **Impostazioni → Schermo**, accessibile anche in partita. Su desktop puoi usare **F11** e la scelta viene ricordata al riavvio. Sul web lo schermo intero si attiva dal pulsante e lo stato si aggiorna anche all’uscita con Esc.
+- **Splash iniziale ripulito:** rimosse le vecchie chip numeriche «48 SEDI» e «6 FAMIGLIE URBANE» (dati del mondo v2) dalle immagini di apertura orizzontale, verticale e di boot; restano tagline, titolo e sottotitolo. Aggiornati sorgenti VectorCraft/SVG e guida di stile.
 
 ## 0.31 - 2026-12-27
 

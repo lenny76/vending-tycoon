@@ -5,8 +5,8 @@ config_version=5
 [application]
 
 config/name="Vending Tycoon"
-config/version="0.31"
-config/build_timestamp="27/12/2026 10:54 UTC"
+config/version="0.32"
+config/build_timestamp="27/12/2026 15:36 UTC"
 run/main_scene="res://src/Main.tscn"
 config/icon="res://assets/grafica_premium/icona_app_512.png"
 boot_splash/bg_color=Color(0.039, 0.055, 0.086, 1)
