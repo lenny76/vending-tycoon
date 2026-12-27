@@ -1,9 +1,9 @@
 extends RefCounted
 
-# Cache della sola geometria: un layout per mondo fisso, uno per seme
-# nel mondo v4. Due livelli conservano il seme intero senza troncamenti.
-# Le distanze contano gli archi stradali tra le celle d'accesso, senza
-# i segmenti fuori strada (dal punto d'accesso alla cella).
+# Cache della sola geometria: un layout per mondo fisso, uno per seme nei
+# mondi procedurali (v4, v5). Due livelli conservano il seme intero senza
+# troncamenti. Le distanze contano gli archi stradali tra le celle d'accesso,
+# senza i segmenti fuori strada (dal punto d'accesso alla cella).
 static var _distances_by_world: Dictionary[int, Dictionary] = {}
 
 
@@ -11,7 +11,9 @@ static func distance(world_version: int, site_id: String, location_id: String, s
 	# Solo i mondi espansi hanno sede su strada: v1 => -1 (come prima).
 	if not GameData.is_expanded_world(world_version):
 		return -1
-	var layout_seed := seed_value if world_version == GameData.PROCEDURAL_CITY_WORLD else 0
+	# Seme di layout solo per i mondi procedurali (v4, v5); i mondi fissi
+	# (v2, v3) usano la geometria deterministica con chiave 0.
+	var layout_seed := seed_value if GameData.is_procedural_world(world_version) else 0
 	var by_seed: Dictionary = _distances_by_world.get_or_add(world_version, {})
 	if not by_seed.has(layout_seed):
 		var map_script: Script = load("res://src/map/MapData.gd")

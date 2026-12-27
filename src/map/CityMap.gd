@@ -1952,12 +1952,23 @@ func _draw_river(c: CanvasItem) -> void:
 
 # I blocchi decorativi hanno una zona stabile; il seme cambia solo i
 # dettagli e non sposta attività, strade o bersagli cliccabili.
+# World v5 (fase UI pre-release): il layout porta "block_zones" esplicite
+# (parallelo a "blocks") e il tessuto si disegna con il renderer compatto
+# _block_v5 — centro/verde/residenziale/industria distinguibili su tessuto
+# denso. v1-v4 restano sul percorso storico invariato (stessa scelta stabile
+# di zona e stesse routine di disegno, byte per byte).
 func _draw_urban_blocks(c: CanvasItem) -> void:
 	var rng := RandomNumberGenerator.new()
-	for block: Rect2 in _layout.get("blocks", []):
+	var blocks: Array = _layout.get("blocks", [])
+	var zones: Array = _layout.get("block_zones", []) if _layout_wv >= 5 else []
+	for i in range(blocks.size()):
+		var block: Rect2 = blocks[i]
 		var lot := _tile_rect(block)
 		rng.seed = 70000 + int(game.seed) + int(block.position.x) * 157 + int(block.position.y) * 997
 		c.draw_rect(lot, MapData.COL["ground"].darkened(0.04))
+		if _layout_wv >= 5:
+			_block_v5(c, lot, urban_block_zone(zones, i), rng)
+			continue
 		# World v3 (issue #62): zone con le proprie soglie (i blocchi v2
 		# traslati restano coerenti con block_zone_v2 in coordinate locali).
 		var zone := MapData.block_zone_v3(block) if _layout_wv >= 3 else MapData.block_zone_v2(block)
@@ -1972,6 +1983,130 @@ func _draw_urban_blocks(c: CanvasItem) -> void:
 				_block_industrial(c, lot, rng)
 			_:
 				_block_plaza(c, lot, rng)
+
+
+# Zona di tessuto del blocco i-esimo di un layout v5: "block_zones" è
+# parallelo a "blocks" (invariante del validatore v5). Difensivamente un
+# indice fuori scala o un nome ignoto ricade su "plaza": il renderer non
+# crasha su layout malformati. Funzione pura e statica: i test la consumano
+# sul layout reale senza istanziare la scena.
+static func urban_block_zone(zones: Array, index: int) -> String:
+	if index < 0 or index >= zones.size():
+		return "plaza"
+	var zone := String(zones[index])
+	return zone if zone in ["residential", "commercial", "industrial", "green"] else "plaza"
+
+
+# --- Tessuto v5 compatto (fase UI) -------------------------------------------
+# I blocchi v5 sono piccoli (4-14 tile di lato) e fitti: le routine storiche,
+# calate su blocchi grandi, non bastano. Qui la stessa lingua visiva —
+# atlante tessuto, palette urbana, alberi premium, vista rigorosamente
+# dall'alto — dimensionata sulla misura del blocco: piastra di zona, 1-4
+# strutture e dettagli, sempre DENTRO il lotto, così i passaggi di 1 tile
+# fra blocchi restano erba e strade/concessioni/pad restano leggibili.
+# Determinismo: il rng del blocco (seme stabile per posizione) varia solo i
+# dettagli; il disegno vive nel layer _static, ridisegnato solo al rebuild
+# del layout (nessun lavoro ripetuto a ogni frame).
+func _block_v5(c: CanvasItem, lot: Rect2, zone: String, rng: RandomNumberGenerator) -> void:
+	match zone:
+		"residential":
+			_block_v5_residential(c, lot, rng)
+		"commercial":
+			_block_v5_commercial(c, lot, rng)
+		"industrial":
+			_block_v5_industrial(c, lot, rng)
+		_:
+			_block_v5_green(c, lot, rng)
+
+
+# Residenziale: cortili alternati con case dell'atlante tessuto (frame 0-2)
+# e alberi; il fondo verde caldo distingue il quartiere dal centro grigio.
+func _block_v5_residential(c: CanvasItem, lot: Rect2, rng: RandomNumberGenerator) -> void:
+	var cols := clampi(int(lot.size.x / 40.0), 1, 4)
+	var rows := clampi(int(lot.size.y / 40.0), 1, 3)
+	var cell := lot.size / Vector2(cols, rows)
+	c.draw_rect(lot, Color8(99, 128, 80))
+	for ry in range(rows):
+		for rx in range(cols):
+			var yard := Rect2(lot.position + Vector2(rx, ry) * cell, cell).grow(-2.0)
+			if yard.size.x < 10.0 or yard.size.y < 10.0:
+				continue
+			c.draw_rect(yard, Color8(111, 145, 89) if (rx + ry) % 2 == 0 else Color8(103, 137, 84))
+			var side := minf(30.0, minf(yard.size.x, yard.size.y) - 4.0)
+			var house := Rect2(yard.position + (yard.size - Vector2.ONE * side) * 0.5,
+					Vector2.ONE * side)
+			_draw_urban_tile(c, house.get_center(), side, rng.randi_range(0, 2))
+			if rng.randf() < 0.45:
+				_draw_tree(c, yard.position + Vector2(yard.size.x - 11.0, 3.0), 0.85,
+						rng.randi_range(0, 1))
+
+
+# Centro/commerciale: pavement chiaro, insegne dell'atlante (frame 3-5) e
+# marciapiede con cordolo: la zona più "costruita" e chiara del tessuto.
+func _block_v5_commercial(c: CanvasItem, lot: Rect2, rng: RandomNumberGenerator) -> void:
+	var cols := clampi(int(lot.size.x / 48.0), 1, 4)
+	var band := minf(16.0, lot.size.y * 0.3)
+	var cell_w := lot.size.x / float(cols)
+	c.draw_rect(lot, Color8(150, 146, 136))
+	c.draw_rect(Rect2(lot.position.x, lot.end.y - band, lot.size.x, band),
+			Color8(201, 196, 182))
+	c.draw_rect(Rect2(lot.position.x, lot.end.y - band, lot.size.x, 2.0), Color8(169, 164, 150))
+	for i in range(cols):
+		var side := minf(34.0, minf(cell_w - 6.0, lot.size.y - band - 6.0))
+		if side < 10.0:
+			continue
+		var center := Vector2(lot.position.x + (i + 0.5) * cell_w,
+				lot.position.y + (lot.size.y - band) * 0.5)
+		_draw_urban_tile(c, center, side, rng.randi_range(3, 5))
+		if i + 1 < cols:
+			var seam := lot.position.x + (i + 1) * cell_w
+			c.draw_line(Vector2(seam, lot.position.y + 2.0), Vector2(seam, lot.end.y - band),
+					Color8(150, 146, 136).darkened(0.15))
+
+
+# Industria: capannoni dell'atlante (frame 6-8) su lastra grigia con bordo
+# e corsia di carico asfaltata (auto parcheggiate a caso): il tono scuro
+# freddo distingue l'industria lungo il fiume.
+func _block_v5_industrial(c: CanvasItem, lot: Rect2, rng: RandomNumberGenerator) -> void:
+	var cols := clampi(int(lot.size.x / 56.0), 1, 3)
+	var lane := minf(12.0, lot.size.y * 0.25)
+	var cell_w := lot.size.x / float(cols)
+	c.draw_rect(lot, Color8(94, 101, 108))
+	c.draw_rect(lot, Color8(120, 126, 132), false, 2.0)
+	c.draw_rect(Rect2(lot.position.x, lot.end.y - lane, lot.size.x, lane), MapData.COL["road"])
+	for i in range(cols):
+		var side := minf(38.0, minf(cell_w - 8.0, lot.size.y - lane - 8.0))
+		if side < 10.0:
+			continue
+		var center := Vector2(lot.position.x + (i + 0.5) * cell_w,
+				lot.position.y + (lot.size.y - lane) * 0.5)
+		_draw_urban_tile(c, center, side, rng.randi_range(6, 8))
+		if rng.randf() < 0.5:
+			_draw_car(c, Vector2(lot.position.x + (i + 0.5) * cell_w - 4.0,
+					lot.end.y - lane + 1.0), Color8(160, 166, 160))
+
+
+# Verde: parco tascabile — piastra erbosa con siepe chiara, sentiero,
+# alberi sparsi e stagno sui blocchi grandi: deve distinguersi dall'erba
+# circostante anche da lontano (zoom di fit).
+func _block_v5_green(c: CanvasItem, lot: Rect2, rng: RandomNumberGenerator) -> void:
+	c.draw_style_box(_rounded_box(Color8(111, 145, 89), 6, Color8(133, 167, 110), 2),
+			lot.grow(-2.0))
+	var inner := lot.grow(-8.0)
+	if inner.size.x > 20.0 and inner.size.y > 20.0:
+		c.draw_rect(Rect2(lot.position.x + 4.0, lot.get_center().y - 3.0,
+				lot.size.x - 8.0, 6.0), Color8(201, 196, 182))
+	var span_x := maxf(inner.size.x - 14.0, 1.0)
+	var span_y := maxf(inner.size.y - 14.0, 1.0)
+	var trees := clampi(int(lot.get_area() / 2200.0), 2, 6)
+	for i in range(trees):
+		var p := inner.position + Vector2(rng.randf_range(0.0, span_x), rng.randf_range(0.0, span_y))
+		_draw_tree(c, p, rng.randf_range(0.9, 1.2), rng.randi_range(0, 2))
+	if lot.size.x >= 112.0 and lot.size.y >= 96.0:
+		var pond := Rect2(lot.get_center() - Vector2(14, 9), Vector2(28, 18))
+		c.draw_style_box(_rounded_box(MapData.COL["water"], 8), pond)
+		c.draw_line(pond.position + Vector2(4, 5), pond.end - Vector2(6, 5),
+				MapData.COL["water_shine"], 2, true)
 
 
 func _block_residential(c: CanvasItem, lot: Rect2, rng: RandomNumberGenerator) -> void:

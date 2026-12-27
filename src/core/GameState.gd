@@ -204,7 +204,7 @@ func start_new_game(seed: int = 0) -> Error:
 	var previous_intel: Dictionary = market_intel.duplicate()
 	var previous_report: Dictionary = last_delivery_report.duplicate(true)
 	_reset_state()
-	# Nuova partita: mondo più recente disponibile (v4). Il salvataggio
+	# Nuova partita: mondo più recente disponibile (v5). Il salvataggio
 	# subito sotto viene riscritto con questo mondo; se la scrittura fallisce,
 	# il rollback ripristina anche mondo e locazioni precedenti.
 	world_version = GameData.LATEST_WORLD

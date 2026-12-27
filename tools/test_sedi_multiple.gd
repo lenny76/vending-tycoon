@@ -365,7 +365,7 @@ func _test_world_v3() -> void:
 	_check(g.hq_offer("hq_nord").is_empty(), "v2: hq_nord fuori dal catalogo")
 	_check(g.hq_road_distance(CENTER, "station") == 53 and g.hq_road_distance(SOUTH, "convention") == 2,
 		"ancore v2 invariate: centro→stazione 53, sud A→convention 2")
-	# Fixture storica esplicita: le nuove partite ora sono v4.
+	# Fixture storica esplicita: le nuove partite ora sono v5.
 	g.world_version = GameData.FIXED_CITY_WORLD
 	g._init_locations()
 	_check(g.world_version == 3 and g.locations.size() == 72, "v3: mondo 3 con 72 locazioni")
@@ -427,9 +427,10 @@ func _test_world_v3() -> void:
 	legacy_v3["hq_site_id"] = ""
 	_check(SaveSystem.validate_snapshot(legacy_v3) == OK, "schema 1 senza sede su v3 accettato")
 	# Rifiuti: mondo ignoto, lotto v3 in snapshot v2, intel v3 in snapshot v2.
+	# v5 è ammesso: condivide i cataloghi v3 (72 locazioni, 12 lotti sede).
 	var bad: Dictionary = snap.duplicate(true)
 	bad["world_version"] = 5
-	_check(SaveSystem.validate_snapshot(bad) == ERR_FILE_CORRUPT, "world_version 5 rifiutato")
+	_check(SaveSystem.validate_snapshot(bad) == OK, "v5: snapshot con cataloghi v3 accettato")
 	bad["world_version"] = 0
 	_check(SaveSystem.validate_snapshot(bad) == ERR_FILE_CORRUPT, "v3: world_version 0 rifiutato")
 	var v2g := _game()

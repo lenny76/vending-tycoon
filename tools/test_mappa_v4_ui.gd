@@ -22,8 +22,8 @@ func _run() -> void:
 	app.seed_input.text = ""
 	app.menu_new_game.pressed.emit()
 	await process_frame
-	_check(app.playing and not app.menu_root.visible and game.seed > 0 and city._layout_wv == 4,
-		"Nuova partita con campo vuoto: seme casuale e mappa v4")
+	_check(app.playing and not app.menu_root.visible and game.seed > 0 and city._layout_wv == GameData.LATEST_WORLD,
+		"Nuova partita con campo vuoto: seme casuale e mappa v5")
 
 	app.seed_input.text = "1"
 	app._start_new_game()
@@ -55,7 +55,7 @@ func _run() -> void:
 	await process_frame
 	_check_layout(city, 42)
 	_check(first["districts"] != city._layout["districts"] and first["river"] != city._layout["river"]
-		and app._world_identity == Vector2i(4, 42) and is_same(app.minimap_view._last_layout, city._layout),
+		and app._world_identity == Vector2i(GameData.LATEST_WORLD, 42) and is_same(app.minimap_view._last_layout, city._layout),
 		"il cambio seme rigenera la geometria e aggiorna UI/minimappa")
 	await _check_interactions(app)
 
@@ -63,7 +63,7 @@ func _run() -> void:
 	app.playing = false
 	app._resume_game()
 	await process_frame
-	_check(app.playing and city._layout == first and game.seed == 1 and app._world_identity == Vector2i(4, 1),
+	_check(app.playing and city._layout == first and game.seed == 1 and app._world_identity == Vector2i(GameData.LATEST_WORLD, 1),
 		"Continua: stesso layout ripristinato dopo una partita con un altro seme")
 
 	game.world_version = 3
@@ -89,7 +89,7 @@ func _run() -> void:
 
 func _check_layout(city: City, seed_value: int) -> void:
 	var layout: Dictionary = city._layout
-	_check(layout == MapData.layout_for_seed(seed_value, 4)
+	_check(layout == MapData.layout_for_seed(seed_value, GameData.LATEST_WORLD)
 		and layout["districts"].size() == 72 and layout["hq_sites"].size() == 12,
 		"seme %d: tutti i lotti dal layout attivo" % seed_value)
 	var river: Rect2 = layout["river"]
@@ -146,7 +146,7 @@ func _check_interactions(app: MainApp) -> void:
 	city.set_data_overlay("distance")
 	city.set_coverage_focus(SITE, 2)
 	_check(city.get_coverage_focus() == SITE and city.get_coverage_focus_level() == 2,
-		"Rete e anteprima livello disponibili in v4")
+		"Rete e anteprima livello disponibili in v5")
 	city.set_time_of_day(1310, 0)
 	city._event_fx = City.EventFx.CONCERT | City.EventFx.HEAT
 	city.center_camera_on(city._stadium_lot.get_center())

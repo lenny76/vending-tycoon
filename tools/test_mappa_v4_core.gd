@@ -33,7 +33,12 @@ func _run() -> void:
 	var first := State.new()
 	var second := State.new()
 	var loaded := State.new()
-	_check(first.start_new_game(1) == OK and second.start_new_game(42) == OK, "due nuove partite v4 salvate")
+	_check(first.start_new_game(1) == OK and second.start_new_game(42) == OK, "due nuove partite salvate")
+	# Il contratto nuova partita ora usa v5 (LATEST_WORLD); questa fixture
+	# resta v4 esplicita. v4 e v5 condividono gli stessi cataloghi (72
+	# locazioni, 12 lotti sede), basta fissare il mondo sull'oggetto.
+	first.world_version = GameData.PROCEDURAL_CITY_WORLD
+	second.world_version = GameData.PROCEDURAL_CITY_WORLD
 	var first_layout := MapData.layout_for_seed(1, 4)
 	var second_layout := MapData.layout_for_seed(42, 4)
 	var first_expected := Distance.build_distances(first_layout)

@@ -1397,6 +1397,9 @@ func _run() -> void:
 		_finish("La minimappa deve evidenziare la sede posseduta.")
 		return
 	# Vista spostata all'angolo nord-ovest: il tasto deve riportarla sulla sede.
+	# Con lotti vicini ai bordi (i lotti v5 possono esserlo) la clamp dei
+	# margini di CityMap._clamp_camera impedisce la centratura esatta: ci si
+	# aspetta la posizione più vicina alla sede consentita dai bordi mappa.
 	app.city_map.center_camera_on(Vector2(0.0, 0.0))
 	var sede_center: Vector2 = app.city_map.hq_site_world_center("hq_centro")
 	if sede_center == Vector2.ZERO:
@@ -1405,9 +1408,10 @@ func _run() -> void:
 	app._on_map_home_pressed()
 	await process_frame
 	var camera_pos: Vector2 = app.city_map.camera.position
-	if not camera_pos.is_equal_approx(sede_center):
+	var expected_center := _clamped_view_center(app.city_map, sede_center)
+	if not camera_pos.is_equal_approx(expected_center):
 		_finish("Il tasto «Sede» non centra la vista sulla sede (atteso %s, trovato %s)." \
-				% [str(sede_center), str(camera_pos)])
+				% [str(expected_center), str(camera_pos)])
 		return
 	# Vendita della sede: il tasto sparisce; al ri-acquisto torna.
 	if not game.sell_hq("hq_centro"):
@@ -3860,6 +3864,20 @@ func _map_point_to_screen(map, world_point: Vector2, vp_size: Vector2) -> Vector
 # Centro del lotto della Stazione nel layout ATTIVO (px mondo).
 func _station_world_center(map) -> Vector2:
 	return map._tile_rect(map._district_by_id("station")["rect"]).get_center()
+
+
+# Posizione attesa di CityMap._clamp_camera per un punto del mondo: la vista
+# resta entro i bordi del layout attivo (centrata se la mappa entra tutta nel
+# viewport). Stessa regola del consumer, per asserzioni sulla centratura.
+func _clamped_view_center(map, point: Vector2) -> Vector2:
+	var vp: Vector2 = map.get_viewport().get_visible_rect().size
+	var w := float(map._layout.get("world_w", MapData.WORLD_W))
+	var h := float(map._layout.get("world_h", MapData.WORLD_H))
+	var hx: float = vp.x / (2.0 * map.camera.zoom.x)
+	var hy: float = vp.y / (2.0 * map.camera.zoom.y)
+	var cx: float = w / 2.0 if hx * 2.0 >= w else clampf(point.x, hx, w - hx)
+	var cy: float = h / 2.0 if hy * 2.0 >= h else clampf(point.y, hy, h - hy)
+	return Vector2(cx, cy)
 
 
 func _finish(failure: String) -> void:

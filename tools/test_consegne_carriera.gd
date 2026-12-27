@@ -52,7 +52,7 @@ func _run() -> void:
 		_check(false, "nuova partita avviata")
 		_finish(original)
 		return
-	_check(game.world_version == 4, "partita sulla città procedurale v4")
+	_check(game.world_version == GameData.LATEST_WORLD, "partita sulla città procedurale v5")
 	_sede_senza_squadre(game)
 	_furgone_senza_operatore(game)
 	_acquisti_e_stipendi(game)

@@ -28,7 +28,9 @@ extends RefCounted
 #   "grid_w"/"grid_h"/"world_w"/"world_h": dimensioni della griglia (tile) e
 #                del mondo (px). v1: 64×40 / 1024×640; v2: 128×152 / 2048×2432;
 #                v3: 192×232 / 3072×3712.
-#   "world_version": 1 (legacy), 2 (città espansa) oppure 3 (world v3, issue #62).
+#   "world_version": 1 (legacy), 2 (città espansa), 3 (world v3, issue #62),
+#                4 (isolati con fronti indipendenti, issue #73) o 5 (tessuto
+#                compatto con "block_zones"/"isolati", mondo di default).
 #   Solo v2: "river" (Rect2 fiume), "bridges" (Array di 2 Rect2), "blocks"
 #                (Array di Rect2 — blocchi urbani interni decorativi, zona
 #                posizionale via block_zone_v2/BLOCK_ZONES_V2 dalla v0.8.5),
@@ -464,6 +466,11 @@ static func layout_for_seed(s: int, world_version: int = 1) -> Dictionary:
 		return expanded_v3_layout()
 	if int(world_version) == 4:
 		return expanded_v4_layout(s)
+	if int(world_version) == 5:
+		# Mondo v5 (MapGeometryV5): attivato nel core come LATEST_WORLD per
+		# le nuove partite. Stesso contratto di layout di v4 più le chiavi
+		# extra "block_zones"/"isolati" consumate dal renderer CityMap.
+		return load("res://src/map/MapGeometryV5.gd").generate(s)
 	if s == 0:
 		return legacy_layout()
 	var rng := RandomNumberGenerator.new()
@@ -1066,6 +1073,8 @@ static func layout_errors(layout: Dictionary) -> Array:
 		return _layout_errors_v3(layout)
 	if typeof(layout) == TYPE_DICTIONARY and int(layout.get("world_version", 1)) == 4:
 		return _layout_errors_v4(layout)
+	if typeof(layout) == TYPE_DICTIONARY and int(layout.get("world_version", 1)) == 5:
+		return load("res://src/map/MapGeometryV5.gd").layout_errors(layout)
 	var errors: Array = []
 	if typeof(layout) != TYPE_DICTIONARY:
 		errors.append("layout: non è un Dictionary")
