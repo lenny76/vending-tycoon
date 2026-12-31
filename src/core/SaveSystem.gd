@@ -52,6 +52,16 @@ extends RefCounted
 
 const SCHEMA_VERSION := 2
 const LEGACY_HQ_LEVELS := {"hq_centro": 1, "hq_quartiere": 2, "hq_periferia": 3}
+# Limiti difensivi per il campo opzionale "commerciale": interi non negativi
+# e bounded, cosi' un salvataggio corrotto non arriva a String()/int() su
+# tipi composti o null.
+const MAX_COMMERCIAL_DAY := 2147483647
+const MAX_COMMERCIAL_DISTANCE := 1000000
+const MAX_COMMERCIAL_DURATA := 100000
+const MAX_COMMERCIAL_REP := 100
+const MAX_COMMERCIAL_MACHINES := 64
+const MAX_COMMERCIAL_BREAK_EVEN_UNITS := 1000000
+const MAX_COMMERCIAL_CONSIDERED := 10000
 
 # Percorso del salvataggio principale (autosave, sovrascrivibile dai test).
 static var save_path := "user://vending_save.json"
@@ -215,6 +225,12 @@ static func validate_snapshot(data: Variant) -> Error:
 	if not _is_int(world) or (int(world) != GameData.LEGACY_WORLD and not GameData.is_expanded_world(int(world))):
 		return ERR_FILE_CORRUPT
 	if dict.has("market_intel") and not _validate_market_intel(dict["market_intel"], int(world)):
+		return ERR_FILE_CORRUPT
+	# Campo opzionale: commerciale aziendale. Assente nei salvataggi
+	# precedenti => bloccato/non assunto (compatibilita' legacy). Se presente,
+	# valida struttura minima e id locazione del mondo.
+	var commerciale_v: Variant = dict.get("commerciale", null)
+	if commerciale_v != null and not _validate_commerciale(commerciale_v, int(world)):
 		return ERR_FILE_CORRUPT
 	if int(dict["schema_version"]) == 1:
 		if not _validate_legacy_hq(dict, int(world)):
@@ -444,6 +460,140 @@ static func _validate_priorities(pri: Variant) -> bool:
 	return true
 
 
+static func _validate_commerciale(data: Variant, world: int) -> bool:
+	if not data is Dictionary:
+		return false
+	var d: Dictionary = data
+	for flag in ["unlocked", "hired"]:
+		if d.has(flag) and not d[flag] is bool:
+			return false
+	var unlocked := bool(d.get("unlocked", false))
+	var hired := bool(d.get("hired", false))
+	# Coerenza dello stato: assunto richiede sblocco; incarico attivo
+	# richiede commerciale assunto.
+	if hired and not unlocked:
+		return false
+	var ids := {}
+	for loc in GameData.locations_for_world(world):
+		ids[loc["id"]] = true
+	for key in ["assignment", "last_report"]:
+		if not d.has(key) or d[key] == null:
+			continue
+		if not d[key] is Dictionary:
+			return false
+		var e: Dictionary = d[key]
+		if e.is_empty():
+			continue
+		if key == "assignment" and not hired:
+			return false
+		if not e.get("site_id", null) is String:
+			return false
+		for int_key in ["started_day", "due_day", "day", "resolved_day"]:
+			if e.has(int_key) and not _is_int_in(e[int_key], 0, MAX_COMMERCIAL_DAY):
+				return false
+		if e.has("considered") and not _is_int_in(e["considered"], 0, MAX_COMMERCIAL_CONSIDERED):
+			return false
+		for bool_key in ["ready", "completed", "guaranteed", "recommended_accessible",
+				"recommended_contract_affordable", "alternative_accessible"]:
+			if e.has(bool_key) and not e[bool_key] is bool:
+				return false
+		for str_key in ["site_name", "reason", "disclaimer", "recommended_id",
+				"recommendation_note", "alternative_reason"]:
+			if e.has(str_key) and not e[str_key] is String:
+				return false
+		var candidates: Variant = e.get("candidates", [])
+		if not candidates is Array:
+			return false
+		for candidate in candidates:
+			if not _validate_commercial_candidate(candidate, ids):
+				return false
+	return true
+
+
+static func _validate_commercial_candidate(candidate: Variant, ids: Dictionary) -> bool:
+	if not candidate is Dictionary:
+		return false
+	var d: Dictionary = candidate
+	var id: Variant = d.get("id", null)
+	if not id is String or not ids.has(id):
+		return false
+	# Interi non negativi e bounded per i campi numerici del candidato.
+	var int_bounds := {
+		"distance": [0, MAX_COMMERCIAL_DISTANCE],
+		"durata": [0, MAX_COMMERCIAL_DURATA],
+		"rep_min": [0, MAX_COMMERCIAL_REP],
+		"max_machines": [0, MAX_COMMERCIAL_MACHINES],
+		"estimated_sales": [0, GameData.MACHINE_DAILY_CAP],
+	}
+	for int_key in int_bounds:
+		if d.has(int_key):
+			var bounds: Array = int_bounds[int_key]
+			if not _is_int_in(d[int_key], int(bounds[0]), int(bounds[1])):
+				return false
+	for bool_key in ["guaranteed", "affordable_contract", "affordable_total"]:
+		if d.has(bool_key) and not d[bool_key] is bool:
+			return false
+	for str_key in ["name", "tipo", "product_id", "product_name"]:
+		if d.has(str_key) and not d[str_key] is String:
+			return false
+	if d.has("product_id") and String(d["product_id"]) != "" \
+			and GameData.product_by_id(String(d["product_id"])).is_empty():
+		return false
+	for num_key in ["efficiency", "transport_cost", "canone_base", "patto", "daily_rent",
+			"entry_cost", "contract_cost", "machine_cost", "total_entry_cost",
+			"minimum_winning_bid", "contract_cash_required", "total_cash_required",
+			"cash_available", "cash_shortfall",
+			"sale_price", "stock_unit_cost", "unit_margin", "estimated_revenue",
+			"estimated_stock_cost", "estimated_daily_cost", "estimated_daily_margin"]:
+		if d.has(num_key) and not _is_finite(d[num_key]):
+			return false
+	# I nuovi importi di cassa non possono essere negativi.
+	for nonneg_key in ["contract_cost", "machine_cost", "total_entry_cost",
+			"minimum_winning_bid", "contract_cash_required", "total_cash_required",
+			"cash_available", "cash_shortfall"]:
+		if d.has(nonneg_key) and _is_finite(d[nonneg_key]) and float(d[nonneg_key]) < 0.0:
+			return false
+	if d.has("break_even_sales") and d["break_even_sales"] != null:
+		if not _is_finite(d["break_even_sales"]) or float(d["break_even_sales"]) < 0.0:
+			return false
+	if d.has("break_even_units") and d["break_even_units"] != null:
+		if not _is_int_in(d["break_even_units"], 0, MAX_COMMERCIAL_BREAK_EVEN_UNITS):
+			return false
+	if d.has("demand"):
+		if not d["demand"] is Dictionary:
+			return false
+		for pid in d["demand"]:
+			if not pid is String or GameData.product_by_id(pid).is_empty():
+				return false
+			var item: Variant = d["demand"][pid]
+			if not item is Dictionary:
+				return false
+			if not item.has("interested") or not _is_finite(item["interested"]) \
+					or float(item["interested"]) < 0.0:
+				return false
+			if not item.has("sales") or not _is_int_in(item["sales"], 0, GameData.MACHINE_DAILY_CAP):
+				return false
+			if not item.has("revenue") or not _is_finite(item["revenue"]) \
+					or float(item["revenue"]) < 0.0:
+				return false
+	if d.has("assumptions"):
+		if not d["assumptions"] is Dictionary:
+			return false
+		var a: Dictionary = d["assumptions"]
+		if a.has("day") and not _is_int_in(a["day"], 0, MAX_COMMERCIAL_DAY):
+			return false
+		for str_key in ["rent_basis", "price_basis", "stock_cost_basis", "transport_basis",
+				"break_even_formula", "excluded_costs", "entry_cost_basis", "cash_basis"]:
+			if a.has(str_key) and not a[str_key] is String:
+				return false
+		if a.has("guaranteed") and not a["guaranteed"] is bool:
+			return false
+		for k in ["daily_rent", "transport_cost", "sale_price", "stock_unit_cost", "unit_margin"]:
+			if a.has(k) and not _is_finite(a[k]):
+				return false
+	return true
+
+
 static func _validate_market_intel(intel: Variant, world: int) -> bool:
 	if not intel is Dictionary:
 		return false
@@ -468,6 +618,19 @@ static func _is_int(v: Variant) -> bool:
 	if typeof(v) == TYPE_FLOAT:
 		return is_finite(v) and v == floorf(v)
 	return false
+
+
+# Intero valido compreso tra lower e upper (estremi inclusi). Controlla il
+# range anche prima della conversione a int per evitare overflow da float
+# enormi provenienti da JSON.
+static func _is_int_in(v: Variant, lower: int, upper: int) -> bool:
+	if not _is_int(v):
+		return false
+	if typeof(v) == TYPE_FLOAT:
+		if float(v) < float(lower) or float(v) > float(upper):
+			return false
+	var n := int(v)
+	return n >= lower and n <= upper
 
 
 static func _is_finite(v: Variant) -> bool:

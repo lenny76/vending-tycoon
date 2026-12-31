@@ -444,6 +444,13 @@ const STAFF_WAGE := 14.0
 # dal livello della sede.
 const TECHNICIAN_HIRE_COST := 40.0
 const TECHNICIAN_WAGE := 18.0
+# Commerciale unico aziendale: stipendio giornaliero senza costo di ingresso.
+# Lo sblocco richiede una sede operativa (almeno una squadra) e una rete
+# minima di macchine attive distribuite su piu' concessioni attive.
+const COMMERCIAL_SALARY := 14.0
+const COMMERCIAL_WAGE := COMMERCIAL_SALARY
+const COMMERCIAL_MIN_MACHINES := 3
+const COMMERCIAL_MIN_CONCESSIONS := 2
 
 static func hq_radius(level: int) -> int:
 	return 20 + 5 * level if level > 0 else 0

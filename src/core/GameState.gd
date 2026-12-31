@@ -99,6 +99,7 @@ const MISS_REASON_UNREACHABLE := "senza collegamento stradale con una sede opera
 # Issue #58: il residuo minimo è stato rinviato dalla guardia degli split:
 # una sosta aggiuntiva per poche unità costerebbe più del suo valore.
 const MISS_REASON_DEFERRED := "rifornimento minimo rinviato: la sosta aggiuntiva costerebbe troppo"
+const COMMERCIAL_DISCLAIMER := "Stime non garantite: domanda, canone e costi sono ipotesi dichiarate, non risultati certi. Le stime non includono ammortamento del distributore, stipendi (commerciale e sede), imprevisti e investimenti."
 
 # Budget iniziale: unico punto di verità GameData.STARTING_CASH (v0.8.3,
 # in sviluppo: i test di economia/salvataggio lo aspettano come cassa di
@@ -136,6 +137,16 @@ var delivery_priorities: Dictionary = {}
 # "cost", "sites"}. Vuoto finché non c'è stata una sessione con sede; si svuota a
 # nuova partita, al caricamento e nei giorni senza sede.
 var last_delivery_report: Dictionary = {}
+
+# Commerciale aziendale (unico): stato persistito nel campo OPZIONALE
+# "commerciale" dello snapshot. Chiavi:
+#   unlocked    sblocco storico permanente (non torna mai false);
+#   hired       assunto, stipendio giornaliero addebitato con la sede;
+#   assignment  incarico attivo ({} se nessuno), matura al prossimo giorno;
+#   last_report ultimo report pronto ({} se nessuno).
+# Salario: GameData.COMMERCIAL_SALARY/giorno, senza fee, contabilizzato in
+# hq_cost e nel conto @sede come gli altri stipendi.
+var commerciale: Dictionary = _new_commerciale()
 
 # Storico finanziario mobile per locazione (v0.3.0). Chiave: id locazione;
 # valore: Array di record giornalieri, uno per giorno con attività:
@@ -203,6 +214,7 @@ func start_new_game(seed: int = 0) -> Error:
 	var previous_priorities: Dictionary = delivery_priorities.duplicate()
 	var previous_intel: Dictionary = market_intel.duplicate()
 	var previous_report: Dictionary = last_delivery_report.duplicate(true)
+	var previous_commerciale: Dictionary = commerciale.duplicate(true)
 	_reset_state()
 	# Nuova partita: mondo più recente disponibile (v5). Il salvataggio
 	# subito sotto viene riscritto con questo mondo; se la scrittura fallisce,
@@ -227,6 +239,7 @@ func start_new_game(seed: int = 0) -> Error:
 		delivery_priorities = previous_priorities
 		market_intel = previous_intel
 		last_delivery_report = previous_report
+		commerciale = previous_commerciale
 		save_failed.emit(err)
 		return err
 	_session_active = true
@@ -365,6 +378,7 @@ func _reset_state() -> void:
 	delivery_priorities.clear()
 	market_intel.clear()
 	last_delivery_report = {}
+	commerciale = _new_commerciale()
 	log_lines.clear()
 	finanze_storico.clear()
 	_init_locations()
@@ -419,6 +433,7 @@ func _build_snapshot() -> Dictionary:
 		"market_intel": market_intel.duplicate(),
 		"finanze": _serialize_finanze(),
 		"priorita": _serialize_priorities(),
+		"commerciale": _serialize_commerciale(),
 		"log_lines": log_lines.duplicate(),
 	}
 
@@ -520,12 +535,16 @@ func _apply_snapshot(snapshot: Dictionary) -> void:
 		log_lines.pop_front()
 	_apply_finanze(snapshot.get("finanze", null))
 	_apply_priorities(snapshot.get("priorita", null))
+	_apply_commerciale(snapshot.get("commerciale", null))
 	market_intel = snapshot.get("market_intel", {}).duplicate()
 	_prune_market_intel()
 	# Il consuntivo delle consegne vive solo in memoria (non si persiste):
 	# dopo un caricamento non c'è un giro di oggi da mostrare, e il primo
 	# advance_day lo riscrive.
 	last_delivery_report = {}
+	# Compatibilita' salvataggi: una rete gia' idonea sblocca il commerciale
+	# anche al primo caricamento, senza sporcare il registro.
+	_refresh_commerciale_unlock(false)
 
 
 # Ripristina lo storico finanziario dallo snapshot. Il campo è OPZIONALE:
@@ -705,12 +724,18 @@ func remove_machine(location_id: String, slot := 0, site_id := "") -> bool:
 func rival_bid(loc_id: String) -> float:
 	# Offerta del concorrente per il bando: deterministica per (giorno,
 	# locazione), così chiudere e riaprire il bando non cambia il numero.
+	return _rival_bid_on_day(loc_id, day)
+
+
+# Offerta rivale deterministica per un giorno esplicito: usata dal bando
+# corrente e dalle stime del commerciale alla data di risoluzione.
+func _rival_bid_on_day(loc_id: String, on_day: int) -> float:
 	var loc := _location(loc_id)
 	if loc.is_empty():
 		return 0.0
 	var rng := RandomNumberGenerator.new()
 	var h: int = absi(str(loc_id).hash())
-	rng.seed = (day * 7919 + h) % 2147483647
+	rng.seed = (on_day * 7919 + h) % 2147483647
 	var base := float(loc["canone_base"])
 	return snappedf(base * rng.randf_range(GameData.RIVAL_MIN, GameData.RIVAL_MAX), 0.5)
 
@@ -749,6 +774,7 @@ func submit_bid(loc_id: String, offer: float) -> void:
 	c["canone"] = offer
 	_log("Bando vinto: %s — canone €%.2f/giorno per %d giorni." \
 			% [loc["name"], offer, int(loc["durata"])])
+	_refresh_commerciale_unlock()
 	changed.emit()
 
 
@@ -765,6 +791,7 @@ func sign_agreement(loc_id: String) -> void:
 	_activate_concession(loc, int(loc["durata"]))
 	_log("Accordo firmato: %s — patto una tantum €%.2f, contratto %d giorni." \
 			% [loc["name"], patto, int(loc["durata"])])
+	_refresh_commerciale_unlock()
 	changed.emit()
 
 
@@ -808,6 +835,7 @@ func renew_concession(loc_id: String) -> void:
 	c["rinnovi"] = int(c["rinnovi"]) + 1
 	_log("Concessione rinnovata: %s (-€%.2f) — valida fino al giorno %d." \
 			% [loc["name"], fee, int(c["scade_al"])])
+	_refresh_commerciale_unlock()
 	changed.emit()
 
 
@@ -1086,6 +1114,7 @@ func buy_hq(site_id: String) -> bool:
 	hq_sites[site_id] = _new_hq(1)
 	_book_cash("invest_hq", -GameData.HQ_LOT_PRICE)
 	_log("Sede acquistata: %s (-€%.2f)." % [offer["name"], GameData.HQ_LOT_PRICE])
+	_refresh_commerciale_unlock()
 	changed.emit()
 	return true
 
@@ -1110,6 +1139,7 @@ func sell_hq(site_id: String) -> bool:
 	_book_cash("resale", float(offer["resale"]))
 	if not has_hq():
 		last_delivery_report = {}
+	_cancel_commercial_assignment_for_site(site_id, "sede rimossa")
 	_log("Sede venduta: %s (+€%.2f)." % [offer["name"], offer["resale"]])
 	changed.emit()
 	return true
@@ -1123,6 +1153,7 @@ func transfer_hq(from_id: String, to_id: String) -> bool:
 		return false
 	hq_sites[to_id] = hq_sites[from_id]
 	hq_sites.erase(from_id)
+	_cancel_commercial_assignment_for_site(from_id, "sede trasferita")
 	# Il picco di cassa non deve includere il ricavo transitorio di permuta.
 	_accounting["resale"] += trade_in
 	_accounting["invest_hq"] += GameData.HQ_LOT_PRICE
@@ -1152,6 +1183,7 @@ func move_hq_resources(from_id: String, to_id: String, amounts: Dictionary, prev
 		for key in amounts:
 			source[key] -= amounts[key]
 			target[key] += amounts[key]
+		_refresh_commerciale_unlock()
 		changed.emit()
 	return true
 
@@ -1168,6 +1200,9 @@ func hq_daily_cost() -> float:
 	var total := 0.0
 	for id in owned_hq_ids():
 		total += hq_site_daily_cost(id)
+	# Stipendio del commerciale aziendale: costo ricorrente di sede, senza fee.
+	if bool(commerciale.get("hired", false)):
+		total += GameData.COMMERCIAL_SALARY
 	return total
 
 
@@ -1286,6 +1321,7 @@ func manage_hq(site_id: String, action: String, preview := false) -> bool:
 	if not preview:
 		_book_cash(category, delta)
 		_log("%s (%+.2f €)." % [text, delta])
+		_refresh_commerciale_unlock()
 		changed.emit()
 	return true
 
@@ -1763,6 +1799,7 @@ func buy_machine(location_id: String, site_id := "") -> bool:
 		_log("Distributore installato dal magazzino a %s. Riforniscilo!" % loc["name"])
 	else:
 		_log("Nuovo distributore a %s (-€%.2f). Riforniscilo!" % [loc["name"], GameData.MACHINE_COST])
+	_refresh_commerciale_unlock()
 	changed.emit()
 	return true
 
@@ -1835,6 +1872,7 @@ func repair(location_id: String, slot := 0) -> void:
 	rec["maintenance"] = float(rec["maintenance"]) + GameData.REPAIR_COST
 	m["condition"] = 100.0
 	m["broken"] = false
+	_refresh_commerciale_unlock()
 	_log("Macchina riparata a %s (-€%.2f)." % [loc["name"], GameData.REPAIR_COST])
 	changed.emit()
 
@@ -2022,6 +2060,8 @@ func advance_day() -> void:
 	var repairs_paid := _auto_repair_technicians()
 	var fines := _apply_health_inspection()
 	_prune_finanze()
+	_resolve_commercial_assignment()
+	_refresh_commerciale_unlock()
 	var hq_line := " · sede €%.2f" % charged_hq if charged_hq > 0.0 else ""
 	if _day_delivery_cost > 0.0:
 		hq_line += " · consegne €%.2f" % _day_delivery_cost
@@ -2755,6 +2795,723 @@ func _update_location_prestige(loc: Dictionary, revenue: float) -> void:
 		var coverage := float(covered.size()) / maxi(1, preferred.size())
 		delta = 0.5 + coverage if problems == 0 else -0.5 - float(problems) / machines.size()
 	loc["prestige"] = clampf(float(loc["prestige"]) + delta, 0.0, 100.0)
+
+
+# --- Commerciale aziendale ---------------------------------------------------
+# Unico commerciale dell'impresa. Sblocco permanente quando la rete ha una
+# sede operativa, >= COMMERCIAL_MIN_MACHINES macchine attive (non guaste) e
+# >= COMMERCIAL_MIN_CONCESSIONS concessioni operative. Stipendio ricorrente
+# addebitato in hq_daily_cost senza fee. Un incarico alla volta: parte da una
+# sede posseduta, confronta due concessioni candidate non attive e raggiungibili
+# lungo la rete stradale e matura al prossimo advance_day. Le stime riusano
+# forecast_for_product, canone/patto, stock_unit_cost e trasporto stradale;
+# l'indagine di mercato manuale non viene toccata.
+
+static func _new_commerciale() -> Dictionary:
+	return {"unlocked": false, "hired": false, "assignment": {}, "last_report": {}}
+
+
+func _serialize_commerciale() -> Dictionary:
+	return _normalize_commerciale(commerciale)
+
+
+func _normalize_commerciale(data: Variant) -> Dictionary:
+	if data == null or typeof(data) != TYPE_DICTIONARY:
+		return _new_commerciale()
+	var d: Dictionary = data
+	return {
+		"unlocked": bool(d.get("unlocked", false)),
+		"hired": bool(d.get("hired", false)),
+		"assignment": _normalize_commercial_assignment(d.get("assignment", {})),
+		"last_report": _normalize_commercial_assignment(d.get("last_report", {})),
+	}
+
+
+func _normalize_commercial_assignment(raw: Variant) -> Dictionary:
+	if raw == null or typeof(raw) != TYPE_DICTIONARY:
+		return {}
+	var d: Dictionary = raw
+	if d.is_empty():
+		return {}
+	var candidates: Array = []
+	var raw_candidates: Variant = d.get("candidates", [])
+	if typeof(raw_candidates) == TYPE_ARRAY:
+		for entry in raw_candidates:
+			if typeof(entry) == TYPE_DICTIONARY:
+				candidates.append(_normalize_commercial_candidate(entry))
+	return {
+		"site_id": String(d.get("site_id", "")),
+		"site_name": String(d.get("site_name", "")),
+		"started_day": int(d.get("started_day", 0)),
+		"due_day": int(d.get("due_day", 0)),
+		"day": int(d.get("day", 0)),
+		"resolved_day": int(d.get("resolved_day", 0)),
+		"ready": bool(d.get("ready", false)),
+		"completed": bool(d.get("completed", false)),
+		"reason": String(d.get("reason", "")),
+		"guaranteed": false,
+		"disclaimer": String(d.get("disclaimer", "")),
+		"recommended_id": String(d.get("recommended_id", "")),
+		"recommended_accessible": bool(d.get("recommended_accessible", false)),
+		"recommended_contract_affordable": bool(d.get("recommended_contract_affordable", false)),
+		"alternative_accessible": bool(d.get("alternative_accessible", false)),
+		"recommendation_note": String(d.get("recommendation_note", "")),
+		"alternative_reason": String(d.get("alternative_reason", "")),
+		"considered": int(d.get("considered", candidates.size())),
+		"candidates": candidates,
+	}
+
+
+func _normalize_commercial_candidate(raw: Variant) -> Dictionary:
+	if raw == null or typeof(raw) != TYPE_DICTIONARY:
+		return {}
+	var d: Dictionary = raw
+	var assumptions_raw: Dictionary = {}
+	if typeof(d.get("assumptions", null)) == TYPE_DICTIONARY:
+		assumptions_raw = d["assumptions"]
+	var demand_raw: Dictionary = {}
+	if typeof(d.get("demand", null)) == TYPE_DICTIONARY:
+		demand_raw = d["demand"]
+	var demand := {}
+	for product in GameData.PRODUCTS:
+		var pid := String(product["id"])
+		if demand_raw.has(pid) and typeof(demand_raw[pid]) == TYPE_DICTIONARY:
+			var item: Dictionary = demand_raw[pid]
+			demand[pid] = {
+				"interested": snappedf(float(item.get("interested", 0.0)), 0.0001),
+				"sales": int(item.get("sales", 0)),
+				"revenue": _round2(float(item.get("revenue", 0.0))),
+			}
+	var assumptions := {
+		"day": int(assumptions_raw.get("day", 0)),
+		"rent_basis": String(assumptions_raw.get("rent_basis", "")),
+		"price_basis": String(assumptions_raw.get("price_basis", "")),
+		"stock_cost_basis": String(assumptions_raw.get("stock_cost_basis", "")),
+		"transport_basis": String(assumptions_raw.get("transport_basis", "")),
+		"break_even_formula": String(assumptions_raw.get("break_even_formula", "")),
+		"excluded_costs": String(assumptions_raw.get("excluded_costs", "")),
+		"entry_cost_basis": String(assumptions_raw.get("entry_cost_basis", "")),
+		"cash_basis": String(assumptions_raw.get("cash_basis", "")),
+		"daily_rent": _round2(float(assumptions_raw.get("daily_rent", 0.0))),
+		"transport_cost": _round2(float(assumptions_raw.get("transport_cost", 0.0))),
+		"sale_price": _round2(float(assumptions_raw.get("sale_price", 0.0))),
+		"stock_unit_cost": _round2(float(assumptions_raw.get("stock_unit_cost", 0.0))),
+		"unit_margin": _round2(float(assumptions_raw.get("unit_margin", 0.0))),
+		"guaranteed": false,
+	}
+	var break_even: Variant = null
+	var be_raw: Variant = d.get("break_even_sales", null)
+	if typeof(be_raw) == TYPE_INT or typeof(be_raw) == TYPE_FLOAT:
+		break_even = _round2(float(be_raw))
+	var break_units: Variant = null
+	var bu_raw: Variant = d.get("break_even_units", null)
+	if typeof(bu_raw) == TYPE_INT or typeof(bu_raw) == TYPE_FLOAT:
+		break_units = int(bu_raw)
+	return {
+		"id": String(d.get("id", "")),
+		"name": String(d.get("name", "")),
+		"tipo": String(d.get("tipo", "")),
+		"distance": int(d.get("distance", 0)),
+		"efficiency": _round2(float(d.get("efficiency", 0.0))),
+		"transport_cost": _round2(float(d.get("transport_cost", 0.0))),
+		"canone_base": _round2(float(d.get("canone_base", 0.0))),
+		"patto": _round2(float(d.get("patto", 0.0))),
+		"durata": int(d.get("durata", 0)),
+		"rep_min": int(d.get("rep_min", 0)),
+		"max_machines": int(d.get("max_machines", 1)),
+		"daily_rent": _round2(float(d.get("daily_rent", 0.0))),
+		# entry_cost resta il costo di riferimento del contratto (compatibilità:
+		# pubblico = canone_base, privato = patto). I campi seguenti distinguono
+		# contratto e macchina e dichiarano la cassa realmente necessaria.
+		"entry_cost": _round2(float(d.get("entry_cost", 0.0))),
+		"contract_cost": _round2(float(d.get("contract_cost", d.get("entry_cost", 0.0)))),
+		"machine_cost": _round2(float(d.get("machine_cost", 0.0))),
+		"total_entry_cost": _round2(float(d.get("total_entry_cost", 0.0))),
+		"minimum_winning_bid": _round2(float(d.get("minimum_winning_bid", 0.0))),
+		"contract_cash_required": _round2(float(d.get("contract_cash_required", d.get("entry_cost", 0.0)))),
+		"total_cash_required": _round2(float(d.get("total_cash_required", 0.0))),
+		"cash_available": _round2(float(d.get("cash_available", 0.0))),
+		"cash_shortfall": _round2(float(d.get("cash_shortfall", 0.0))),
+		"affordable_contract": bool(d.get("affordable_contract", false)),
+		"affordable_total": bool(d.get("affordable_total", false)),
+		"product_id": String(d.get("product_id", "")),
+		"product_name": String(d.get("product_name", "")),
+		"sale_price": _round2(float(d.get("sale_price", 0.0))),
+		"stock_unit_cost": _round2(float(d.get("stock_unit_cost", 0.0))),
+		"unit_margin": _round2(float(d.get("unit_margin", 0.0))),
+		"estimated_sales": int(d.get("estimated_sales", 0)),
+		"estimated_revenue": _round2(float(d.get("estimated_revenue", 0.0))),
+		"estimated_stock_cost": _round2(float(d.get("estimated_stock_cost", 0.0))),
+		"estimated_daily_cost": _round2(float(d.get("estimated_daily_cost", 0.0))),
+		"estimated_daily_margin": _round2(float(d.get("estimated_daily_margin", 0.0))),
+		"break_even_sales": break_even,
+		"break_even_units": break_units,
+		"guaranteed": false,
+		"demand": demand,
+		"assumptions": assumptions,
+	}
+
+
+func _commercial_candidate_estimate(site_id: String, loc: Dictionary, target_day: int) -> Dictionary:
+	var loc_id := String(loc["id"])
+	var service := hq_service_info(site_id, loc_id)
+	var distance := int(service["distance"])
+	var efficiency := float(service["efficiency"])
+	var transport := float(service["transport_cost"])
+	var durata := int(loc["durata"])
+	var tipo := String(loc["tipo"])
+	var canone_base := float(loc.get("canone_base", 0.0))
+	var patto := float(loc.get("patto", 0.0))
+	var rep_min := int(loc.get("rep_min", 0))
+	var max_machines := _location_max_machines(loc)
+	var daily_rent := 0.0
+	var entry_cost := 0.0
+	var rent_basis := ""
+	var minimum_winning_bid := 0.0
+	var contract_cash_required := 0.0
+	var valid_duration := durata > 0
+	if tipo == "pubblico":
+		# Definizione pubblica invariata: entry_cost = canone_base di
+		# riferimento. Cassa e margine simulano invece la stessa offerta.
+		entry_cost = snappedf(canone_base, 0.01)
+		minimum_winning_bid = _round2(_rival_bid_on_day(loc_id, target_day))
+		contract_cash_required = minimum_winning_bid
+		daily_rent = minimum_winning_bid
+		rent_basis = "Canone di riferimento (canone_base): €%.2f/g. La stima usa un'offerta pari al rivale del giorno del rapporto (€%.2f/g); paghi l'offerta che presenti se vinci." \
+				% [entry_cost, minimum_winning_bid]
+	else:
+		entry_cost = snappedf(patto, 0.01)
+		contract_cash_required = entry_cost
+		if valid_duration:
+			daily_rent = snappedf(patto / float(durata), 0.01)
+			rent_basis = "patto una tantum / durata del contratto"
+		else:
+			rent_basis = "non dichiarabile: durata del contratto non valida"
+	var demand := {}
+	var best_pid := ""
+	var best_product := {}
+	var best_sales := 0
+	var best_cost := 0.0
+	var best_contribution := -INF
+	for product in GameData.PRODUCTS:
+		var pid := String(product["id"])
+		var forecast := forecast_for_product(loc_id, pid, target_day)
+		var price := _round2(float(product["price"]))
+		var cost := _round2(stock_unit_cost(product, target_day))
+		var sales := int(forecast["sales"])
+		demand[pid] = {
+			"interested": float(forecast["interested"]),
+			"sales": sales,
+			"revenue": float(forecast["revenue"]),
+		}
+		var contribution := float(sales) * (price - cost)
+		if best_pid.is_empty() or contribution > best_contribution + 1e-9:
+			best_pid = pid
+			best_product = product
+			best_sales = sales
+			best_cost = cost
+			best_contribution = contribution
+	if best_product.is_empty():
+		best_product = GameData.product_by_id("water")
+		best_pid = "water"
+		best_cost = stock_unit_cost(best_product, target_day)
+	var sale_price := float(best_product.get("price", 0.0))
+	var unit_margin := sale_price - best_cost
+	var estimated_revenue := snappedf(float(best_sales) * sale_price, 0.01)
+	var estimated_stock_cost := snappedf(float(best_sales) * best_cost, 0.01)
+	var estimated_daily_cost := snappedf(daily_rent + transport + estimated_stock_cost, 0.01)
+	var estimated_daily_margin := snappedf(estimated_revenue - estimated_daily_cost, 0.01)
+	var contract_cost := snappedf(entry_cost, 0.01)
+	var machine_cost := _round2(GameData.MACHINE_COST)
+	var total_entry_cost := snappedf(contract_cost + machine_cost, 0.01)
+	var total_cash_required := snappedf(contract_cash_required + machine_cost, 0.01)
+	var cash_available := _round2(cash)
+	var affordable_contract := cash_available + 0.001 >= snappedf(contract_cash_required, 0.01)
+	var affordable_total := cash_available + 0.001 >= total_cash_required
+	var cash_shortfall := snappedf(maxf(0.0, total_cash_required - cash_available), 0.01)
+	var break_formula := "non derivabile: margine unitario <= 0 o ipotesi non dichiarabili"
+	var break_even: Variant = null
+	var break_units: Variant = null
+	var assumptions_ok := not best_pid.is_empty() and distance >= 0 and unit_margin > 0.0 \
+			and is_finite(daily_rent) and is_finite(transport) and is_finite(unit_margin)
+	if tipo != "pubblico" and not valid_duration:
+		assumptions_ok = false
+	if assumptions_ok:
+		var daily_fixed := daily_rent + transport
+		if daily_fixed <= 0.0:
+			break_even = 0.0
+			break_units = 0
+		else:
+			break_even = snappedf(daily_fixed / unit_margin, 0.01)
+			break_units = int(ceili(daily_fixed / unit_margin - 1e-9))
+		break_formula = "ceil((daily_rent + transport_cost) / unit_margin), con un viaggio di rifornimento al giorno"
+	return _normalize_commercial_candidate({
+		"id": loc_id,
+		"name": String(loc["name"]),
+		"tipo": tipo,
+		"distance": distance,
+		"efficiency": efficiency,
+		"transport_cost": transport,
+		"canone_base": canone_base,
+		"patto": patto,
+		"durata": durata,
+		"rep_min": rep_min,
+		"max_machines": max_machines,
+		"daily_rent": daily_rent,
+		"entry_cost": entry_cost,
+		"contract_cost": contract_cost,
+		"machine_cost": machine_cost,
+		"total_entry_cost": total_entry_cost,
+		"minimum_winning_bid": minimum_winning_bid,
+		"contract_cash_required": snappedf(contract_cash_required, 0.01),
+		"total_cash_required": total_cash_required,
+		"cash_available": cash_available,
+		"cash_shortfall": cash_shortfall,
+		"affordable_contract": affordable_contract,
+		"affordable_total": affordable_total,
+		"product_id": best_pid,
+		"product_name": String(best_product.get("name", "")),
+		"sale_price": sale_price,
+		"stock_unit_cost": best_cost,
+		"unit_margin": unit_margin,
+		"estimated_sales": best_sales,
+		"estimated_revenue": estimated_revenue,
+		"estimated_stock_cost": estimated_stock_cost,
+		"estimated_daily_cost": estimated_daily_cost,
+		"estimated_daily_margin": estimated_daily_margin,
+		"break_even_sales": break_even,
+		"break_even_units": break_units,
+		"guaranteed": false,
+		"demand": demand,
+		"assumptions": {
+			"day": target_day,
+			"rent_basis": rent_basis,
+			"price_basis": "prezzo di listino del prodotto, macchina nuova, senza sconti",
+			"stock_cost_basis": "costo di acquisto delle scorte, inclusi gli eventi previsti per il giorno del rapporto",
+			"transport_basis": "un viaggio di rifornimento al giorno lungo la rete stradale dalla sede scelta",
+			"break_even_formula": break_formula,
+			"excluded_costs": "Le stime non includono ammortamento del distributore, stipendi (commerciale e sede), imprevisti e investimenti.",
+			"entry_cost_basis": ("entry_cost = canone_base di riferimento del bando (primo canone dell'offerta di riferimento); il costo del contratto da vincere è l'offerta minima vincente ≥ rivale (€%.2f)" % minimum_winning_bid) if tipo == "pubblico" else "entry_cost = patto una tantum (costo del contratto); il canone giornaliero stimato è patto / durata",
+			"cash_basis": "cassa necessaria = costo del contratto da versare (offerta minima vincente del bando o patto) + una macchina nuova (€%.2f); se un distributore è già in magazzino non serve acquistarlo" % machine_cost,
+			"daily_rent": daily_rent,
+			"transport_cost": transport,
+			"sale_price": sale_price,
+			"stock_unit_cost": best_cost,
+			"unit_margin": unit_margin,
+			"guaranteed": false,
+		},
+	})
+
+
+# Controllo leggero (niente stime): almeno due concessioni non attive
+# raggiungibili via strada dalla sede scelta. Usato all'avvio dell'incarico.
+func _commercial_has_two_candidates(site_id: String) -> bool:
+	var found := 0
+	for loc in locations:
+		if bool(loc["unlocked"]):
+			continue
+		if reputation < float(loc.get("rep_min", 0)):
+			continue
+		if hq_road_distance(site_id, String(loc["id"])) >= 0:
+			found += 1
+			if found >= 2:
+				return true
+	return false
+
+
+# Ordinamento canonico delle stime: margine decrescente, ricavo decrescente,
+# id crescente (parità deterministica, indipendente dall'ordine del catalogo).
+static func _commercial_candidate_before(a: Dictionary, b: Dictionary) -> bool:
+	var margin_a := float(a["estimated_daily_margin"])
+	var margin_b := float(b["estimated_daily_margin"])
+	if not is_equal_approx(margin_a, margin_b):
+		return margin_a > margin_b
+	var revenue_a := float(a["estimated_revenue"])
+	var revenue_b := float(b["estimated_revenue"])
+	if not is_equal_approx(revenue_a, revenue_b):
+		return revenue_a > revenue_b
+	return String(a["id"]) < String(b["id"])
+
+
+func _commercial_candidates_for_site(site_id: String, target_day: int) -> Array:
+	var options: Array = []
+	for loc in locations:
+		if bool(loc["unlocked"]):
+			continue
+		if reputation < float(loc.get("rep_min", 0)):
+			continue
+		var loc_id := String(loc["id"])
+		var service := hq_service_info(site_id, loc_id)
+		if not bool(service["reachable"]):
+			continue
+		options.append(_commercial_candidate_estimate(site_id, loc, target_day))
+	options.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return _commercial_candidate_before(a, b))
+	return options
+
+
+# Confronto per l'alternativa a minore esborso iniziale: totale cassa
+# richiesto crescente, poi margine decrescente, poi id crescente.
+static func _commercial_lower_outlay_before(a: Dictionary, b: Dictionary) -> bool:
+	var cost_a := float(a.get("total_cash_required", 0.0))
+	var cost_b := float(b.get("total_cash_required", 0.0))
+	if not is_equal_approx(cost_a, cost_b):
+		return cost_a < cost_b
+	var margin_a := float(a.get("estimated_daily_margin", 0.0))
+	var margin_b := float(b.get("estimated_daily_margin", 0.0))
+	if not is_equal_approx(margin_a, margin_b):
+		return margin_a > margin_b
+	return String(a.get("id", "")) < String(b.get("id", ""))
+
+
+# Confronto per l'alternativa più vicina: distanza crescente, poi margine
+# decrescente, poi id crescente.
+static func _commercial_closer_before(a: Dictionary, b: Dictionary) -> bool:
+	var dist_a := int(a.get("distance", 0))
+	var dist_b := int(b.get("distance", 0))
+	if dist_a != dist_b:
+		return dist_a < dist_b
+	var margin_a := float(a.get("estimated_daily_margin", 0.0))
+	var margin_b := float(b.get("estimated_daily_margin", 0.0))
+	if not is_equal_approx(margin_a, margin_b):
+		return margin_a > margin_b
+	return String(a.get("id", "")) < String(b.get("id", ""))
+
+
+# Sceglie le due opportunità del report: la prima è sempre la migliore
+# stima (opzioni[0]); la seconda è un'alternativa che rappresenti una
+# decisione reale:
+#   1. minore esborso iniziale (totale cassa contratto + macchina), tra le
+#      candidate con margine stimato positivo e cassa richiesta strettamente
+#      inferiore alla migliore;
+#   2. altrimenti più vicina (distanza minore), tra quelle con margine
+#      positivo;
+#   3. altrimenti fallback alla seconda migliore stima in ordine canonico.
+# La motivazione è restituita in "alternative_reason".
+func _commercial_select_pair(options: Array) -> Dictionary:
+	if options.is_empty():
+		return {"candidates": [], "alternative_reason": ""}
+	var best: Dictionary = options[0]
+	if options.size() < 2:
+		return {"candidates": [best], "alternative_reason": ""}
+	var rest: Array = options.slice(1)
+	var best_cost := float(best.get("total_cash_required", 0.0))
+	var lower: Array = []
+	for raw in rest:
+		var entry: Dictionary = raw
+		var margin := float(entry.get("estimated_daily_margin", 0.0))
+		var cost := float(entry.get("total_cash_required", 0.0))
+		if margin > 0.0 and cost < best_cost - 0.005:
+			lower.append(entry)
+	if not lower.is_empty():
+		lower.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+			return _commercial_lower_outlay_before(a, b))
+		var alt: Dictionary = lower[0]
+		return {
+			"candidates": [best, alt],
+			"alternative_reason": "minore esborso iniziale: €%.2f contro €%.2f (contratto + macchina)" \
+					% [float(alt["total_cash_required"]), best_cost],
+		}
+	var best_distance := int(best.get("distance", -1))
+	var closer: Array = []
+	if best_distance >= 0:
+		for raw in rest:
+			var entry: Dictionary = raw
+			var margin := float(entry.get("estimated_daily_margin", 0.0))
+			var distance := int(entry.get("distance", -1))
+			if margin > 0.0 and distance >= 0 and distance < best_distance:
+				closer.append(entry)
+	if not closer.is_empty():
+		closer.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+			return _commercial_closer_before(a, b))
+		var alt_closer: Dictionary = closer[0]
+		return {
+			"candidates": [best, alt_closer],
+			"alternative_reason": "più vicina: %d tile contro %d" \
+					% [int(alt_closer["distance"]), best_distance],
+		}
+	var fallback: Dictionary = rest[0]
+	return {
+		"candidates": [best, fallback],
+		"alternative_reason": "seconda migliore stima (nessuna alternativa con margine positivo a minore esborso iniziale o più vicina)",
+	}
+
+
+# Nota di trasparenza sulla raccomandazione: non spaccia mai per accessibile
+# una stima che la cassa attuale non copre.
+func _commercial_recommendation_note(best: Dictionary, alt: Dictionary) -> String:
+	var cash_now := float(best.get("cash_available", 0.0))
+	var contract := float(best.get("contract_cash_required", 0.0))
+	var machine := float(best.get("machine_cost", 0.0))
+	var total := float(best.get("total_cash_required", 0.0))
+	var shortfall := float(best.get("cash_shortfall", 0.0))
+	var alt_text := ""
+	if not alt.is_empty() and bool(alt.get("affordable_total", false)):
+		alt_text = " Alternativa accessibile con la cassa attuale: %s." \
+				% String(alt.get("name", alt.get("id", "")))
+	if bool(best.get("affordable_total", false)):
+		return "Migliore stima accessibile con la cassa attuale (€%.2f): copre contratto €%.2f + macchina nuova €%.2f (totale €%.2f).%s" \
+				% [cash_now, contract, machine, total, alt_text]
+	if bool(best.get("affordable_contract", false)):
+		return "Migliore stima non del tutto accessibile con la cassa attuale (€%.2f): copre il contratto €%.2f ma non la macchina nuova €%.2f; mancano €%.2f (totale €%.2f).%s" \
+				% [cash_now, contract, machine, shortfall, total, alt_text]
+	return "Migliore stima non accessibile con la cassa attuale (€%.2f): servono €%.2f (contratto €%.2f + macchina nuova €%.2f); mancano €%.2f.%s" \
+			% [cash_now, total, contract, machine, shortfall, alt_text]
+
+
+func _commerciale_requirements() -> Dictionary:
+	var operational_sites := 0
+	for id in owned_hq_ids():
+		if _hq_teams(hq_sites[id]) > 0:
+			operational_sites += 1
+	var concessions := 0
+	var machines := 0
+	for loc in locations:
+		if not _concession_operates_on(loc, day):
+			continue
+		var loc_machines: Array = loc["machines"] if loc.has("machines") else []
+		var has_active_machine := false
+		for machine in loc_machines:
+			if not bool(machine["broken"]):
+				machines += 1
+				has_active_machine = true
+		# Una concessione conta solo se copre almeno una macchina attiva:
+		# una concessione vuota non basta a raggiungere il requisito.
+		if has_active_machine:
+			concessions += 1
+	var met := operational_sites > 0 and machines >= GameData.COMMERCIAL_MIN_MACHINES \
+			and concessions >= GameData.COMMERCIAL_MIN_CONCESSIONS
+	return {
+		"operational_hq": operational_sites > 0,
+		"operational_hq_count": operational_sites,
+		"active_machines": machines,
+		"active_concessions": concessions,
+		"machines_required": GameData.COMMERCIAL_MIN_MACHINES,
+		"concessions_required": GameData.COMMERCIAL_MIN_CONCESSIONS,
+		"met": met,
+	}
+
+
+func _refresh_commerciale_unlock(announce := true) -> bool:
+	if bool(commerciale.get("unlocked", false)):
+		return false
+	var req := _commerciale_requirements()
+	if not bool(req["met"]):
+		return false
+	commerciale["unlocked"] = true
+	if announce:
+		_log("Commerciale sbloccato: sede operativa e rete di almeno %d macchine in %d concessioni attive." \
+				% [GameData.COMMERCIAL_MIN_MACHINES, GameData.COMMERCIAL_MIN_CONCESSIONS])
+	return true
+
+
+func _commercial_site_issue(site_id: String) -> String:
+	if not hq_sites.has(site_id) or not GameData.hq_sites_for_world(world_version).has(site_id):
+		return "sede non più posseduta"
+	if _hq_teams(hq_sites[site_id]) <= 0:
+		return "sede non più operativa"
+	return ""
+
+
+func _apply_commerciale(data: Variant) -> void:
+	commerciale = _normalize_commerciale(data)
+	var assignment: Dictionary = commerciale["assignment"]
+	if not assignment.is_empty():
+		var issue := _commercial_site_issue(String(assignment.get("site_id", "")))
+		if not issue.is_empty():
+			var canceled := _normalize_commercial_assignment(assignment)
+			canceled["ready"] = true
+			canceled["completed"] = false
+			canceled["day"] = day
+			canceled["resolved_day"] = day
+			canceled["reason"] = issue
+			commerciale["last_report"] = canceled
+			commerciale["assignment"] = {}
+
+
+# Stato pronto per UI/report: tutte le copie sono difensive. Chiavi:
+#   unlocked, hired, eligible, can_hire, can_fire, salary (tariffa),
+#   daily_salary (addebito giornaliero se assunto), fee (0.0), requirements,
+#   missing, owned_sites, active_assignment, report, report_ready.
+# L'incarico attivo e' solo in attesa (candidates vuoto): le due candidate e
+# le stime sono calcolate al momento della risoluzione e messe in report.
+# Le stime non sono mai garantite.
+func commerciale_status() -> Dictionary:
+	var unlocked := bool(commerciale.get("unlocked", false))
+	var hired := bool(commerciale.get("hired", false))
+	var req := _commerciale_requirements()
+	var assignment: Dictionary = {}
+	if typeof(commerciale.get("assignment", null)) == TYPE_DICTIONARY:
+		assignment = commerciale["assignment"]
+	var report: Dictionary = {}
+	if typeof(commerciale.get("last_report", null)) == TYPE_DICTIONARY:
+		report = commerciale["last_report"]
+	var missing: Array = []
+	if not bool(req["operational_hq"]):
+		missing.append("serve una sede operativa (furgone e operatore)")
+	if int(req["active_machines"]) < GameData.COMMERCIAL_MIN_MACHINES:
+		missing.append("servono almeno %d macchine attive" % GameData.COMMERCIAL_MIN_MACHINES)
+	if int(req["active_concessions"]) < GameData.COMMERCIAL_MIN_CONCESSIONS:
+		missing.append("servono almeno %d concessioni attive" % GameData.COMMERCIAL_MIN_CONCESSIONS)
+	return {
+		"unlocked": unlocked,
+		"hired": hired,
+		"eligible": bool(req["met"]),
+		"can_hire": not bankrupt and not hired and (unlocked or bool(req["met"])),
+		"can_fire": hired,
+		"salary": GameData.COMMERCIAL_SALARY,
+		"daily_salary": GameData.COMMERCIAL_SALARY if hired else 0.0,
+		"fee": 0.0,
+		"requirements": req,
+		"missing": missing,
+		"owned_sites": owned_hq_ids().duplicate(),
+		"active_assignment": assignment.duplicate(true),
+		"report": report.duplicate(true),
+		"report_ready": not report.is_empty() and bool(report.get("ready", false)),
+	}
+
+
+func assumi_commerciale() -> bool:
+	if bankrupt or bool(commerciale.get("hired", false)):
+		return false
+	if not bool(commerciale.get("unlocked", false)):
+		if not _refresh_commerciale_unlock():
+			return false
+	commerciale["hired"] = true
+	_log("Commerciale assunto: stipendio €%.2f/giorno, nessun costo di ingresso." % GameData.COMMERCIAL_SALARY)
+	changed.emit()
+	return true
+
+
+func licenzia_commerciale() -> bool:
+	if not bool(commerciale.get("hired", false)):
+		return false
+	commerciale["hired"] = false
+	_cancel_commercial_assignment("commerciale licenziato")
+	_log("Commerciale licenziato: stipendio sospeso, sblocco conservato.")
+	changed.emit()
+	return true
+
+
+func avvia_incarico_commerciale(site_id: String) -> bool:
+	if bankrupt or not bool(commerciale.get("hired", false)):
+		return false
+	var active: Variant = commerciale.get("assignment", {})
+	if typeof(active) != TYPE_DICTIONARY or not (active as Dictionary).is_empty():
+		return false
+	if not owned_hq_ids().has(site_id):
+		return false
+	if _commercial_site_issue(site_id) != "":
+		return false
+	# Controllo leggero all'avvio: nessuna stima e nessun nome di candidato
+	# nel log. La selezione delle due concessioni avviene alla risoluzione.
+	if not _commercial_has_two_candidates(site_id):
+		return false
+	var target_day := day + 1
+	var catalog := GameData.hq_sites_for_world(world_version)
+	var raw_site: Variant = catalog.get(site_id, null)
+	var site_info: Dictionary = raw_site if typeof(raw_site) == TYPE_DICTIONARY else {}
+	var site_name := String(site_info.get("name", site_id))
+	var assignment := _normalize_commercial_assignment({
+		"site_id": site_id,
+		"site_name": site_name,
+		"started_day": day,
+		"due_day": target_day,
+		"day": target_day,
+		"resolved_day": 0,
+		"ready": false,
+		"completed": false,
+		"reason": "",
+		"guaranteed": false,
+		"disclaimer": COMMERCIAL_DISCLAIMER,
+		"recommended_id": "",
+		"considered": 0,
+		"candidates": [],
+	})
+	commerciale["assignment"] = assignment
+	_log("Incarico commerciale avviato da %s: esito il giorno %d." % [site_name, target_day])
+	changed.emit()
+	return true
+
+
+func _resolve_commercial_assignment() -> void:
+	var active: Variant = commerciale.get("assignment", {})
+	if typeof(active) != TYPE_DICTIONARY or (active as Dictionary).is_empty():
+		return
+	var assignment: Dictionary = active
+	if int(assignment.get("due_day", 0)) > day:
+		return
+	var site_id := String(assignment.get("site_id", ""))
+	var issue := _commercial_site_issue(site_id)
+	if not issue.is_empty():
+		_cancel_commercial_assignment(issue)
+		return
+	# Selezione al momento della risoluzione: eventuali lotti diventati attivi
+	# nel frattempo sono esclusi e si ricalcolano le stime sul giorno corrente.
+	var options := _commercial_candidates_for_site(site_id, day)
+	if options.size() < 2:
+		_cancel_commercial_assignment("meno di 2 concessioni candidate non attive raggiungibili")
+		return
+	var catalog := GameData.hq_sites_for_world(world_version)
+	var raw_site: Variant = catalog.get(site_id, null)
+	var site_info: Dictionary = raw_site if typeof(raw_site) == TYPE_DICTIONARY else {}
+	var site_name := String(site_info.get("name", site_id))
+	var selection := _commercial_select_pair(options)
+	var picked: Array = selection["candidates"]
+	var best: Dictionary = picked[0]
+	var alt: Dictionary = picked[1] if picked.size() > 1 else {}
+	var rec_accessible := bool(best.get("affordable_total", false))
+	var report := _normalize_commercial_assignment({
+		"site_id": site_id,
+		"site_name": site_name,
+		"started_day": int(assignment.get("started_day", day)),
+		"due_day": int(assignment.get("due_day", day)),
+		"day": day,
+		"resolved_day": day,
+		"ready": true,
+		"completed": true,
+		"reason": "",
+		"guaranteed": false,
+		"disclaimer": COMMERCIAL_DISCLAIMER,
+		"recommended_id": String(best["id"]),
+		"recommended_accessible": rec_accessible,
+		"recommended_contract_affordable": bool(best.get("affordable_contract", false)),
+		"alternative_accessible": not alt.is_empty() and bool(alt.get("affordable_total", false)),
+		"recommendation_note": _commercial_recommendation_note(best, alt),
+		"alternative_reason": String(selection.get("alternative_reason", "")),
+		"considered": options.size(),
+		"candidates": picked,
+	})
+	commerciale["last_report"] = report
+	commerciale["assignment"] = {}
+	var access_note := "" if rec_accessible else " (non accessibile con la cassa attuale)"
+	_log("Incarico commerciale concluso (giorno %d): %s — confronto pronto, migliore stima: %s%s." \
+			% [day, site_name, String(best["name"]), access_note])
+
+
+func _cancel_commercial_assignment_for_site(site_id: String, reason: String) -> bool:
+	var active: Variant = commerciale.get("assignment", {})
+	if typeof(active) != TYPE_DICTIONARY or (active as Dictionary).is_empty():
+		return false
+	if String((active as Dictionary).get("site_id", "")) != site_id:
+		return false
+	return _cancel_commercial_assignment(reason)
+
+
+func _cancel_commercial_assignment(reason: String) -> bool:
+	var active: Variant = commerciale.get("assignment", {})
+	if typeof(active) != TYPE_DICTIONARY or (active as Dictionary).is_empty():
+		return false
+	var report := _normalize_commercial_assignment(active)
+	report["ready"] = true
+	report["completed"] = false
+	report["day"] = day
+	report["resolved_day"] = day
+	report["reason"] = reason
+	commerciale["last_report"] = report
+	commerciale["assignment"] = {}
+	_log("Incarico commerciale annullato: %s." % reason)
+	return true
 
 
 # --- Gazzetta e decisioni ----------------------------------------------------

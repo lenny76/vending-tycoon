@@ -203,6 +203,13 @@ var _network_open: bool:
 		return _route.get("key") == "network"
 var _machines_by_client := false
 var _modal_portrait := false
+# Sezione Commerciale in Rete → Concessioni: selezione della sede per
+# l'incarico aziendale unico, feedback locale delle azioni e conferma del
+# licenziamento quando c'è un incarico in corso da annullare.
+var _commerciale_sede_scelta := ""
+var _commerciale_feedback_locale := ""
+var _commerciale_feedback_ok := false
+var _commerciale_conferma_licenziamento := false
 var _bankruptcy_open := false
 var _bankruptcy_notice: Label
 
@@ -377,6 +384,11 @@ const DATA_LEGENDS := [
 	"Rete: lotti per efficienza stradale dalla sede (verde 100% · verde chiaro 85% · arancio 70% · rosso 55%) · cerchi = raggio stradale (R, 1,5R, 2R) · tocca una sede per isolarla",
 ]
 const CONCESSION_WARNING_DAYS := 3
+# Testi fissi della sezione Commerciale: requisiti documentati e avvertenza
+# di fallback sulle stime (quando il core fornisce il proprio disclaimer,
+# viene mostrato quello).
+const COMMERCIALE_REQUISITI := "Requisiti: 1 sede operativa · 3 distributori attivi su 2 concessioni"
+const COMMERCIALE_STIME_NOTA := "Stime indicative basate su ipotesi; nessuna garanzia di risultato."
 const TRAFFIC_TOOLTIP := "Transito stimato per il prossimo turno: passaggi di base del luogo × ritmo del giorno."
 const DEMAND_TOOLTIP := "Domanda al listino = transito × attrattiva del prodotto × fattore reputazione × conversione × bonus preferiti, entro il tetto giornaliero."
 
@@ -3339,7 +3351,7 @@ func _on_district_clicked(loc_id: String) -> void:
 	_refresh_touch_heights()
 
 
-func _new_modal_contents(dismissible := true, scroll_sheet := true) -> VBoxContainer:
+func _new_modal_contents(dismissible := true, scroll_sheet := true, dismiss_caption := "") -> VBoxContainer:
 	_discard_contents(modal_panel)
 	var contents := VBoxContainer.new()
 	contents.child_entered_tree.connect(_dress_modal_title)
@@ -3353,7 +3365,7 @@ func _new_modal_contents(dismissible := true, scroll_sheet := true) -> VBoxConta
 		sheet.add_theme_constant_override("separation", 6)
 		modal_panel.add_child(sheet)
 		if dismissible:
-			_add_mobile_sheet_close(sheet, _close_surface)
+			_add_mobile_sheet_close(sheet, _close_surface, dismiss_caption)
 		var scroll := ScrollContainer.new()
 		scroll.set_meta("nav_key", "sheet_scroll")
 		_make_scroll_touch_friendly(scroll)
@@ -3409,9 +3421,9 @@ static func _fade_in(surface: Control) -> void:
 	surface.set_meta("reveal", reveal)
 
 
-func _add_mobile_sheet_close(sheet: VBoxContainer, action: Callable) -> void:
+func _add_mobile_sheet_close(sheet: VBoxContainer, action: Callable, caption := "") -> void:
 	var close := Button.new()
-	close.text = _close_caption()
+	close.text = caption if not caption.is_empty() else _close_caption()
 	close.tooltip_text = close.text
 	close.accessibility_name = close.text
 	close.custom_minimum_size = Vector2(44, 44)
@@ -4127,6 +4139,10 @@ func _show_network() -> void:
 	# Un ingresso nuovo parte dalla Panoramica; ritorni e refresh ripristinano.
 	_network_tab = int(_route.get("tab", 0))
 	_machines_by_client = bool(_route.get("by_client", false))
+	if not _route_rendering:
+		_commerciale_feedback_locale = ""
+		_commerciale_feedback_ok = false
+		_commerciale_conferma_licenziamento = false
 	_render_network()
 
 
@@ -4754,6 +4770,8 @@ func _build_network_concessions(contents: VBoxContainer) -> void:
 	# Issue #47: le scadute hanno il blocco «Rinnova…» in cima, fuori dallo
 	# scroll, e compaiono per prime anche nell'elenco (evidenza).
 	_build_network_renewals(contents)
+	# Commerciale: blocco compatto dopo i rinnovi (che restano sempre in cima).
+	_build_network_commerciale(contents)
 	# Righe direttamente nel modal nei casi tipici (0-2 concessioni attive);
 	# scroll di sicurezza solo con molte locazioni sbloccate (issue #7).
 	var rows := VBoxContainer.new()
@@ -4798,6 +4816,727 @@ func _build_network_concessions(contents: VBoxContainer) -> void:
 	if not has_locations:
 		rows.add_child(_label("Nessuna concessione attiva o da rinnovare.", MODAL_BODY_SIZE))
 	_add_rows_block(contents, rows, unlocked_count > 3, 190.0)
+
+
+# --- Commerciale (Rete → Concessioni) ---------------------------------------
+# Sezione compatta nella scheda Concessioni, dopo i rinnovi (sempre in cima):
+# riepilogo dello stato (bloccato / pronto / assunto / incarico / report) e
+# azioni. Il confronto tra le due opportunità vive nella route dedicata
+# «commercial_report», aperta dal CTA «Apri confronto»: così la sezione non
+# allunga il modal e non spinge concessioni o rinnovi fuori posto.
+func _commerciale_chip(parent: Control, text: String, color: Color) -> Label:
+	var chip := _label(text, MODAL_SMALL_SIZE)
+	chip.theme_type_variation = &"VendingHeading"
+	chip.add_theme_color_override("font_color", color)
+	var fill := Color(color.r, color.g, color.b, 0.12)
+	var edge := Color(color.r, color.g, color.b, 0.55)
+	chip.add_theme_stylebox_override("normal", Design.box(fill, edge, 6, 6, 1))
+	parent.add_child(chip)
+	return chip
+
+
+func _commerciale_heading_label() -> Label:
+	var title := _label("Commerciale", MODAL_BODY_SIZE)
+	title.theme_type_variation = &"VendingHeading"
+	title.add_theme_color_override("font_color", Design.ACCENT)
+	title.add_theme_stylebox_override("normal", Design.box(Design.RAISED, Design.EDGE, 6, 6, 2))
+	return title
+
+
+func _commerciale_spacer() -> Control:
+	var spacer := Control.new()
+	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return spacer
+
+
+func _commerciale_requisiti_linea(requirements: Dictionary) -> String:
+	return "Sedi operative %d · Distributori attivi %d/%d · Concessioni attive %d/%d" % [
+		int(requirements.get("operational_hq_count", 0)),
+		int(requirements.get("active_machines", 0)), int(requirements.get("machines_required", 0)),
+		int(requirements.get("active_concessions", 0)), int(requirements.get("concessions_required", 0))]
+
+
+# Traduce eventuali identificatori tecnici presenti nelle ipotesi (anche di
+# report salvati con versioni precedenti del core) in italiano leggibile.
+func _commerciale_testo_italiano(text: String) -> String:
+	var out := text
+	out = out.replace("stock_unit_cost", "costo unitario delle scorte")
+	out = out.replace("entry_cost", "costo d'ingresso")
+	out = out.replace("canone_base", "canone base")
+	out = out.replace("daily_rent", "canone giornaliero")
+	out = out.replace("transport_cost", "costo di trasporto")
+	out = out.replace("unit_margin", "margine unitario")
+	out = out.replace("break_even_units", "unità di pareggio")
+	out = out.replace("daily_fixed", "costi fissi giornalieri")
+	return out
+
+
+func _commerciale_ipotesi_testo(assumptions: Dictionary) -> String:
+	if assumptions.is_empty():
+		return ""
+	var day := int(assumptions.get("day", 0))
+	var short_basis := {
+		"prezzo di listino del prodotto, macchina nuova, senza sconti":
+			"prezzo di listino, macchina nuova, senza sconti",
+		"costo di acquisto delle scorte, inclusi gli eventi previsti per il giorno del rapporto":
+			"costo unitario delle scorte con gli eventi del giorno",
+		"stock_unit_cost del prodotto con gli eventi pianificati del giorno":
+			"costo unitario delle scorte con gli eventi del giorno",
+		"un viaggio di rifornimento al giorno lungo la rete stradale dalla sede scelta":
+			"un rifornimento al giorno dalla sede",
+	}
+	var parts: Array[String] = []
+	for key in ["price_basis", "stock_cost_basis", "transport_basis"]:
+		var value := _commerciale_testo_italiano(String(assumptions.get(key, "")))
+		if short_basis.has(value):
+			value = String(short_basis[value])
+		if not value.is_empty():
+			parts.append(value)
+	var head := "Ipotesi"
+	if day > 0:
+		head += " (giorno %d)" % day
+	if parts.is_empty():
+		return head
+	return head + ": " + " · ".join(parts)
+
+
+# Motivo dell'alternativa in una riga (senza la coda tra parentesi già
+# spiegata dalla riga «Cassa» delle schede).
+func _commerciale_motivo_alternativa(report: Dictionary) -> String:
+	var raw := _commerciale_testo_italiano(String(report.get("alternative_reason", "")))
+	if raw.is_empty():
+		return ""
+	raw = raw.replace(" (contratto + macchina)", "")
+	return "Alternativa · " + raw
+
+
+# Nota cassa del core con il qualifier esplicito «al momento del rapporto»;
+# la seconda occorrenza di «cassa attuale» diventa più breve.
+func _commerciale_nota_cassa(text: String) -> String:
+	var out := _commerciale_testo_italiano(text)
+	var marker := "cassa attuale"
+	var first := out.find(marker)
+	if first >= 0:
+		out = out.substr(0, first) + "cassa al momento del rapporto" \
+			+ out.substr(first + marker.length())
+	out = out.replace(marker, "cassa")
+	return out
+
+
+# Un report completato resta utile finché almeno un lotto è disponibile:
+# assegnarne uno non deve nascondere l'altra opportunità.
+func _commerciale_report_valido(status: Dictionary) -> bool:
+	if not bool(status.get("report_ready", false)):
+		return false
+	var raw_report: Variant = status.get("report", {})
+	if not (raw_report is Dictionary) or (raw_report as Dictionary).is_empty():
+		return false
+	var report: Dictionary = raw_report
+	if not bool(report.get("completed", false)):
+		return false
+	var raw_candidates: Variant = report.get("candidates", [])
+	if not (raw_candidates is Array) or (raw_candidates as Array).is_empty():
+		return false
+	var has_available_lot := false
+	for entry in raw_candidates:
+		if not (entry is Dictionary):
+			return false
+		var loc_id := String((entry as Dictionary).get("id", ""))
+		if loc_id.is_empty():
+			return false
+		var loc: Dictionary = game._location(loc_id)
+		if loc.is_empty():
+			return false
+		has_available_lot = has_available_lot or not bool(loc.get("unlocked", false))
+	return has_available_lot
+
+
+func _commerciale_riepilogo_report(parent: VBoxContainer, report: Dictionary, previous: bool) -> void:
+	var resolved := int(report.get("resolved_day", 0))
+	var site := String(report.get("site_name", ""))
+	var count := 0
+	var raw_candidates: Variant = report.get("candidates", [])
+	if raw_candidates is Array:
+		count = (raw_candidates as Array).size()
+	var text := "Report precedente" if previous else "Report pronto"
+	if resolved > 0:
+		text += " · giorno %d" % resolved
+	if not site.is_empty():
+		text += " · " + site
+	if count > 0:
+		text += " · %d opportunità" % count
+	var row := PanelContainer.new()
+	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.set_meta("commercial_report_row", true)
+	row.add_theme_stylebox_override("panel", Design.box(Design.RAISED, Design.EDGE, 8, 8, 4))
+	parent.add_child(row)
+	var line := HBoxContainer.new()
+	line.add_theme_constant_override("separation", 8)
+	row.add_child(line)
+	var caption := _label(text, MODAL_SMALL_SIZE)
+	caption.theme_type_variation = &"VendingHeading"
+	caption.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	caption.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	caption.add_theme_color_override("font_color", Design.ACCENT if not previous else Design.FOCUS)
+	line.add_child(caption)
+	var open := Button.new()
+	open.text = "Apri confronto"
+	open.size_flags_horizontal = Control.SIZE_SHRINK_END
+	open.set_meta("nav_key", "commercial_report_open")
+	open.set_meta("commercial_report_cta", true)
+	open.tooltip_text = "Apri il confronto tra le due opportunità: margine, vendite, costi, cassa e ipotesi."
+	open.accessibility_name = "Apri confronto: " + text
+	open.set_meta("desktop_min_height", 30.0)
+	_style_top_cta(open)
+	_wire_action(open, _show_commerciale_report, true)
+	line.add_child(open)
+
+
+func _commerciale_annullamento(parent: VBoxContainer, report: Dictionary) -> void:
+	var day := int(report.get("resolved_day", report.get("day", 0)))
+	var reason := String(report.get("reason", ""))
+	var text := "Incarico annullato"
+	if day > 0:
+		text += " · giorno %d" % day
+	if not reason.is_empty():
+		text += ": " + reason
+	_add_summary_line(parent, text, MODAL_SMALL_SIZE).modulate = COL_ALERT
+
+
+func _commerciale_conferma_riga(parent: VBoxContainer) -> void:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 6)
+	row.set_meta("commercial_fire_confirm_row", true)
+	parent.add_child(row)
+	var ask := _label("Licenziare? L'incarico in corso sarà annullato.", MODAL_SMALL_SIZE)
+	ask.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ask.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	ask.modulate = COL_ALERT
+	row.add_child(ask)
+	var yes := Button.new()
+	yes.text = "Conferma"
+	yes.size_flags_horizontal = Control.SIZE_SHRINK_END
+	yes.set_meta("nav_key", "commercial_fire_confirm")
+	yes.tooltip_text = "Conferma licenziamento: l'incarico in corso sarà annullato, lo stipendio sospeso e lo sblocco conservato."
+	yes.accessibility_name = "Conferma licenziamento"
+	_style_top_cta(yes)
+	_wire_action(yes, _commerciale_conferma_licenziamento_azione)
+	row.add_child(yes)
+	var no := Button.new()
+	no.text = "Annulla"
+	no.size_flags_horizontal = Control.SIZE_SHRINK_END
+	no.set_meta("nav_key", "commercial_fire_cancel")
+	no.tooltip_text = "Annulla il licenziamento e mantieni l'incarico in corso."
+	no.accessibility_name = "Annulla licenziamento"
+	_style_secondary(no)
+	_wire_action(no, func() -> void:
+		_commerciale_conferma_licenziamento = false
+		_refresh_route()
+	)
+	row.add_child(no)
+
+
+func _build_network_commerciale(contents: VBoxContainer) -> void:
+	var status: Dictionary = game.commerciale_status()
+	var hired := bool(status.get("hired", false))
+	var unlocked := bool(status.get("unlocked", false))
+	var eligible := bool(status.get("eligible", false))
+	var can_hire := bool(status.get("can_hire", false))
+	var salary := float(status.get("salary", 0.0))
+	var fee := float(status.get("fee", 0.0))
+	var daily_salary := float(status.get("daily_salary", 0.0))
+	var requirements: Dictionary = status.get("requirements", {}) \
+		if status.get("requirements") is Dictionary else {}
+	var assignment: Dictionary = status.get("active_assignment", {}) \
+		if status.get("active_assignment") is Dictionary else {}
+	var report: Dictionary = status.get("report", {}) if status.get("report") is Dictionary else {}
+	var report_ready := not report.is_empty() and bool(status.get("report_ready", false))
+	var report_completed := report_ready and bool(report.get("completed", false))
+	var report_valido := _commerciale_report_valido(status)
+	var report_annullato := report_ready and not bool(report.get("completed", false))
+	if assignment.is_empty():
+		_commerciale_conferma_licenziamento = false
+	var block := VBoxContainer.new()
+	block.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	block.add_theme_constant_override("separation", 4)
+	block.set_meta("commercial_block", true)
+	contents.add_child(block)
+
+	var head := HBoxContainer.new()
+	head.add_theme_constant_override("separation", 6)
+	block.add_child(head)
+	head.add_child(_commerciale_heading_label())
+
+	if not hired:
+		var ready := unlocked or eligible
+		var chip_text := "Pronto" if ready and can_hire else ("Non disponibile" if ready else "Bloccato")
+		_commerciale_chip(head, chip_text, Design.ACCENT if ready and can_hire else Design.DIM)
+		var cost_text := ""
+		if salary > 0.0:
+			cost_text = "€%.2f/giorno · ingresso €%.2f" % [salary, fee]
+		if not cost_text.is_empty():
+			var cost_label := _label(cost_text, MODAL_SMALL_SIZE)
+			cost_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			cost_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			cost_label.modulate = COL_DIM
+			cost_label.tooltip_text = "Costo del commerciale: €%.2f/giorno, nessun costo di ingresso." % salary
+			head.add_child(cost_label)
+		if not _commerciale_feedback_locale.is_empty():
+			var feedback := _add_summary_line(block, _commerciale_feedback_locale, MODAL_SMALL_SIZE)
+			feedback.modulate = COL_OK if _commerciale_feedback_ok else COL_ALERT
+		if report_annullato:
+			_commerciale_annullamento(block, report)
+		_add_summary_line(block, COMMERCIALE_REQUISITI, MODAL_SMALL_SIZE).modulate = COL_DIM
+		_add_summary_line(block, _commerciale_requisiti_linea(requirements), MODAL_SMALL_SIZE).modulate = COL_DIM
+		var hire := Button.new()
+		hire.text = "Assumi commerciale" + (" · €%.2f/giorno" % salary if salary > 0.0 else "")
+		hire.disabled = not can_hire
+		hire.set_meta("nav_key", "commercial_hire")
+		hire.tooltip_text = "Assumi il commerciale. " + COMMERCIALE_REQUISITI + " Nessun costo di ingresso."
+		hire.accessibility_name = "Assumi commerciale, €%.2f al giorno" % salary
+		_style_top_cta(hire)
+		_wire_action(hire, func() -> void:
+			_commerciale_azione(game.assumi_commerciale(), "Assunzione non riuscita: controlla i requisiti.")
+		)
+		block.add_child(hire)
+		if report_valido:
+			_commerciale_riepilogo_report(block, report, false)
+		return
+
+	var chip_text := "Incarico" if not assignment.is_empty() else "Assunto"
+	_commerciale_chip(head, chip_text, Design.FOCUS if not assignment.is_empty() else COL_OK)
+	if daily_salary > 0.0:
+		var sal_label := _label("€%.2f/giorno" % daily_salary, MODAL_SMALL_SIZE)
+		sal_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		sal_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		sal_label.modulate = COL_DIM
+		sal_label.tooltip_text = "Stipendio giornaliero del commerciale."
+		head.add_child(sal_label)
+	else:
+		head.add_child(_commerciale_spacer())
+	var fire := Button.new()
+	fire.text = "Licenzia"
+	fire.size_flags_horizontal = Control.SIZE_SHRINK_END
+	fire.set_meta("nav_key", "commercial_fire")
+	fire.tooltip_text = "Licenzia il commerciale: stipendio sospeso, sblocco conservato. Se c'è un incarico in corso viene annullato."
+	fire.accessibility_name = "Licenzia il commerciale"
+	_style_secondary(fire)
+	_wire_action(fire, _commerciale_richiesta_licenziamento)
+	head.add_child(fire)
+
+	if not _commerciale_feedback_locale.is_empty():
+		var feedback := _add_summary_line(block, _commerciale_feedback_locale, MODAL_SMALL_SIZE)
+		feedback.modulate = COL_OK if _commerciale_feedback_ok else COL_ALERT
+
+	if not assignment.is_empty():
+		var site_name := String(assignment.get("site_name", assignment.get("site_id", "")))
+		var due_day := int(assignment.get("due_day", 0))
+		if due_day <= 0:
+			due_day = int(assignment.get("day", 0))
+		var active_text := "Incarico aziendale unico"
+		if not site_name.is_empty():
+			active_text += ": " + site_name
+		if due_day > 0:
+			active_text += " · giorno di consegna %d" % due_day
+		var reason := String(assignment.get("reason", ""))
+		active_text += " · " + reason if not reason.is_empty() else " · in corso"
+		_add_summary_line(block, active_text, MODAL_SMALL_SIZE).modulate = Design.FOCUS
+		if _commerciale_conferma_licenziamento:
+			_commerciale_conferma_riga(block)
+		if report_valido:
+			_commerciale_riepilogo_report(block, report, true)
+		elif report_completed:
+			_add_summary_line(block,
+				"Il report precedente non è più valido: una concessione candidata è stata aggiudicata.",
+				MODAL_SMALL_SIZE).modulate = COL_DIM
+		else:
+			_add_summary_line(block, "Il confronto delle offerte sarà disponibile al giorno di consegna.",
+				MODAL_SMALL_SIZE).modulate = COL_DIM
+		return
+
+	if report_annullato:
+		_commerciale_annullamento(block, report)
+	var sedi_operative: Array = []
+	var raw_sites: Variant = status.get("owned_sites", [])
+	if raw_sites is Array:
+		for raw_id in raw_sites:
+			var sid := String(raw_id)
+			var offer: Dictionary = game.hq_offer(sid)
+			if not offer.is_empty() and int(offer.get("teams", 0)) > 0:
+				sedi_operative.append({"id": sid, "nome": String(offer.get("name", sid))})
+	if sedi_operative.is_empty():
+		_add_summary_line(block, "Nessuna sede operativa disponibile per l'incarico.",
+			MODAL_SMALL_SIZE).modulate = COL_ALERT
+	else:
+		var site_row := HBoxContainer.new()
+		site_row.add_theme_constant_override("separation", 6)
+		block.add_child(site_row)
+		var site_caption := _label("Sede", MODAL_SMALL_SIZE)
+		site_caption.modulate = COL_DIM
+		site_row.add_child(site_caption)
+		var site_pick := OptionButton.new()
+		site_pick.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		site_pick.set_meta("nav_key", "commercial_site")
+		site_pick.tooltip_text = "Scegli la sede posseduta operativa per l'incarico aziendale unico."
+		site_pick.accessibility_name = "Sede operativa per l'incarico aziendale"
+		var selected_idx := 0
+		var found_selected := false
+		for i in range(sedi_operative.size()):
+			var site: Dictionary = sedi_operative[i]
+			var sid := String(site["id"])
+			site_pick.add_item(String(site["nome"]), i)
+			site_pick.set_item_metadata(i, sid)
+			if sid == _commerciale_sede_scelta:
+				selected_idx = i
+				found_selected = true
+		if not found_selected:
+			_commerciale_sede_scelta = String(site_pick.get_item_metadata(selected_idx))
+		site_pick.select(selected_idx)
+		site_pick.item_selected.connect(func(index: int) -> void:
+			_commerciale_sede_scelta = String(site_pick.get_item_metadata(index))
+		)
+		site_row.add_child(site_pick)
+		var start := Button.new()
+		start.text = "Avvia incarico"
+		start.size_flags_horizontal = Control.SIZE_SHRINK_END
+		start.set_meta("nav_key", "commercial_start")
+		start.disabled = _commerciale_sede_scelta.is_empty()
+		start.tooltip_text = "Avvia l'incarico aziendale unico dalla sede operativa scelta. Esito il giorno seguente."
+		start.accessibility_name = "Avvia incarico aziendale unico"
+		if report_valido:
+			# Con un confronto pronto il CTA giallo resta «Apri confronto».
+			Design.style_button(start, "selected", 14, 6, MODAL_CTA_SIZE)
+		else:
+			_style_top_cta(start)
+		_wire_action(start, _commerciale_avvia_incarico)
+		site_row.add_child(start)
+	if report_valido:
+		_commerciale_riepilogo_report(block, report, false)
+
+
+# Scheda-confronto di una opportunità: stesso ordine di righe in entrambe le
+# schede (margine, vendite/pareggio, costi, cassa, azione) per il confronto.
+func _commerciale_scheda(parent: HBoxContainer, candidate: Dictionary, recommended: bool) -> void:
+	var loc_id := String(candidate.get("id", ""))
+	var loc: Dictionary = game._location(loc_id)
+	var name_text := String(candidate.get("name", loc_id))
+	var card := PanelContainer.new()
+	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	card.set_meta("commercial_card", loc_id)
+	card.set_meta("commercial_recommended", recommended)
+	var edge: Color = Design.ACCENT.darkened(0.2) if recommended else Design.EDGE
+	var fill: Color = Design.RAISED.lerp(Design.ACCENT, 0.08) if recommended else Design.RAISED
+	card.add_theme_stylebox_override("panel", Design.box(fill, edge, Design.RADIUS, 8, 5, 2 if recommended else 0))
+	var tip_parts: Array[String] = []
+	var distance := int(candidate.get("distance", 0))
+	var efficiency := float(candidate.get("efficiency", 0.0))
+	if distance >= 0 and efficiency > 0.0:
+		tip_parts.append("Distanza %d tile · efficienza %d%%" % [distance, roundi(efficiency * 100.0)])
+	var total_cash := float(candidate.get("total_cash_required", 0.0))
+	var contract_req := float(candidate.get("contract_cash_required", 0.0))
+	var machine_cost := float(candidate.get("machine_cost", 0.0))
+	var cash_now := float(candidate.get("cash_available", 0.0))
+	if total_cash > 0.005:
+		tip_parts.append("Cassa richiesta %.2f €: contratto %.2f € + macchina nuova %.2f €." \
+			% [total_cash, contract_req, machine_cost])
+		if cash_now > 0.005:
+			tip_parts.append("Cassa al momento del rapporto: %.2f €." % cash_now)
+	if String(candidate.get("tipo", "")) == "pubblico":
+		var min_bid := float(candidate.get("minimum_winning_bid", 0.0))
+		if min_bid > 0.005:
+			tip_parts.append("Offerta minima per vincere il bando: %.2f €/g." % min_bid)
+	if not tip_parts.is_empty():
+		card.tooltip_text = " ".join(tip_parts)
+	parent.add_child(card)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 2)
+	card.add_child(box)
+
+	var name_label := _label(name_text, 14)
+	name_label.theme_type_variation = &"VendingHeading"
+	name_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	box.add_child(name_label)
+
+	var kind := String(candidate.get("tipo", ""))
+	var role_text := "Migliore stima" if recommended else "Alternativa"
+	if bool(loc.get("unlocked", false)):
+		role_text = "Già assegnato"
+	var tag := _label("%s · %s" % [role_text, "bando pubblico" if kind == "pubblico" else "accordo privato"],
+		MODAL_SMALL_SIZE)
+	tag.theme_type_variation = &"VendingHeading"
+	tag.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	tag.add_theme_color_override("font_color", Design.ACCENT if recommended else Design.FOCUS)
+	box.add_child(tag)
+
+	var margin := float(candidate.get("estimated_daily_margin", 0.0))
+	var margin_value := _label("%+.2f €/g" % margin, 16)
+	margin_value.theme_type_variation = &"VendingMetric"
+	margin_value.add_theme_color_override("font_color", COL_OK if margin >= 0.0 else Design.WARN)
+	if _modal_portrait:
+		var margin_caption := _label("Margine operativo", MODAL_SMALL_SIZE)
+		margin_caption.modulate = COL_DIM
+		box.add_child(margin_caption)
+		box.add_child(margin_value)
+	else:
+		var margin_row := HBoxContainer.new()
+		margin_row.add_theme_constant_override("separation", 4)
+		box.add_child(margin_row)
+		var margin_caption := _label("Margine operativo", MODAL_SMALL_SIZE)
+		margin_caption.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		margin_caption.modulate = COL_DIM
+		margin_row.add_child(margin_caption)
+		margin_row.add_child(margin_value)
+
+	var sales := int(candidate.get("estimated_sales", 0))
+	var break_raw: Variant = candidate.get("break_even_units", null)
+	var sales_text := "Vendite %d/g" % sales
+	var sales_color: Color = COL_DIM
+	if break_raw != null:
+		var break_units := int(break_raw)
+		var delta := sales - break_units
+		sales_text += " · pareggio %d/g" % break_units
+		if delta > 0:
+			sales_text += " · sopra +%d" % delta
+			sales_color = COL_OK
+		elif delta < 0:
+			sales_text += " · sotto %d" % delta
+			sales_color = COL_ALERT
+		else:
+			sales_text += " · a pareggio"
+			sales_color = COL_DIM
+	else:
+		sales_text += " · pareggio n/d"
+	var sales_label := _label(sales_text, MODAL_SMALL_SIZE)
+	sales_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	sales_label.add_theme_color_override("font_color", sales_color)
+	box.add_child(sales_label)
+
+	var costs_label := _label("Costi %.2f €/g" % float(candidate.get("estimated_daily_cost", 0.0)),
+		MODAL_SMALL_SIZE)
+	costs_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	box.add_child(costs_label)
+
+	if total_cash > 0.005:
+		var cash_text := "Cassa %.2f €" % total_cash
+		var cash_color: Color = COL_DIM
+		if bool(candidate.get("affordable_total", false)):
+			cash_text += " · accessibile"
+			cash_color = COL_OK
+		elif float(candidate.get("cash_shortfall", 0.0)) > 0.005:
+			cash_text += " · mancano %.2f €" % float(candidate.get("cash_shortfall", 0.0))
+			cash_color = COL_ALERT
+		var cash_label := _label(cash_text, MODAL_SMALL_SIZE)
+		cash_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		cash_label.add_theme_color_override("font_color", cash_color)
+		box.add_child(cash_label)
+
+	if not loc_id.is_empty() and not loc.is_empty():
+		var open_btn := Button.new()
+		open_btn.text = "Apri lotto"
+		open_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		open_btn.set_meta("nav_key", "commercial_lot:" + loc_id)
+		open_btn.set_meta("commercial_lot_id", loc_id)
+		open_btn.tooltip_text = "Apri il lotto sulla mappa; alla chiusura torni al confronto."
+		open_btn.accessibility_name = "Apri il lotto: " + name_text
+		open_btn.set_meta("desktop_min_height", 30.0)
+		Design.style_button(open_btn, "selected", 12, 6, MODAL_SMALL_SIZE)
+		_wire_action(open_btn, _open_commerciale_lot.bind(loc_id), true)
+		box.add_child(open_btn)
+
+
+func _commerciale_azione(ok: bool, message: String) -> void:
+	_commerciale_feedback_locale = "" if ok else message
+	_commerciale_feedback_ok = false
+	_commerciale_conferma_licenziamento = false
+	_refresh_route()
+
+
+func _commerciale_avvia_incarico() -> void:
+	if _commerciale_sede_scelta.is_empty():
+		_commerciale_feedback_locale = "Seleziona una sede operativa."
+		_commerciale_feedback_ok = false
+		_refresh_route()
+		return
+	_commerciale_azione(game.avvia_incarico_commerciale(_commerciale_sede_scelta),
+		"Nessun candidato sufficiente per l'incarico: servono almeno 2 concessioni non attive raggiungibili.")
+
+
+# Licenziamento: conferma solo quando c'è un incarico in corso (verrebbe
+# annullato); senza incarico è immediato e reversibile, con feedback.
+func _commerciale_richiesta_licenziamento() -> void:
+	var status: Dictionary = game.commerciale_status()
+	if not bool(status.get("hired", false)):
+		return
+	_commerciale_feedback_locale = ""
+	_commerciale_feedback_ok = false
+	var active: Variant = status.get("active_assignment", {})
+	if active is Dictionary and not (active as Dictionary).is_empty():
+		_commerciale_conferma_licenziamento = true
+		_refresh_route()
+		return
+	if game.licenzia_commerciale():
+		_commerciale_feedback_locale = "Commerciale licenziato: stipendio sospeso, sblocco conservato."
+		_commerciale_feedback_ok = true
+	else:
+		_commerciale_feedback_locale = "Licenziamento non riuscito."
+		_commerciale_feedback_ok = false
+	_refresh_route()
+
+
+func _commerciale_conferma_licenziamento_azione() -> void:
+	_commerciale_conferma_licenziamento = false
+	var status: Dictionary = game.commerciale_status()
+	var active: Variant = status.get("active_assignment", {})
+	var had_active := active is Dictionary and not (active as Dictionary).is_empty()
+	if game.licenzia_commerciale():
+		if had_active:
+			# Il report annullato scritto dal core («commerciale licenziato») è
+			# già il feedback dell'annullamento.
+			_commerciale_feedback_locale = ""
+			_commerciale_feedback_ok = false
+		else:
+			_commerciale_feedback_locale = "Commerciale licenziato: stipendio sospeso, sblocco conservato."
+			_commerciale_feedback_ok = true
+	else:
+		_commerciale_feedback_locale = "Licenziamento non riuscito."
+		_commerciale_feedback_ok = false
+	_refresh_route()
+
+
+func _show_network_concessions() -> void:
+	_show_network()
+	if _network_open and _network_tab != 1:
+		_on_network_tab_pressed(1)
+
+
+# Route dedicata del confronto: due schede affiancate e confrontabili, ipotesi
+# e avvertenza, CTA «Apri lotto» per ciascuna e ritorno a Concessioni.
+func _show_commerciale_report() -> void:
+	var status: Dictionary = game.commerciale_status()
+	if not _commerciale_report_valido(status):
+		_commerciale_feedback_locale = "Confronto non più valido: una concessione candidata è già stata aggiudicata."
+		_commerciale_feedback_ok = false
+		if String(_route.get("key", "")) == "commercial_report":
+			_commerciale_chiudi_report.call_deferred()
+		elif _route.get("key") == "network":
+			_refresh_route()
+		return
+	if not _begin_route("modal", "commercial_report", _show_commerciale_report, true,
+			_show_network_concessions):
+		return
+	_build_commerciale_report_view(status)
+
+
+func _commerciale_chiudi_report() -> void:
+	if String(_route.get("key", "")) == "commercial_report":
+		_close_surface()
+
+
+func _build_commerciale_report_view(status: Dictionary) -> void:
+	var report: Dictionary = status.get("report", {}) if status.get("report") is Dictionary else {}
+	var assignment: Dictionary = status.get("active_assignment", {}) \
+		if status.get("active_assignment") is Dictionary else {}
+	var candidates: Array = report.get("candidates", []) if report.get("candidates") is Array else []
+	var recommended_id := String(report.get("recommended_id", ""))
+	var previous := not assignment.is_empty()
+	var contents := _new_modal_contents(true, true, "Torna a Concessioni")
+	contents.add_theme_constant_override("separation", 6)
+	contents.add_child(_label("Confronto commerciale", MODAL_TITLE_SIZE))
+	# Desktop: corpo in un unico scroll alto (mai un riquadro da ~92 px) così
+	# il modal resta 500×490 e il pulsante di ritorno resta sempre visibile.
+	# Portrait: lo scroll è già quello esterno della scheda mobile.
+	var body := VBoxContainer.new()
+	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	body.add_theme_constant_override("separation", 5)
+	if _modal_portrait:
+		contents.add_child(body)
+	else:
+		var scroll := ScrollContainer.new()
+		scroll.set_meta("nav_key", "commercial_report_scroll")
+		_make_scroll_touch_friendly(scroll)
+		scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		contents.add_child(scroll)
+		scroll.add_child(body)
+
+	var resolved := int(report.get("resolved_day", 0))
+	var site := String(report.get("site_name", ""))
+	var head := HBoxContainer.new()
+	head.add_theme_constant_override("separation", 8)
+	body.add_child(head)
+	_commerciale_chip(head, "Report precedente" if previous else "Report pronto", Design.ACCENT)
+	var head_text := "Report incarico"
+	if resolved > 0:
+		head_text += " · giorno %d" % resolved
+	if not site.is_empty():
+		head_text += " · " + site
+	var head_line := _label(head_text, MODAL_BODY_SIZE)
+	head_line.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head_line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	head.add_child(head_line)
+	if previous:
+		var due := int(assignment.get("due_day", assignment.get("day", 0)))
+		var asite := String(assignment.get("site_name", assignment.get("site_id", "")))
+		var note := "Nuovo incarico in corso"
+		if not asite.is_empty():
+			note += ": " + asite
+		if due > 0:
+			note += " · consegna giorno %d" % due
+		_add_summary_line(body, note + ".", MODAL_SMALL_SIZE).modulate = Design.FOCUS
+
+	var cards := HBoxContainer.new()
+	cards.add_theme_constant_override("separation", 8)
+	cards.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cards.set_meta("commercial_cards", true)
+	body.add_child(cards)
+	for entry in candidates:
+		if entry is Dictionary:
+			var cid := String((entry as Dictionary).get("id", ""))
+			_commerciale_scheda(cards, entry, cid == recommended_id)
+
+	var alt_reason := _commerciale_motivo_alternativa(report)
+	if not alt_reason.is_empty():
+		_add_summary_line(body, alt_reason, MODAL_SMALL_SIZE).modulate = COL_DIM
+
+	var rec_note := _commerciale_nota_cassa(String(report.get("recommendation_note", "")))
+	if not rec_note.is_empty():
+		_add_summary_line(body, rec_note, MODAL_SMALL_SIZE).modulate = COL_DIM
+
+	var assumptions: Dictionary = {}
+	if not candidates.is_empty() and candidates[0] is Dictionary:
+		var raw_assumptions: Variant = (candidates[0] as Dictionary).get("assumptions", {})
+		if raw_assumptions is Dictionary:
+			assumptions = raw_assumptions
+	var ipotesi := _commerciale_ipotesi_testo(assumptions)
+	if not ipotesi.is_empty():
+		_add_summary_line(body, ipotesi, MODAL_SMALL_SIZE).modulate = COL_DIM
+	var disclaimer := _commerciale_testo_italiano(String(report.get("disclaimer", "")))
+	if disclaimer.is_empty():
+		disclaimer = COMMERCIALE_STIME_NOTA
+	_add_summary_line(body, disclaimer, MODAL_SMALL_SIZE).modulate = COL_DIM
+
+	if not _modal_portrait:
+		var back := Button.new()
+		back.text = "Torna a Concessioni"
+		back.set_meta("nav_key", "commercial_report_back")
+		back.tooltip_text = "Torna alla scheda Concessioni della rete."
+		back.accessibility_name = "Torna a Concessioni"
+		_wire_action(back, _close_surface)
+		_style_secondary(back)
+		contents.add_child(back)
+	_refresh_touch_heights()
+
+
+func _open_commerciale_lot(loc_id: String) -> void:
+	var loc: Dictionary = game._location(loc_id)
+	if loc.is_empty():
+		return
+	if not bool(loc["unlocked"]):
+		_on_district_clicked(loc_id)
+	else:
+		_open_network_machine(loc_id, 0)
 
 
 # Conteggio con singolare/plurale italiano corretto («1 furgone», «2 furgoni»).
@@ -4948,6 +5687,10 @@ func _reset_session_navigation() -> void:
 	_dismiss_native(restart_confirm)
 	_set_menu_settings(false)
 	_select_data_overlay(0)
+	_commerciale_sede_scelta = ""
+	_commerciale_feedback_locale = ""
+	_commerciale_feedback_ok = false
+	_commerciale_conferma_licenziamento = false
 
 
 func _follow(action: Callable) -> void:

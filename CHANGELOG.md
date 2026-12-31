@@ -2,6 +2,10 @@
 
 Le novità e le correzioni rilevanti per chi gioca vengono raccolte sotto **In sviluppo** fino al prossimo rilascio. Al rilascio, le voci passano in una sezione con numero di versione e data.
 
+## In sviluppo
+
+- **Commerciale aziendale:** in **Rete → Concessioni** puoi assumere un commerciale a **14 € al giorno** dopo aver raggiunto una sede operativa e tre distributori attivi distribuiti su almeno due concessioni. Lavora per tutta l'azienda, un incarico alla volta: scegli la sede di partenza e il giorno seguente ricevi un confronto tra la migliore stima di margine e, quando disponibile, un'alternativa meno costosa da avviare o più vicina. Il rapporto distingue margine operativo e cassa iniziale. Le indagini di mercato singole restano disponibili senza assunzione.
+
 ## 0.34 - 2026-12-27
 
 - **Mappa v5, una città a isolati:** le nuove partite generano dal seme prima il terreno, poi la rete stradale, gli isolati e le parcelle. Le 72 locazioni e i 12 lotti sede si inseriscono nel tessuto urbano, tra centro commerciale, quartieri residenziali, zone industriali e parchi. La vista resta dall’alto. Consegne e copertura seguono la rete della partita; i salvataggi dei mondi v1–v4 conservano le proprie mappe.
